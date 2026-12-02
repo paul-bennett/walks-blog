@@ -929,7 +929,14 @@ def main():
             for s, n in nodes_out.items()
             if n["is_group_only"]
         ]
-        return {"tree": root_list, "nodes": nodes_out, "group_only": group_only}
+        term_overrides = []
+        for s, n in nodes_out.items():
+            if n["has_direct"] and any(ch in n["name"] for ch in ("&", "/")):
+                raw_path = unicodedata.normalize("NFKD", n["name"]).encode("ascii", "ignore").decode("ascii").lower().strip()
+                raw_path = re.sub(r"['’]", "", raw_path)
+                raw_path = re.sub(r"\s+", "-", raw_path)
+                term_overrides.append({"raw_path": raw_path, "name": n["name"], "url": n["url"]})
+        return {"tree": root_list, "nodes": nodes_out, "group_only": group_only, "term_overrides": term_overrides}
 
     taxonomy_tree_out = {
         "walks": build_tax_tree("walks", "walks"),

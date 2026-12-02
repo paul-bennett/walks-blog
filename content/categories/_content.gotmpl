@@ -1,4 +1,6 @@
-{{/* Content adapter: generates landing pages for intermediate category groups (e.g. /categories/pathfinder-guides/) */}}
+{{/* Content adapter:
+     1. Generates landing pages for intermediate category groups (e.g. /categories/long-distance/, /categories/national-trails/)
+     2. Overrides Hugo term URLs for any category containing `&` or `/` so all links use clean single-hyphen URLs */}}
 {{ with hugo.Data.generated.taxonomy_tree.categories }}
   {{ range .group_only }}
     {{ $.AddPage (dict
@@ -7,6 +9,14 @@
       "title" .name
       "layout" "group"
       "params" (dict "tax_name" "categories" "group_slug" .slug)
+    ) }}
+  {{ end }}
+  {{ range .term_overrides }}
+    {{ $.AddPage (dict
+      "kind" "term"
+      "path" .raw_path
+      "title" .name
+      "url" .url
     ) }}
   {{ end }}
 {{ end }}

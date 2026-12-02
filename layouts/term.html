@@ -1,5 +1,5 @@
 {{ define "main" }}
-  {{ $slug := .Title | urlize | replaceRE "-+" "-" }}
+  {{ $slug := .Title | urlize | replaceRE "[/-]+" "-" }}
   {{ $walkData := cond (eq .Data.Plural "categories") (index (hugo.Data.generated.walks.walks | default dict) $slug) nil }}
 
   {{ if $walkData }}
