@@ -370,13 +370,16 @@ def main():
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
 
-    def _collect_chained(nodes):
+    def _collect_chained(nodes, inherited: bool = False):
         for n in nodes or []:
-            if n.get("chained"):
+            val = n["chained"] if "chained" in n else inherited
+            children = n.get("children") or []
+            if children:
+                _collect_chained(children, val)
+            elif val:
                 chained_slugs.add(slugify(n["name"]))
-            _collect_chained(n.get("children"))
 
-    _collect_chained((tree_cfg or {}).get("categories"))
+    _collect_chained((tree_cfg or {}).get("categories"), False)
 
     # Load DoBIH if present
     dobih_csv = root / "data" / "dobih" / "hillcsv.csv"
