@@ -2,7 +2,7 @@
      attaches a compact disclosure triangle whose popover menu links to every ancestor category. */}}
 {{- $term := .term -}}
 {{- $chained := .chained -}}
-{{- $slug := $term.LinkTitle | urlize -}}
+{{- $slug := $term.LinkTitle | urlize | replaceRE "-+" "-" -}}
 {{- $isWalk := index $chained $slug -}}
 {{- $node := index ((hugo.Data.generated.taxonomy_tree.categories).nodes | default dict) $slug -}}
 {{- $ancestors := slice -}}
