@@ -1,0 +1,21 @@
+{{/* Recursive collapsible category tree for the sidebar using native <details>/<summary> */}}
+<ul class="sidebar-tree">
+  {{- range .nodes -}}
+  <li>
+    {{- if .children -}}
+    <details class="sidebar-tree-branch">
+      <summary>
+        <a href="{{ .url | relURL }}">{{ .name }}</a>
+        <span class="tree-count">({{ .totals.posts }})</span>
+      </summary>
+      {{ partial "sidebar-category-tree.html" (dict "nodes" .children) }}
+    </details>
+    {{- else -}}
+    <span class="sidebar-tree-leaf">
+      <a href="{{ .url | relURL }}">{{ .name }}</a>
+      <span class="tree-count">({{ .totals.posts }})</span>
+    </span>
+    {{- end -}}
+  </li>
+  {{- end -}}
+</ul>

@@ -1,0 +1,32 @@
+{{/* Renders a category badge; if the category has parent ancestors in taxonomy_tree.json,
+     attaches a compact disclosure triangle whose popover menu links to every ancestor category. */}}
+{{- $term := .term -}}
+{{- $chained := .chained -}}
+{{- $slug := $term.LinkTitle | urlize -}}
+{{- $isWalk := index $chained $slug -}}
+{{- $node := index ((hugo.Data.generated.taxonomy_tree.categories).nodes | default dict) $slug -}}
+{{- $ancestors := slice -}}
+{{- if and $node $node.breadcrumbs (gt (len $node.breadcrumbs) 1) -}}
+  {{- $ancestors = first (sub (len $node.breadcrumbs) 1) $node.breadcrumbs -}}
+{{- end -}}
+{{- if $ancestors -}}
+<span class="cat-badge-group{{ if $isWalk }} badge-walk{{ end }}">
+  <a class="cat-badge-link" href="{{ $term.RelPermalink }}">{{ $term.LinkTitle }}</a>
+  <details class="cat-popover">
+    <summary class="cat-popover-toggle" title="Show parent categories" aria-label="Parent categories for {{ $term.LinkTitle }}"></summary>
+    <ul class="cat-popover-menu">
+      {{- range $i, $a := $ancestors -}}
+      <li style="padding-left:{{ mul $i 0.6 }}rem;">
+        {{- if gt $i 0 }}<span class="tree-branch-mark">└</span>{{ end -}}
+        <a href="{{ $a.url | relURL }}">{{ $a.name }}</a>
+      </li>
+      {{- end -}}
+      <li class="cat-popover-current" style="padding-left:{{ mul (len $ancestors) 0.6 }}rem;">
+        <span class="tree-branch-mark">└</span><strong>{{ $term.LinkTitle }}</strong>
+      </li>
+    </ul>
+  </details>
+</span>
+{{- else -}}
+<a class="badge{{ if $isWalk }} badge-walk{{ end }}" href="{{ $term.RelPermalink }}">{{ $term.LinkTitle }}</a>
+{{- end -}}

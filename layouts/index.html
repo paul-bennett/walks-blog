@@ -7,7 +7,7 @@
         <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Monday, 2 January 2006" }}</time>
         {{ with .Params.author }}<span>by {{ . }}</span>{{ end }}
         {{ $chained := hugo.Data.generated.walks.walks | default dict }}
-        {{ range (.GetTerms "categories") }}<a class="badge{{ if index $chained (.LinkTitle | urlize) }} badge-walk{{ end }}" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
+        {{ range (.GetTerms "categories") }}{{ partial "category-badge.html" (dict "term" . "chained" $chained) }}{{ end }}
       </div>
       <h2 class="post-title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
       {{ if not (.HasShortcode "walk-summary") }}

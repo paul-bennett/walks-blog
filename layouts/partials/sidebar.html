@@ -40,12 +40,16 @@
 
 <div class="sidebar-widget">
   <h3>Categories</h3>
+  {{ with hugo.Data.generated.taxonomy_tree.categories.tree }}
+    {{ partial "sidebar-category-tree.html" (dict "nodes" .) }}
+  {{ else }}
   <ul>
     {{ range first 15 site.Taxonomies.categories.ByCount }}
     <li><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a> <span style="color:var(--text-muted);">({{ .Count }})</span></li>
     {{ end }}
   </ul>
-  <p style="margin:0.6rem 0 0;"><a href="{{ "/categories/" | relURL }}">All categories &raquo;</a></p>
+  {{ end }}
+  <p style="margin:0.6rem 0 0;"><a href="{{ "/categories/" | relURL }}">Full category table &raquo;</a></p>
 </div>
 
 {{ with hugo.Data.blogroll.groups }}

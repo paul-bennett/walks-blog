@@ -92,4 +92,18 @@
       } catch (e) {}
     });
   });
+
+  // Close open category parent popovers when clicking elsewhere or pressing Escape
+  document.addEventListener("click", function (ev) {
+    document.querySelectorAll("details.cat-popover[open]").forEach(function (d) {
+      if (!d.contains(ev.target)) d.removeAttribute("open");
+    });
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      document.querySelectorAll("details.cat-popover[open]").forEach(function (d) {
+        d.removeAttribute("open");
+      });
+    }
+  });
 })();
