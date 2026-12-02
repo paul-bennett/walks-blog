@@ -1,0 +1,6 @@
+{{- /* Returns a relative prefix like "" or "../../" to reach the site root from the current page. */ -}}
+{{- $p := strings.Trim .RelPermalink "/" -}}
+{{- if eq $p "" -}}
+{{- else -}}
+  {{- range (split $p "/") }}../{{ end -}}
+{{- end -}}

@@ -2,6 +2,6 @@
   <div class="panel">
     <h1 class="post-title">{{ .Title }}</h1>
     <p>Every GPX route recorded across the blog. Use the layer switcher in the top-right corner to switch between OpenStreetMap, OpenTopoMap, and Ordnance Survey tiles.</p>
-    <div class="walk-map tall" data-geojson="{{ "/generated/all_routes.geojson" | relURL }}"></div>
+    <div class="walk-map tall" data-geojson="{{ partial "rel-root.html" . }}generated/all_routes.geojson"></div>
   </div>
 {{ end }}

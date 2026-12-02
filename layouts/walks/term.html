@@ -16,7 +16,7 @@
       </div>
 
       {{ if $w.has_map }}
-        <div class="walk-map" data-geojson="{{ printf "/generated/walks/%s.geojson" $wslug | relURL }}"></div>
+        <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/walks/{{ $wslug }}.geojson"></div>
       {{ end }}
 
       {{ if $w.stages }}
