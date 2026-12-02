@@ -388,9 +388,10 @@ def main():
         date_ymd = date_str[:10]
         year = date_str[:4]
         month = date_str[5:7]
+        day = date_str[8:10]
         slug = fm.get("slug") or md.parent.name
         rel_path = str(md.parent.relative_to(root / "content"))
-        url = f"/{year}/{month}/{slug}/"
+        url = f"/{year}/{month}/{day}/{slug}/"
         unpublished = bool(fm.get("unpublished", False))
 
         # Parse distance (accept either distance_mi or distance_km)
@@ -457,7 +458,7 @@ def main():
                     },
                     "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
                 }
-                (gen_static / "routes" / f"{year}-{month}-{slug}.json").write_text(
+                (gen_static / "routes" / f"{year}-{month}-{day}-{slug}.json").write_text(
                     json.dumps(route_json, separators=(",", ":")), encoding="utf-8"
                 )
                 all_route_features.append(
@@ -472,7 +473,7 @@ def main():
             {
                 "rel_path": rel_path,
                 "url": url,
-                "route_key": f"{year}-{month}-{slug}" if gpx_data and gpx_data["coords"] else None,
+                "route_key": f"{year}-{month}-{day}-{slug}" if gpx_data and gpx_data["coords"] else None,
                 "title": title,
                 "date": date_str,
                 "date_ymd": date_ymd,

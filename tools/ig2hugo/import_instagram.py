@@ -260,7 +260,7 @@ def main():
         if not ts:
             continue
         dt = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
-        yyyy, mm = dt.strftime("%Y"), dt.strftime("%m")
+        yyyy, mm, dd = dt.strftime("%Y"), dt.strftime("%m"), dt.strftime("%d")
         iso_date = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
         caption = fix_ig_str(p.get("title") or (media[0].get("title") if media else "") or "").strip()
@@ -295,13 +295,13 @@ def main():
         base_slug = slugify(title, max_len=19)
         slug = base_slug
         n = 2
-        while (yyyy, mm, slug) in seen_bundles:
+        while (yyyy, mm, dd, slug) in seen_bundles:
             suffix = f"-{n}"
             slug = base_slug[: 19 - len(suffix)].rstrip("-") + suffix
             n += 1
-        seen_bundles.add((yyyy, mm, slug))
+        seen_bundles.add((yyyy, mm, dd, slug))
 
-        bdir = posts_root / yyyy / mm / slug
+        bdir = posts_root / yyyy / mm / dd / slug
         if bdir.exists() and not args.dry_run:
             idx_md = bdir / "index.md"
             is_ig = idx_md.is_file() and "\nsource: instagram\n" in idx_md.read_text(encoding="utf-8")

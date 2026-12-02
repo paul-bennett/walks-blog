@@ -342,22 +342,23 @@ def main():
     for r in entries:
         eid = r["entry_id"]
         dt = r["entry_authored_on"] or r["entry_created_on"] or "2000-01-01 00:00:00"
-        yyyy, mm = dt[0:4], dt[5:7]
+        yyyy, mm, dd = dt[0:4], dt[5:7], dt[8:10]
         base = (r["entry_basename"] or "").strip()
         slug = slugify(base.replace("_", "-")) if base else slugify(r["entry_title"])
-        key = (yyyy, mm, slug)
+        key = (yyyy, mm, dd, slug)
         suffix = 2
         while key in used_paths:
-            key = (yyyy, mm, f"{slug}-{suffix}")
+            key = (yyyy, mm, dd, f"{slug}-{suffix}")
             suffix += 1
         used_paths.add(key)
-        final_slug = key[2]
+        final_slug = key[3]
         entry_meta[eid] = {
             "yyyy": yyyy,
             "mm": mm,
+            "dd": dd,
             "slug": final_slug,
-            "rel_bundle": f"posts/{yyyy}/{mm}/{final_slug}",
-            "url": f"/{yyyy}/{mm}/{final_slug}/",
+            "rel_bundle": f"posts/{yyyy}/{mm}/{dd}/{final_slug}",
+            "url": f"/{yyyy}/{mm}/{dd}/{final_slug}/",
             "status": r["entry_status"],
             "title": html.unescape(r["entry_title"] or "").strip(),
         }

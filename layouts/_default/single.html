@@ -26,7 +26,7 @@
     {{ $gpx := .Resources.Match "*.gpx" }}
     {{ if $gpx }}
       {{ $gpxRes := index $gpx 0 }}
-      {{ $routeKey := printf "%s-%s-%s" (.Date.Format "2006") (.Date.Format "01") .Slug }}
+      {{ $routeKey := printf "%s-%s-%s-%s" (.Date.Format "2006") (.Date.Format "01") (.Date.Format "02") .Slug }}
       <div class="walk-map" data-geojson="{{ printf "/generated/routes/%s.json" $routeKey | relURL }}" data-elevation-id="elev-{{ $routeKey }}"></div>
       <div class="elevation-chart" id="elev-{{ $routeKey }}"></div>
       <p style="margin:0 0 1rem;font-size:0.88rem;"><a href="{{ $gpxRes.RelPermalink }}" download>Download GPX track ({{ $gpxRes.Name }})</a></p>
