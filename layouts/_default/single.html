@@ -5,7 +5,7 @@
       {{ with .Params.author }}<span>by {{ . }}</span>{{ end }}
       {{ range (.GetTerms "walks") }}<a class="badge badge-walk" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
       {{ range (.GetTerms "categories") }}<a class="badge" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
-      {{ range (.GetTerms "tags") }}<a class="badge" href="{{ .RelPermalink }}">#{{ .LinkTitle }}</a>{{ end }}
+      {{ range (.GetTerms "tags") }}<a class="badge" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
     </div>
     <h1 class="post-title">{{ .Title }}</h1>
 

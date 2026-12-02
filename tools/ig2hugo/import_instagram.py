@@ -73,6 +73,17 @@ def slugify(text: str, max_len: int = 48) -> str:
     return s or "instagram-post"
 
 
+def format_hashtag(raw: str) -> str:
+    """Strip #, split CamelCase into words, preserve internal casing, uppercase first char."""
+    s = raw.lstrip("#").replace("_", " ").strip()
+    if not s:
+        return ""
+    s = re.sub(r"(?<=[a-zà-öø-ÿ0-9])(?=[A-ZÀ-ÖØ-Þ])", " ", s)
+    s = re.sub(r"(?<=[A-ZÀ-ÖØ-Þ])(?=[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ])", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[0].upper() + s[1:] if s else ""
+
+
 def parse_walk_stats(caption: str) -> Dict:
     """Extract distance_mi, ascent_m, and duration (H:MM) from caption stats."""
     res: Dict = {}
@@ -260,12 +271,23 @@ def main():
         for w in walks:
             walks_counts[w] += 1
 
-        # Hashtags -> tags (+ marker tag so all imported drafts are easy to find)
-        hashtags = ["Imported from Instagram"] + sorted({h.lower() for h in re.findall(r"#([A-Za-z0-9_]+)", caption)})
+        # Hashtags -> formatted tags (+ marker tag so all imported drafts are easy to find)
+        raw_tags = re.findall(r"#([^\W]+)", caption)
+        raw_tags_lower = {h.lower() for h in raw_tags}
+        dedup_tags: Dict[str, str] = {}
+        for h in raw_tags:
+            formatted = format_hashtag(h)
+            if not formatted:
+                continue
+            key = formatted.lower()
+            # Prefer CamelCase/spaced version over all-lowercase if both appear
+            if key not in dedup_tags or (dedup_tags[key].islower() and not formatted.islower()):
+                dedup_tags[key] = formatted
+        hashtags = ["Imported from Instagram"] + sorted(dedup_tags.values(), key=str.lower)
         categories = []
-        if any(h in ("munro", "munros", "munroofthemonth") for h in hashtags) or re.match(r"^munro:", caption, re.I):
+        if any(h in ("munro", "munros", "munroofthemonth") for h in raw_tags_lower) or re.match(r"^munro:", caption, re.I):
             categories.append("Munros")
-        if any(h in ("livemusic", "gig", "musicmakesglasgow") for h in hashtags):
+        if any(h in ("livemusic", "gig", "musicmakesglasgow") for h in raw_tags_lower):
             categories.append("Gig")
 
         base_slug = slugify(title)
