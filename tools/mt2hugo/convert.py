@@ -30,6 +30,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -69,7 +70,7 @@ def decode_bytes(b: bytes) -> str:
 
 
 def slugify(text: str) -> str:
-    text = html.unescape(text or "").lower().strip()
+    text = unicodedata.normalize("NFKD", html.unescape(text or "")).encode("ascii", "ignore").decode("ascii").lower().strip()
     text = re.sub(r"['’]", "", text)
     text = re.sub(r"[^a-z0-9]+", "-", text)
     return text.strip("-") or "post"

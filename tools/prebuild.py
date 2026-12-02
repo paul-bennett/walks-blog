@@ -21,6 +21,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -34,7 +35,7 @@ EARTH_R_M = 6371000.0
 
 
 def slugify(text: str) -> str:
-    text = (text or "").lower().strip()
+    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii").lower().strip()
     text = re.sub(r"['’]", "", text)
     text = re.sub(r"[^a-z0-9]+", "-", text)
     return text.strip("-") or "item"

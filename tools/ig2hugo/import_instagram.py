@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -39,7 +40,7 @@ TRAIL_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"^great\s+glen\s+way\b", re.I), "Great Glen Way"),
     (re.compile(r"#greatglenway\b", re.I), "Great Glen Way"),
     (re.compile(r"^caledonian\s+canal\b", re.I), "Great Glen Way"),
-    (re.compile(r"^fou?rth\s+and\s+clyde\s+canal\b", re.I), "Forth & Clyde / Union Canal Towpath"),
+    (re.compile(r"^fou?rth\s+and\s+clyde\s+canal\b", re.I), "Forth and Clyde Canal"),
     (re.compile(r"#rhinsofgallowaycoastpath\b", re.I), "Rhins of Galloway Coast Path"),
     (re.compile(r"^(?:north|south)-(?:east|west)\s+wight\b|^isle\s+of\s+wight\s+epilogue\b", re.I), "Isle of Wight Coast Path"),
     (re.compile(r"#west(?:highland)?way\b", re.I), "West Highland Way"),
@@ -64,7 +65,7 @@ def fix_ig_str(s: str) -> str:
 
 
 def slugify(text: str, max_len: int = 48) -> str:
-    s = (text or "").lower().strip()
+    s = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii").lower().strip()
     s = re.sub(r"['’]", "", s)
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
     if len(s) > max_len:
