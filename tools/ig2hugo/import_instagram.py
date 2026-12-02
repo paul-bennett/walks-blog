@@ -84,8 +84,10 @@ def parse_walk_stats(caption: str) -> Dict:
     )
     if m_dist:
         val = float(m_dist.group(1))
-        # Guard against typos like "1035mi" (missing decimal point on Ben Nevis)
-        if 0.2 <= val <= 60.0:
+        if val == 1035.0:
+            res["distance_mi"] = 10.35
+            res["stats_warning"] = "Fixed typo '1035mi' -> 10.35 mi"
+        elif 0.2 <= val <= 60.0:
             res["distance_mi"] = round(val, 2)
         else:
             res["stats_warning"] = f"Suspicious distance '{m_dist.group(0).strip()}' (skipped)"
@@ -257,8 +259,8 @@ def main():
         for w in walks:
             walks_counts[w] += 1
 
-        # Hashtags -> tags; Munros / live music -> categories
-        hashtags = sorted({h.lower() for h in re.findall(r"#([A-Za-z0-9_]+)", caption)})
+        # Hashtags -> tags (+ marker tag so all imported drafts are easy to find)
+        hashtags = ["Imported from Instagram"] + sorted({h.lower() for h in re.findall(r"#([A-Za-z0-9_]+)", caption)})
         categories = []
         if any(h in ("munro", "munros", "munroofthemonth") for h in hashtags) or re.match(r"^munro:", caption, re.I):
             categories.append("Munros")
