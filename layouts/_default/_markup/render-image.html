@@ -1,0 +1,5 @@
+{{- $dest := strings.TrimSpace .Destination -}}
+{{- with .Page.Resources.GetMatch $dest -}}
+  {{- $dest = .RelPermalink -}}
+{{- end -}}
+<img src="{{ $dest | safeURL }}" alt="{{ .Text }}"{{ with .Title }} title="{{ . }}"{{ end }} loading="lazy">

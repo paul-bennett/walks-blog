@@ -11,7 +11,7 @@
         {{ with .Params.distance_mi }}<span>· {{ . }} mi</span>{{ end }}
       </div>
       <h2 class="post-title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
-      <div class="post-content">{{ .Summary }}</div>
+      <div class="post-content">{{ partial "post-summary.html" . }}</div>
     </article>
   {{ end }}
   {{ template "_internal/pagination.html" . }}

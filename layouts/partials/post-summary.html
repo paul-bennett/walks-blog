@@ -1,0 +1,10 @@
+{{- /* Rewrites bundle-relative src/href references for this post's resources to .RelPermalink
+     so images work on home, category, tag, and list pages (and relativeURLs=true makes them relative). */ -}}
+{{- $html := .Summary -}}
+{{- range .Resources -}}
+  {{- $name := .Name -}}
+  {{- $rel := .RelPermalink -}}
+  {{- $html = replace $html (printf `src="%s"` $name) (printf `src="%s"` $rel) -}}
+  {{- $html = replace $html (printf `href="%s"` $name) (printf `href="%s"` $rel) -}}
+{{- end -}}
+{{- $html | safeHTML -}}

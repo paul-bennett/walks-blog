@@ -14,7 +14,7 @@
         {{ partial "walk-summary.html" (dict "page" . "leg" .Params "hideNav" true) }}
       {{ end }}
       <div class="post-content">
-        {{ .Summary }}
+        {{ partial "post-summary.html" . }}
       </div>
       {{ if .Truncated }}
         <p style="margin:0.75rem 0 0;"><a href="{{ .RelPermalink }}">Continue reading &raquo;</a></p>
