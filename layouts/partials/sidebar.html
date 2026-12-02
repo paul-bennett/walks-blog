@@ -2,7 +2,7 @@
 {{ if and $walksData $walksData.walks }}
   {{ with index $walksData.walks "coastwalk" }}
   <div class="sidebar-widget">
-    <h3><a href="{{ "/walks/coastwalk/" | relURL }}">Coastwalk</a></h3>
+    <h3><a href="{{ "/categories/coastwalk/" | relURL }}">Coastwalk</a></h3>
     <p style="margin:0 0 0.5rem;">
       <strong>Distance:</strong> {{ .totals.distance_mi }} mi ({{ .totals.distance_km }} km)<br>
       <strong>Ascent:</strong> {{ .totals.ascent_m }} m ({{ .totals.ascent_ft }} ft)<br>
@@ -10,7 +10,7 @@
     </p>
     <p style="margin:0;color:var(--text-muted);font-style:italic;">
       {{ .totals.walks }} walks over {{ .totals.days }} days,
-      <a href="{{ "/walks/coastwalk/" | relURL }}">{{ .totals.writeups }} write-ups</a>
+      <a href="{{ "/categories/coastwalk/" | relURL }}">{{ .totals.writeups }} write-ups</a>
     </p>
   </div>
   {{ end }}
@@ -26,15 +26,17 @@
   <p style="margin:0.6rem 0 0;"><a href="{{ "/archives/" | relURL }}">All entries &raquo;</a></p>
 </div>
 
+{{ if and $walksData $walksData.walks }}
 <div class="sidebar-widget">
-  <h3>Walks</h3>
+  <h3>Long-Distance Walks</h3>
   <ul>
-    {{ range first 12 site.Taxonomies.walks.ByCount }}
-    <li><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a> <span style="color:var(--text-muted);">({{ .Count }})</span></li>
+    {{ range first 12 (sort $walksData.walks "totals.distance_mi" "desc") }}
+    <li><a href="{{ printf "/categories/%s/" .slug | relURL }}">{{ .name }}</a> <span style="color:var(--text-muted);">({{ .totals.walks }})</span></li>
     {{ end }}
   </ul>
-  <p style="margin:0.6rem 0 0;"><a href="{{ "/walks/" | relURL }}">All walks &raquo;</a></p>
+  <p style="margin:0.6rem 0 0;"><a href="{{ "/categories/walks/" | relURL }}">All walks &raquo;</a></p>
 </div>
+{{ end }}
 
 <div class="sidebar-widget">
   <h3>Categories</h3>

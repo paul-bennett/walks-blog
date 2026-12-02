@@ -348,10 +348,9 @@ def main():
             "author": "Paul",
             "source": "instagram",
         }
-        if walks:
-            fm["walks"] = walks
-        if categories:
-            fm["categories"] = categories
+        all_cats = list(walks) + [c for c in categories if c not in walks]
+        if all_cats:
+            fm["categories"] = all_cats
         if hashtags:
             fm["tags"] = hashtags
         if start and end:

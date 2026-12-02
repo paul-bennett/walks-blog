@@ -365,6 +365,19 @@ def main():
         ps = slugify(np)
         return ps, name
 
+    # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`)
+    tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
+    tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
+    chained_slugs = set()
+
+    def _collect_chained(nodes):
+        for n in nodes or []:
+            if n.get("chained"):
+                chained_slugs.add(slugify(n["name"]))
+            _collect_chained(n.get("children"))
+
+    _collect_chained((tree_cfg or {}).get("categories"))
+
     # Load DoBIH if present
     dobih_csv = root / "data" / "dobih" / "hillcsv.csv"
     dobih_hills, dobih_by_class = load_dobih(dobih_csv)
@@ -464,10 +477,17 @@ def main():
                 all_route_features.append(
                     {
                         "type": "Feature",
-                        "properties": {"title": title, "url": url, "date": date_ymd, "walks": fm.get("walks") or []},
+                        "properties": {"title": title, "url": url, "date": date_ymd, "categories": fm.get("categories") or []},
                         "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
                     }
                 )
+
+        post_cats = fm.get("categories") or []
+        # Any category marked `chained: true` in taxonomy_tree.yaml (plus any legacy `walks:`) gets linear stage chaining
+        post_walks = [c for c in post_cats if slugify(c) in chained_slugs]
+        for w in fm.get("walks") or []:
+            if w not in post_walks:
+                post_walks.append(w)
 
         posts.append(
             {
@@ -480,9 +500,9 @@ def main():
                 "year": year,
                 "author": fm.get("author", "Paul"),
                 "unpublished": unpublished,
-                "categories": fm.get("categories") or [],
+                "categories": post_cats,
                 "tags": fm.get("tags") or [],
-                "walks": fm.get("walks") or [],
+                "walks": post_walks,
                 "start": start,
                 "end": end,
                 "distance_mi": round(d_mi, 2),

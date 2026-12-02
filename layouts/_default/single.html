@@ -3,8 +3,8 @@
     <div class="post-meta">
       <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Monday, 2 January 2006" }}</time>
       {{ with .Params.author }}<span>by {{ . }}</span>{{ end }}
-      {{ range (.GetTerms "walks") }}<a class="badge badge-walk" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
-      {{ range (.GetTerms "categories") }}<a class="badge" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
+      {{ $chained := hugo.Data.generated.walks.walks | default dict }}
+      {{ range (.GetTerms "categories") }}<a class="badge{{ if index $chained (.LinkTitle | urlize) }} badge-walk{{ end }}" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
       {{ range (.GetTerms "tags") }}<a class="badge" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
     </div>
     <h1 class="post-title">{{ .Title }}</h1>

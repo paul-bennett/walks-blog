@@ -5,7 +5,6 @@ draft: true
 author: "Paul"
 categories: []
 tags: []
-walks: []
 # For linear walk stages (auto-parsed from "Start → End" titles if omitted):
 # start: ""
 # end: ""

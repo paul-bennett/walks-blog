@@ -21,7 +21,7 @@
       <tbody>
         {{ range $slug, $w := hugo.Data.generated.walks.walks }}
         <tr>
-          <td><a href="{{ printf "/walks/%s/" $slug | relURL }}">{{ $w.name }}</a></td>
+          <td><a href="{{ printf "/categories/%s/" $slug | relURL }}">{{ $w.name }}</a></td>
           <td>{{ $w.totals.walks }}</td>
           <td>{{ $w.totals.distance_mi }} mi ({{ $w.totals.distance_km }} km)</td>
           <td>{{ $w.totals.ascent_m }} m</td>
