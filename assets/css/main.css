@@ -73,6 +73,7 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 
 /* Cards & posts */
 .post-card, .post-single, .panel {
+  position: relative;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -380,3 +381,33 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   color: var(--text-muted);
   font-size: 0.82rem;
 }
+
+/* Staging corner sash for draft / future / unpublished posts */
+.sash-wrap {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 112px;
+  height: 112px;
+  overflow: hidden;
+  pointer-events: none;
+  border-top-right-radius: var(--radius);
+}
+.post-sash {
+  position: absolute;
+  top: 22px;
+  right: -32px;
+  width: 140px;
+  padding: 0.22rem 0;
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+  transform: rotate(45deg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.post-sash-draft  { background: #c25100; }
+.post-sash-future { background: #1d6fa5; }
+.post-sash-unpub  { background: #6b468c; }

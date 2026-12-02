@@ -110,6 +110,7 @@
     {{ $paginator := .Paginate .Pages }}
     {{ range $paginator.Pages }}
       <article class="post-card">
+        {{ partial "staging-sash.html" . }}
         <div class="post-meta">
           <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "2 January 2006" }}</time>
           {{ with .Params.distance_mi }}<span>· {{ . }} mi</span>{{ end }}

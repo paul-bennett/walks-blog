@@ -1,0 +1,26 @@
+{{- /* Renders a diagonal top-right corner sash on staging for draft, future-dated, or unpublished posts. */ -}}
+{{- if .Site.Params.staging -}}
+  {{- $isDraft := .Draft -}}
+  {{- $isFuture := .Date.After now -}}
+  {{- $isUnpub := .Params.unpublished -}}
+  {{- $label := "" -}}
+  {{- $cls := "" -}}
+  {{- if and $isDraft $isFuture -}}
+    {{- $label = "DRAFT · FUTURE" -}}
+    {{- $cls = "post-sash-draft" -}}
+  {{- else if $isDraft -}}
+    {{- $label = "DRAFT" -}}
+    {{- $cls = "post-sash-draft" -}}
+  {{- else if $isFuture -}}
+    {{- $label = "FUTURE" -}}
+    {{- $cls = "post-sash-future" -}}
+  {{- else if $isUnpub -}}
+    {{- $label = "UNPUBLISHED" -}}
+    {{- $cls = "post-sash-unpub" -}}
+  {{- end -}}
+  {{- with $label -}}
+  <div class="sash-wrap" aria-label="{{ . }}">
+    <span class="post-sash {{ $cls }}">{{ . }}</span>
+  </div>
+  {{- end -}}
+{{- end -}}
