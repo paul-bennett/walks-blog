@@ -58,18 +58,25 @@ When nothing has changed on GitHub, `git ls-remote` matches the saved commit SHA
 
 ## 4. Password-protect the staging folder on Apache
 
-`host-pull.sh` preserves `.htaccess` and `.htpasswd` in `STAGING_DIR` so your password protection is never overwritten by deploys. Create them once on your host:
+`host-pull.sh` preserves `.htaccess` and `.htpasswd` in `STAGING_DIR` so your password protection is never overwritten by deploys. Store `.htpasswd` **outside** the web root so Apache can never serve it:
 
 ```bash
-htpasswd -c /path/to/staging/.htpasswd paul
+htpasswd -c ~/.staging.htpasswd paul
+chmod 600 ~/.staging.htpasswd
 ```
 
-And put this in `/path/to/staging/.htaccess`:
+And put this in `/path/to/staging/.htaccess` (enforcing HTTPS before Basic Auth, and disabling PHP/CGI execution on static folders):
 
 ```apache
+RewriteEngine On
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
 AuthType Basic
 AuthName "Blog Staging"
-AuthUserFile /path/to/staging/.htpasswd
+AuthUserFile /home/YOURUSER/.staging.htpasswd
 Require valid-user
+
 Header set X-Robots-Tag "noindex, nofollow"
+RemoveHandler .php .phtml .cgi .pl
 ```

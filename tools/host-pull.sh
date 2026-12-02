@@ -56,16 +56,26 @@ sync_branch() {
   rm -rf "$tmp/site/.git"
 
   mkdir -p "$target_dir"
-  # Preserve host-managed .htpasswd, staging auth .htaccess (if desired), and ACME .well-known
+  # Defence-in-depth: never sync executable scripts onto a static-only docroot,
+  # and preserve host-managed .well-known/ (ACME) and staging auth files.
+  local common_excludes=(
+    --exclude='.well-known/'
+    --exclude='*.php'
+    --exclude='*.phtml'
+    --exclude='*.cgi'
+    --exclude='*.pl'
+    --exclude='*.py'
+    --exclude='*.sh'
+  )
   if [ "$branch" = "staging" ]; then
     rsync -az --delete \
+      "${common_excludes[@]}" \
       --exclude='.htpasswd' \
       --exclude='.htaccess' \
-      --exclude='.well-known/' \
       "$tmp/site/" "$target_dir/"
   else
     rsync -az --delete \
-      --exclude='.well-known/' \
+      "${common_excludes[@]}" \
       "$tmp/site/" "$target_dir/"
   fi
 
