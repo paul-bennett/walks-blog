@@ -2,7 +2,7 @@
   {{ $h := hugo.Data.generated.hills }}
   <div class="panel">
     <h1 class="post-title">{{ .Title }}</h1>
-    <p>Hills automatically matched against the <a href="https://www.hills-database.co.uk/">Database of British and Irish Hills</a> (CC BY 4.0).
+    <p>Hills automatically matched against the <a href="https://www.hills-database.co.uk/">Database of British and Irish Hills</a>{{ with $h.dobih_version }} v{{ . }}{{ end }} (CC BY 4.0).
       <a href="{{ "/exports/hill-bagging.csv" | relURL }}" download>Download hill-bagging.co.uk import CSV</a>.
     </p>
     {{ if not $h.dobih_loaded }}

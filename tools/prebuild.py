@@ -946,10 +946,13 @@ def main():
     )
     (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")
     (gen_data / "places.json").write_text(json.dumps({"places": places_index}, indent=2, ensure_ascii=False), encoding="utf-8")
+    dobih_ver_file = root / "data" / "dobih" / "VERSION"
+    dobih_version = dobih_ver_file.read_text(encoding="utf-8").strip() if dobih_ver_file.exists() else ""
     (gen_data / "hills.json").write_text(
         json.dumps(
             {
                 "dobih_loaded": bool(dobih_hills),
+                "dobih_version": dobih_version,
                 "lists": lists_out,
                 "bagged": bagged_hills_detail,
                 "post_hills": post_hills_out,
