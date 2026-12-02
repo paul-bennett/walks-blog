@@ -16,9 +16,6 @@
       <div class="post-content">
         {{ partial "post-summary.html" . }}
       </div>
-      {{ if .Truncated }}
-        <p style="margin:0.75rem 0 0;"><a href="{{ .RelPermalink }}">Continue reading &raquo;</a></p>
-      {{ end }}
     </article>
   {{ end }}
   {{ template "_internal/pagination.html" . }}
