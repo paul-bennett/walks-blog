@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pull pre-built live and staging sites from the private paul-bennett/blog-built repo.
+# Incrementally pull pre-built live and staging sites from the private paul-bennett/blog-built repo.
 # Intended to be run on your web host via cron (e.g. every 10 minutes).
 #
 # Required: git, rsync, ssh (with a READ-ONLY deploy key registered on paul-bennett/blog-built).
@@ -9,7 +9,7 @@
 #   SSH_KEY       - Path to the read-only SSH private key on your host
 #   LIVE_DIR      - Document root for the live site
 #   STAGING_DIR   - Document root for the staging site (leave empty to skip)
-#   STATE_DIR     - Directory to store last-deployed commit hashes & lockfile
+#   STATE_DIR     - Directory to store persistent shallow clones, SHAs & lockfile
 
 set -euo pipefail
 
@@ -34,6 +34,7 @@ sync_branch() {
   local branch="$1"
   local target_dir="$2"
   local state_file="$STATE_DIR/sha_${branch}"
+  local repo_dir="$STATE_DIR/repo_${branch}"
 
   [ -n "$target_dir" ] || return 0
 
@@ -48,17 +49,21 @@ sync_branch() {
     return 0
   fi
 
-  local tmp
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' RETURN
-
-  git clone --quiet --depth 1 --branch "$branch" --single-branch "$REPO_URL" "$tmp/site"
-  rm -rf "$tmp/site/.git"
+  # Persistent shallow clone: only fetch changed objects instead of re-downloading all images
+  if [ -d "$repo_dir/.git" ]; then
+    git -C "$repo_dir" fetch --quiet --depth 1 origin "$branch"
+    git -C "$repo_dir" reset --quiet --hard FETCH_HEAD
+    git -C "$repo_dir" clean -fdq
+  else
+    rm -rf "$repo_dir"
+    git clone --quiet --depth 1 --branch "$branch" --single-branch "$REPO_URL" "$repo_dir"
+  fi
 
   mkdir -p "$target_dir"
-  # Defence-in-depth: never sync executable scripts onto a static-only docroot,
+  # Defence-in-depth: never sync .git or executable scripts onto a static-only docroot,
   # and preserve host-managed .well-known/ (ACME) and staging auth files.
   local common_excludes=(
+    --exclude='.git/'
     --exclude='.well-known/'
     --exclude='*.php'
     --exclude='*.phtml'
@@ -72,16 +77,14 @@ sync_branch() {
       "${common_excludes[@]}" \
       --exclude='.htpasswd' \
       --exclude='.htaccess' \
-      "$tmp/site/" "$target_dir/"
+      "$repo_dir/" "$target_dir/"
   else
     rsync -az --delete \
       "${common_excludes[@]}" \
-      "$tmp/site/" "$target_dir/"
+      "$repo_dir/" "$target_dir/"
   fi
 
   printf '%s\n' "$remote_sha" > "$state_file"
-  rm -rf "$tmp"
-  trap - RETURN
 }
 
 sync_branch live "$LIVE_DIR"
