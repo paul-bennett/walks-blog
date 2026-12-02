@@ -2,6 +2,7 @@
   {{ $wslug := .Title | urlize }}
   {{ $w := index (hugo.Data.generated.walks.walks | default dict) $wslug }}
   <div class="panel">
+    {{ partial "taxonomy-breadcrumbs.html" (dict "tax" "walks" "slug" $wslug) }}
     <h1 class="post-title">{{ .Title }}</h1>
     {{ with .Content }}<div>{{ . }}</div>{{ end }}
     {{ if $w }}

@@ -1,0 +1,18 @@
+{{/* Renders breadcrumb trail for a walk or category term/group page */}}
+{{ $tax := .tax }}
+{{ $slug := .slug }}
+{{ $tree := index (hugo.Data.generated.taxonomy_tree | default dict) $tax }}
+{{ $node := index ($tree.nodes | default dict) $slug }}
+{{ if $node }}
+<nav aria-label="Breadcrumb" style="margin:0 0 0.5rem;font-size:0.88rem;color:var(--text-muted);">
+  <a href="{{ printf "/%s/" $tax | relURL }}">{{ $tax | title }}</a>
+  {{ range $node.breadcrumbs }}
+    &nbsp;&rsaquo;&nbsp;
+    {{ if eq .slug $slug }}
+      <span>{{ .name }}</span>
+    {{ else }}
+      <a href="{{ .url | relURL }}">{{ .name }}</a>
+    {{ end }}
+  {{ end }}
+</nav>
+{{ end }}

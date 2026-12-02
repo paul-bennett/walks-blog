@@ -1,0 +1,15 @@
+{{/* Recursive table rows for multi-level taxonomy trees */}}
+{{ range .nodes }}
+  <tr>
+    <td style="padding-left:{{ add 0.65 (mul .depth 1.35) }}rem;">
+      {{ if gt .depth 0 }}<span style="color:var(--text-muted);margin-right:0.35rem;">└</span>{{ end }}
+      {{ if .children }}<strong><a href="{{ .url | relURL }}">{{ .name }}</a></strong>{{ else }}<a href="{{ .url | relURL }}">{{ .name }}</a>{{ end }}
+    </td>
+    <td>{{ .totals.posts }}</td>
+    <td>{{ if gt .totals.distance_mi 0 }}{{ .totals.distance_mi }} mi ({{ .totals.distance_km }} km){{ else }}—{{ end }}</td>
+    <td>{{ if gt .totals.ascent_m 0 }}{{ .totals.ascent_m }} m{{ else }}—{{ end }}</td>
+  </tr>
+  {{ with .children }}
+    {{ partial "taxonomy-tree-rows.html" (dict "nodes" .) }}
+  {{ end }}
+{{ end }}

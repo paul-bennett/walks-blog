@@ -1,0 +1,50 @@
+{{ define "main" }}
+  {{ $tax := .Params.tax_name }}
+  {{ $slug := .Params.group_slug }}
+  {{ $tree := index (hugo.Data.generated.taxonomy_tree | default dict) $tax }}
+  {{ $node := index ($tree.nodes | default dict) $slug }}
+  <div class="panel">
+    {{ partial "taxonomy-breadcrumbs.html" (dict "tax" $tax "slug" $slug) }}
+    <h1 class="post-title">{{ $node.name }}</h1>
+    {{ with $node.totals }}
+      <div class="walk-summary">
+        <div class="walk-stats-grid">
+          <div><span class="walk-stat-label">Posts:</span><strong>{{ .posts }}</strong></div>
+          {{ if gt .distance_mi 0 }}<div><span class="walk-stat-label">Total distance:</span><strong>{{ .distance_mi }} mi</strong> ({{ .distance_km }} km)</div>{{ end }}
+          {{ if gt .ascent_m 0 }}<div><span class="walk-stat-label">Total ascent:</span><strong>{{ .ascent_m }} m</strong> ({{ .ascent_ft }} ft)</div>{{ end }}
+          {{ if gt .duration_min 0 }}<div><span class="walk-stat-label">Total time:</span><strong>{{ .duration_human }}</strong></div>{{ end }}
+        </div>
+      </div>
+    {{ end }}
+
+    {{ with $node.children }}
+      <h2>Sub-groups</h2>
+      <table class="data-table">
+        <thead><tr><th>Name</th><th>Posts</th><th>Distance</th><th>Ascent</th></tr></thead>
+        <tbody>
+          {{ range . }}
+          <tr>
+            <td><a href="{{ .url | relURL }}"><strong>{{ .name }}</strong></a></td>
+            <td>{{ .totals.posts }}</td>
+            <td>{{ if gt .totals.distance_mi 0 }}{{ .totals.distance_mi }} mi ({{ .totals.distance_km }} km){{ else }}—{{ end }}</td>
+            <td>{{ if gt .totals.ascent_m 0 }}{{ .totals.ascent_m }} m{{ else }}—{{ end }}</td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+    {{ end }}
+
+    {{ with $node.posts }}
+      <h2>All Entries ({{ len . }})</h2>
+      <ul>
+        {{ range . }}
+        <li>
+          <span style="color:var(--text-muted);font-family:monospace;font-size:0.85rem;">{{ .date }}</span>
+          <a href="{{ .url | relURL }}">{{ .title }}</a>
+          {{ if gt .distance_mi 0 }}<span style="color:var(--text-muted);font-size:0.85rem;">· {{ .distance_mi }} mi</span>{{ end }}
+        </li>
+        {{ end }}
+      </ul>
+    {{ end }}
+  </div>
+{{ end }}

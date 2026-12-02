@@ -11,6 +11,9 @@
   {{ end }}
 
   <div class="panel">
+    {{ if eq .Data.Plural "categories" }}
+      {{ partial "taxonomy-breadcrumbs.html" (dict "tax" "categories" "slug" $slug) }}
+    {{ end }}
     <h1 class="post-title">{{ .Title }}</h1>
     <p style="margin:0;color:var(--text-muted);">{{ len .Pages }} posts · <a href="{{ printf "%sindex.xml" .RelPermalink }}">RSS feed</a></p>
     {{ if and $stats (gt $stats.distance_mi 0) }}
@@ -21,6 +24,17 @@
         {{ if gt $stats.duration_min 0 }}<div><span class="walk-stat-label">Total time:</span><strong>{{ $stats.duration_human }}</strong></div>{{ end }}
       </div>
     </div>
+    {{ end }}
+    {{ if eq .Data.Plural "categories" }}
+      {{ $cnode := index ((hugo.Data.generated.taxonomy_tree.categories).nodes | default dict) $slug }}
+      {{ with $cnode.children }}
+      <div style="margin-top:1rem;">
+        <strong>Sub-categories:</strong>
+        {{ range . }}
+          <a class="badge" href="{{ .url | relURL }}">{{ .name }} ({{ .totals.posts }})</a>
+        {{ end }}
+      </div>
+      {{ end }}
     {{ end }}
   </div>
 

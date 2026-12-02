@@ -808,7 +808,115 @@ def main():
             for a in ascs:
                 w.writerow([hid, a["date"], a["title"]])
 
+    # 5. Multi-level taxonomy tree (data/taxonomy_tree.yaml -> data/generated/taxonomy_tree.json)
+    tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
+    tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
+
+    def build_tax_tree(tax_name: str, field_name: str) -> Dict:
+        direct_posts: Dict[str, List[Dict]] = collections.defaultdict(list)
+        term_display: Dict[str, str] = {}
+        for p in posts:
+            for term in p[field_name]:
+                s = slugify(term)
+                direct_posts[s].append(p)
+                term_display.setdefault(s, term)
+
+        nodes_out: Dict[str, Dict] = {}
+        placed_slugs = set()
+
+        def walk_node(raw_node: Dict, ancestors: List[Dict], depth: int) -> Tuple[Optional[Dict], List[Dict]]:
+            name = raw_node["name"]
+            s = slugify(name)
+            placed_slugs.add(s)
+            url = f"/{tax_name}/{s}/"
+            bc = ancestors + [{"name": name, "slug": s, "url": url}]
+
+            child_nodes = []
+            desc_posts_by_url: Dict[str, Dict] = {}
+            for p in direct_posts.get(s, []):
+                desc_posts_by_url[p["url"]] = p
+
+            for ch in raw_node.get("children") or []:
+                cnode, cposts = walk_node(ch, bc, depth + 1)
+                if cnode is not None:
+                    child_nodes.append(cnode)
+                    for cp in cposts:
+                        desc_posts_by_url[cp["url"]] = cp
+
+            all_p = sorted(desc_posts_by_url.values(), key=lambda x: (x["date"], x["url"]), reverse=True)
+            if not all_p and not child_nodes:
+                return None, []
+
+            b = make_bucket()
+            for p in all_p:
+                add_to_bucket(b, p)
+            totals = finalize_bucket(b)
+            has_direct = bool(direct_posts.get(s))
+            node_summary = {
+                "name": name,
+                "slug": s,
+                "url": url,
+                "depth": depth,
+                "has_direct": has_direct,
+                "is_group_only": (not has_direct) and bool(child_nodes),
+                "totals": totals,
+                "children": child_nodes,
+            }
+            nodes_out[s] = {
+                "name": name,
+                "slug": s,
+                "url": url,
+                "breadcrumbs": bc,
+                "has_direct": has_direct,
+                "is_group_only": (not has_direct) and bool(child_nodes),
+                "totals": totals,
+                "children": [
+                    {"name": c["name"], "slug": c["slug"], "url": c["url"], "totals": c["totals"]}
+                    for c in child_nodes
+                ],
+                "posts": [
+                    {
+                        "title": p["title"],
+                        "url": p["url"],
+                        "date": p["date_ymd"],
+                        "distance_mi": p["distance_mi"],
+                        "ascent_m": p["ascent_m"],
+                    }
+                    for p in all_p
+                    if not p["unpublished"]
+                ],
+            }
+            return node_summary, all_p
+
+        root_list = []
+        for top in (tree_cfg or {}).get(tax_name) or []:
+            node, _ = walk_node(top, [], 0)
+            if node is not None:
+                root_list.append(node)
+
+        # Append any term used in posts that wasn't listed in data/taxonomy_tree.yaml
+        for s in sorted(direct_posts.keys()):
+            if s not in placed_slugs:
+                node, _ = walk_node({"name": term_display[s]}, [], 0)
+                if node is not None:
+                    root_list.append(node)
+
+        group_only = [
+            {"slug": s, "name": n["name"]}
+            for s, n in nodes_out.items()
+            if n["is_group_only"]
+        ]
+        return {"tree": root_list, "nodes": nodes_out, "group_only": group_only}
+
+    taxonomy_tree_out = {
+        "walks": build_tax_tree("walks", "walks"),
+        "categories": build_tax_tree("categories", "categories"),
+    }
+
     # Write all generated JSON data files
+    (gen_data / "taxonomy_tree.json").write_text(
+        json.dumps(taxonomy_tree_out, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     (gen_data / "walks.json").write_text(
         json.dumps({"walks": walks_data, "post_nav": dict(post_walk_nav), "walk_links": walk_link_index}, indent=2, ensure_ascii=False),
         encoding="utf-8",
