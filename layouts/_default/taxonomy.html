@@ -1,0 +1,31 @@
+{{ define "main" }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }}</h1>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Posts</th>
+          <th>Distance</th>
+          <th>Ascent</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ $statsMap := dict }}
+        {{ if eq .Data.Plural "walks" }}{{ $statsMap = hugo.Data.generated.stats.walks | default dict }}
+        {{ else if eq .Data.Plural "categories" }}{{ $statsMap = hugo.Data.generated.stats.categories | default dict }}
+        {{ else if eq .Data.Plural "tags" }}{{ $statsMap = hugo.Data.generated.stats.tags | default dict }}
+        {{ end }}
+        {{ range .Data.Terms.Alphabetical }}
+          {{ $s := index $statsMap (.Page.Title | urlize) }}
+          <tr>
+            <td><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a></td>
+            <td>{{ .Count }}</td>
+            <td>{{ if and $s (gt $s.distance_mi 0) }}{{ $s.distance_mi }} mi ({{ $s.distance_km }} km){{ else }}—{{ end }}</td>
+            <td>{{ if and $s (gt $s.ascent_m 0) }}{{ $s.ascent_m }} m{{ else }}—{{ end }}</td>
+          </tr>
+        {{ end }}
+      </tbody>
+    </table>
+  </div>
+{{ end }}

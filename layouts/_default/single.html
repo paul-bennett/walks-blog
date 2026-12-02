@@ -1,0 +1,47 @@
+{{ define "main" }}
+  <article class="post-single">
+    <div class="post-meta">
+      <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Monday, 2 January 2006" }}</time>
+      {{ with .Params.author }}<span>by {{ . }}</span>{{ end }}
+      {{ range .Params.walks }}<a class="badge badge-walk" href="{{ printf "/walks/%s/" (. | urlize) | relURL }}">{{ . }}</a>{{ end }}
+      {{ range .Params.categories }}<a class="badge" href="{{ printf "/categories/%s/" (. | urlize) | relURL }}">{{ . }}</a>{{ end }}
+      {{ range .Params.tags }}<a class="badge" href="{{ printf "/tags/%s/" (. | urlize) | relURL }}">#{{ . }}</a>{{ end }}
+    </div>
+    <h1 class="post-title">{{ .Title }}</h1>
+
+    {{ if and .Params.start .Params.end }}
+      {{ $navs := index (hugo.Data.generated.walks.post_nav | default dict) .RelPermalink }}
+      <p style="margin:0 0 0.75rem;font-size:0.9rem;color:var(--text-muted);">
+        Route:
+        <a href="{{ printf "/places/%s/" (.Params.start | urlize) | relURL }}">{{ .Params.start }}</a>
+        &rarr;
+        <a href="{{ printf "/places/%s/" (.Params.end | urlize) | relURL }}">{{ .Params.end }}</a>
+      </p>
+    {{ end }}
+
+    {{ if not (.HasShortcode "walk-summary") }}
+      {{ partial "walk-summary.html" (dict "page" . "leg" .Params "hideNav" false) }}
+    {{ end }}
+
+    {{ $gpx := .Resources.Match "*.gpx" }}
+    {{ if $gpx }}
+      {{ $gpxRes := index $gpx 0 }}
+      {{ $routeKey := printf "%s-%s-%s" (.Date.Format "2006") (.Date.Format "01") .Slug }}
+      <div class="walk-map" data-geojson="{{ printf "/generated/routes/%s.json" $routeKey | relURL }}" data-elevation-id="elev-{{ $routeKey }}"></div>
+      <div class="elevation-chart" id="elev-{{ $routeKey }}"></div>
+      <p style="margin:0 0 1rem;font-size:0.88rem;"><a href="{{ $gpxRes.RelPermalink }}" download>Download GPX track ({{ $gpxRes.Name }})</a></p>
+    {{ end }}
+
+    <div class="post-content">
+      {{ .Content }}
+    </div>
+
+    {{ if .HasShortcode "walk-summary" }}
+      {{ partial "walk-nav.html" . }}
+    {{ end }}
+
+    {{ partial "post-hills.html" . }}
+  </article>
+
+  {{ partial "giscus.html" . }}
+{{ end }}

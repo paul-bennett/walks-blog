@@ -1,0 +1,17 @@
+<header class="site-header">
+  <div class="container">
+    <h1 class="site-title"><a href="{{ "/" | relURL }}">{{ .Site.Title }}</a></h1>
+    <p class="site-tagline">{{ .Site.Params.description }}</p>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="{{ "/" | relURL }}">Home</a>
+      <a href="{{ "/walks/" | relURL }}">Walks</a>
+      <a href="{{ "/hills/" | relURL }}">Hills</a>
+      <a href="{{ "/places/" | relURL }}">Places</a>
+      <a href="{{ "/map/" | relURL }}">Map</a>
+      <a href="{{ "/stats/" | relURL }}">Stats</a>
+      <a href="{{ "/categories/" | relURL }}">Categories</a>
+      <a href="{{ "/archives/" | relURL }}">Archives</a>
+      <a href="{{ "/index.xml" | relURL }}">RSS</a>
+    </nav>
+  </div>
+</header>

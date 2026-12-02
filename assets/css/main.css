@@ -1,0 +1,276 @@
+:root {
+  --bg: #242424;
+  --surface: #2d2d2d;
+  --surface-alt: #1f1f1f;
+  --border: #444;
+  --text: #e0e0e0;
+  --text-muted: #a6a6a6;
+  --brand: #cc9933;
+  --link: #d8d070;
+  --link-hover: #fff3a1;
+  --accent-green: #6db87a;
+  --max-w: 1120px;
+  --radius: 8px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+a { color: var(--link); text-decoration: none; }
+a:hover { color: var(--link-hover); text-decoration: underline; }
+
+.container {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+/* Header */
+.site-header {
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  padding: 1.25rem 0 0.9rem;
+}
+.site-title {
+  margin: 0;
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.site-title a { color: var(--brand); text-decoration: none; }
+.site-tagline {
+  margin: 0.15rem 0 0.85rem;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+}
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.15rem;
+  font-size: 0.92rem;
+}
+.site-nav a { color: var(--text); font-weight: 500; }
+.site-nav a:hover, .site-nav a.active { color: var(--brand); text-decoration: none; }
+
+/* Main layout */
+.page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 2rem;
+  padding: 1.75rem 0 3rem;
+}
+@media (max-width: 860px) {
+  .page-grid { grid-template-columns: 1fr; }
+}
+
+/* Cards & posts */
+.post-card, .post-single, .panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.4rem 1.6rem;
+  margin-bottom: 1.4rem;
+}
+.post-meta {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-bottom: 0.45rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+}
+.post-title {
+  margin: 0 0 0.75rem;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+.post-title a { color: #f5f5f5; }
+.post-title a:hover { color: var(--brand); text-decoration: none; }
+
+.post-content img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+.post-content img.mt-image-right { float: right; margin: 0.25rem 0 1rem 1.25rem; }
+.post-content img.mt-image-left { float: left; margin: 0.25rem 1.25rem 1rem 0; }
+.post-content::after { content: ""; display: table; clear: both; }
+
+blockquote {
+  background: var(--surface-alt);
+  border-left: 3px solid var(--brand);
+  margin: 1rem 0;
+  padding: 0.65rem 1.2rem;
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+/* Walk summary box */
+.walk-summary {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--brand);
+  border-radius: var(--radius);
+  padding: 0.95rem 1.2rem;
+  margin: 0.75rem 0 1.25rem;
+}
+.walk-summary-subtitle {
+  font-style: italic;
+  color: var(--brand);
+  margin: 0 0 0.5rem;
+  font-size: 1.02rem;
+}
+.walk-stats-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.5rem;
+  font-size: 0.92rem;
+}
+.walk-stat-label { color: var(--text-muted); margin-right: 0.3rem; }
+.walk-nav {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+.walk-stage-badge {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.unlinked-stage { color: var(--text-muted); font-style: italic; }
+
+/* Maps & elevation */
+.walk-map {
+  width: 100%;
+  height: 400px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  margin: 1rem 0;
+  background: #1a1a1a;
+}
+.walk-map.tall { height: 540px; }
+.elevation-chart {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0 1rem;
+}
+.elevation-chart svg { width: 100%; height: 120px; display: block; }
+
+/* Hills & badges */
+.badge {
+  display: inline-block;
+  font-size: 0.76rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  margin-right: 0.25rem;
+}
+.badge-walk { border-color: var(--brand); color: var(--brand); }
+.badge-first { border-color: var(--accent-green); color: var(--accent-green); }
+
+.progress-bar {
+  width: 100%;
+  height: 10px;
+  background: var(--surface-alt);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  margin: 0.4rem 0 0.75rem;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--brand);
+}
+
+/* Tables */
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  margin: 1rem 0;
+}
+table.data-table th, table.data-table td {
+  padding: 0.5rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+table.data-table th {
+  color: var(--brand);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+table.data-table tr.bagged td:first-child { color: var(--accent-green); font-weight: 600; }
+
+/* Sidebar */
+.sidebar-widget {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.15rem;
+  margin-bottom: 1.25rem;
+  font-size: 0.9rem;
+}
+.sidebar-widget h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--brand);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.35rem;
+}
+.sidebar-widget ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sidebar-widget li { margin-bottom: 0.35rem; }
+
+/* Pagination */
+.pagination {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 1.5rem 0;
+}
+.pagination a, .pagination span {
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.pagination .active { border-color: var(--brand); color: var(--brand); font-weight: 600; }
+
+/* Footer */
+.site-footer {
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+  padding: 1.4rem 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.site-footer p { margin: 0.25rem 0; }
+.staging-banner {
+  background: #6b2d00;
+  color: #fff;
+  text-align: center;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}

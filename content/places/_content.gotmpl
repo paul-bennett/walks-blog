@@ -1,0 +1,11 @@
+{{/* Content adapter: generates /places/<slug>/ pages from data/generated/places.json */}}
+{{ with hugo.Data.generated.places }}
+  {{ range $slug, $p := .places }}
+    {{ $.AddPage (dict
+      "kind" "page"
+      "path" $slug
+      "title" $p.name
+      "params" (dict "place_slug" $slug)
+    ) }}
+  {{ end }}
+{{ end }}

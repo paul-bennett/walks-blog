@@ -1,0 +1,21 @@
+{{ define "main" }}
+  {{ $p := index hugo.Data.generated.places.places .Params.place_slug }}
+  <div class="panel">
+    <p style="margin:0 0 0.4rem;font-size:0.88rem;"><a href="{{ "/places/" | relURL }}">&laquo; All places</a></p>
+    <h1 class="post-title">{{ $p.name }}</h1>
+    {{ with $p.grid_ref }}<p>Grid ref: <code>{{ . }}</code></p>{{ end }}
+    {{ if and $p.lat $p.lon }}
+      {{ $pts := slice (dict "name" $p.name "lat" $p.lat "lon" $p.lon "bagged" true) }}
+      <div class="walk-map" data-points='{{ $pts | jsonify }}'></div>
+    {{ end }}
+    <h2>Walks visiting {{ $p.name }}</h2>
+    <ul>
+      {{ range $p.posts }}
+      <li>
+        {{ .date }} — <a href="{{ .url }}">{{ .title }}</a>
+        <span style="color:var(--text-muted);">({{ .role }})</span>
+      </li>
+      {{ end }}
+    </ul>
+  </div>
+{{ end }}

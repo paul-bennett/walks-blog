@@ -1,0 +1,9 @@
+{{ $legIdx := .Get "leg" }}
+{{ if ne $legIdx "" }}
+  {{ $legs := .Page.Params.walk_legs }}
+  {{ with index $legs (int $legIdx) }}
+    {{ partial "walk-summary.html" (dict "page" $.Page "leg" . "hideNav" true) }}
+  {{ end }}
+{{ else }}
+  {{ partial "walk-summary.html" (dict "page" .Page "leg" .Page.Params "hideNav" false) }}
+{{ end }}

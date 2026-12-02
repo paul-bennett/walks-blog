@@ -1,0 +1,851 @@
+#!/usr/bin/env python3
+"""
+Pre-build pipeline for the Hugo walking blog.
+
+Runs before `hugo` (locally and in GitHub Actions) to generate:
+  - data/generated/walks.json        (stage chaining, prev/next nav, walk totals)
+  - data/generated/stats.json        (totals by walk, category, tag, year, overall)
+  - data/generated/places.json       (gazetteer places + posts visiting each place)
+  - data/generated/hills.json        (DoBIH hill lists, bagged hills, per-post badges)
+  - static/generated/routes/*.json   (simplified GeoJSON + elevation + photo EXIF per post)
+  - static/generated/walks/*.geojson (combined GeoJSON per walk)
+  - static/generated/all_routes.geojson
+  - static/exports/hill-bagging.csv  (hill-bagging.co.uk import CSV)
+"""
+
+import argparse
+import collections
+import csv
+import json
+import math
+import os
+import re
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import yaml
+
+KM_PER_MILE = 1.609344
+EARTH_R_M = 6371000.0
+
+
+def slugify(text: str) -> str:
+    text = (text or "").lower().strip()
+    text = re.sub(r"['’]", "", text)
+    text = re.sub(r"[^a-z0-9]+", "-", text)
+    return text.strip("-") or "item"
+
+
+def norm_place(name: str) -> str:
+    s = (name or "").lower().strip()
+    s = re.sub(r"\bsaint\b", "st", s)
+    s = re.sub(r"\bst\.", "st", s)
+    s = re.sub(r"['’.,()\"-]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def duration_to_minutes(dur: Optional[str]) -> int:
+    if not dur:
+        return 0
+    m = re.fullmatch(r"(\d+):(\d\d)", str(dur).strip())
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else 0
+
+
+def format_duration_human(total_minutes: int) -> str:
+    if total_minutes <= 0:
+        return "0 minutes"
+    days, rem = divmod(total_minutes, 60 * 24)
+    hours, mins = divmod(rem, 60)
+    parts = []
+    if days:
+        parts.append(f"{days} day" + ("" if days == 1 else "s"))
+    if hours:
+        parts.append(f"{hours} hour" + ("" if hours == 1 else "s"))
+    if mins:
+        parts.append(f"{mins} minute" + ("" if mins == 1 else "s"))
+    return " ".join(parts)
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * EARTH_R_M * math.asin(min(1.0, math.sqrt(a)))
+
+
+def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tuple[float, float]]:
+    """Douglas-Peucker simplification on (lon, lat) pairs."""
+    if len(pts) <= 2:
+        return pts
+    (x1, y1), (x2, y2) = pts[0], pts[-1]
+    dx, dy = x2 - x1, y2 - y1
+    denom = math.hypot(dx, dy)
+    max_d, idx = 0.0, 0
+    for i in range(1, len(pts) - 1):
+        px, py = pts[i]
+        d = abs(dy * px - dx * py + x2 * y1 - y2 * x1) / denom if denom else math.hypot(px - x1, py - y1)
+        if d > max_d:
+            max_d, idx = d, i
+    if max_d > eps:
+        left = simplify_dp(pts[: idx + 1], eps)
+        right = simplify_dp(pts[idx:], eps)
+        return left[:-1] + right
+    return [pts[0], pts[-1]]
+
+
+def parse_gpx(path: Path) -> Dict:
+    tree = ET.parse(path)
+    root = tree.getroot()
+    pts = []  # (lat, lon, ele_or_none)
+    for el in root.iter():
+        if el.tag.endswith("trkpt"):
+            lat = float(el.attrib["lat"])
+            lon = float(el.attrib["lon"])
+            ele = None
+            for child in el:
+                if child.tag.endswith("ele") and child.text:
+                    try:
+                        ele = float(child.text.strip())
+                    except ValueError:
+                        pass
+            pts.append((lat, lon, ele))
+    if not pts:
+        return {"points": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
+
+    dist_m = 0.0
+    ascent = 0.0
+    descent = 0.0
+    profile = []
+    step = max(1, len(pts) // 160)
+    last_ele = pts[0][2]
+    for i, (lat, lon, ele) in enumerate(pts):
+        if i > 0:
+            dist_m += haversine_m(pts[i - 1][0], pts[i - 1][1], lat, lon)
+            if ele is not None and last_ele is not None:
+                diff = ele - last_ele
+                if abs(diff) >= 2.0:  # 2m deadband reduces GPS elevation jitter
+                    if diff > 0:
+                        ascent += diff
+                    else:
+                        descent += -diff
+                    last_ele = ele
+            elif ele is not None:
+                last_ele = ele
+        if i % step == 0 or i == len(pts) - 1:
+            if ele is not None:
+                profile.append([round(dist_m / 1000.0, 2), round(ele, 1)])
+
+    coords = simplify_dp([(lon, lat) for lat, lon, _ in pts])
+    return {
+        "points": pts,
+        "coords": [[round(x, 5), round(y, 5)] for x, y in coords],
+        "distance_km": round(dist_m / 1000.0, 2),
+        "ascent_m": int(round(ascent)),
+        "descent_m": int(round(descent)),
+        "elevation": profile,
+    }
+
+
+def read_front_matter(md_path: Path) -> Tuple[Dict, str]:
+    text = md_path.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        return {}, text
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return {}, text
+    fm = yaml.safe_load(text[4:end]) or {}
+    return fm, text[end + 5 :]
+
+
+def lookup_place_online(name: str, os_api_key: str) -> Optional[Dict]:
+    """Best-effort lookup: OS Names API first (GB), then Nominatim. Never raises."""
+    if os_api_key:
+        try:
+            q = urllib.parse.urlencode({"query": name, "maxresults": 1, "key": os_api_key})
+            url = f"https://api.os.uk/search/names/v1/find?{q}"
+            with urllib.request.urlopen(url, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                results = data.get("results") or []
+                if results:
+                    ge = results[0].get("GAZETTEER_ENTRY", {})
+                    # OS Names returns British National Grid E/N; fall back to Nominatim for WGS84 if needed
+                    if ge.get("NAME1"):
+                        return {"name": name, "source": "os_names", "region": ge.get("COUNTY_UNITARY", "")}
+        except Exception:
+            pass
+    try:
+        q = urllib.parse.urlencode({"q": f"{name}, UK", "format": "json", "limit": 1})
+        req = urllib.request.Request(
+            f"https://nominatim.openstreetmap.org/search?{q}",
+            headers={"User-Agent": "pab-angellane-blog-builder/1.0"},
+        )
+        time.sleep(1.1)  # Nominatim 1 req/s rate limit
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            arr = json.loads(resp.read().decode("utf-8"))
+            if arr:
+                return {
+                    "name": name,
+                    "lat": round(float(arr[0]["lat"]), 5),
+                    "lon": round(float(arr[0]["lon"]), 5),
+                    "source": "nominatim",
+                }
+    except Exception:
+        pass
+    return None
+
+
+def load_dobih(csv_path: Path) -> Tuple[Dict[int, Dict], Dict[str, List[int]]]:
+    """Load DoBIH or hill-bagging.co.uk CSV if present. Returns (hills_by_id, ids_by_classification)."""
+    if not csv_path.exists():
+        return {}, {}
+    hills = {}
+    by_class = collections.defaultdict(list)
+    non_flag_cols = {
+        "number", "hillnumber", "hill number", "name", "hillname", "region", "section", "area",
+        "parent", "classification", "metres", "feet", "gridref", "grid ref", "gridref10",
+        "colgridref", "colheight", "drop", "feature", "observations", "survey", "revision",
+        "comments", "map50", "map25", "xcoord", "ycoord", "latitude", "longitude", "country",
+        "climbed", "tumponly",
+    }
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        for raw_row in reader:
+            row = {k.strip().lower(): (v.strip() if isinstance(v, str) else v) for k, v in raw_row.items() if k}
+            num_str = row.get("number") or row.get("hillnumber") or row.get("hill number")
+            if not num_str:
+                continue
+            try:
+                hid = int(num_str)
+                lat = float(row["latitude"])
+                lon = float(row["longitude"])
+                metres = float(row["metres"])
+            except (KeyError, ValueError):
+                continue
+            name = row.get("name") or row.get("hillname") or ""
+            class_set = {c.strip() for c in (row.get("classification") or "").split(",") if c.strip()}
+            for orig_k, orig_v in raw_row.items():
+                if not orig_k:
+                    continue
+                k_clean = orig_k.strip()
+                if k_clean.lower() not in non_flag_cols and str(orig_v).strip() == "1":
+                    class_set.add(k_clean)
+            classes = sorted(class_set)
+            h = {
+                "id": hid,
+                "name": name,
+                "slug": f"{slugify(name)}-{hid}",
+                "metres": round(metres, 1),
+                "feet": int(round(metres * 3.28084)),
+                "drop": float(row["drop"]) if row.get("drop") else 0.0,
+                "grid_ref": row.get("grid ref") or row.get("gridref") or "",
+                "section": row.get("section") or row.get("region") or "",
+                "area": row.get("area") or row.get("country") or "",
+                "lat": round(lat, 5),
+                "lon": round(lon, 5),
+                "classes": classes,
+            }
+            hills[hid] = h
+            for c in classes:
+                by_class[c].append(hid)
+    return hills, by_class
+
+
+def match_gpx_to_hills(pts: List[Tuple[float, float, Optional[float]]], hills: Dict[int, Dict]) -> Tuple[List[int], List[Dict]]:
+    """Match GPX points against DoBIH summits: hit <= 25m (+ 30m vertical), near miss 25-100m."""
+    if not pts or not hills:
+        return [], []
+    lats = [p[0] for p in pts]
+    lons = [p[1] for p in pts]
+    min_lat, max_lat = min(lats) - 0.002, max(lats) + 0.002
+    min_lon, max_lon = min(lons) - 0.003, max(lons) + 0.003
+
+    hits = []
+    near_misses = []
+    for hid, h in hills.items():
+        if not (min_lat <= h["lat"] <= max_lat and min_lon <= h["lon"] <= max_lon):
+            continue
+        best_d = 1e9
+        best_ele = None
+        for lat, lon, ele in pts:
+            d = haversine_m(lat, lon, h["lat"], h["lon"])
+            if d < best_d:
+                best_d = d
+                best_ele = ele
+        if best_d <= 25.0:
+            if best_ele is None or abs(best_ele - h["metres"]) <= 30.0:
+                hits.append(hid)
+            else:
+                near_misses.append({"id": hid, "name": h["name"], "dist_m": round(best_d, 1), "reason": "elevation"})
+        elif best_d <= 100.0:
+            near_misses.append({"id": hid, "name": h["name"], "dist_m": round(best_d, 1), "reason": "25-100m"})
+    return sorted(hits), near_misses
+
+
+def make_bucket() -> Dict:
+    return {
+        "distance_mi": 0.0,
+        "distance_km": 0.0,
+        "ascent_m": 0,
+        "duration_min": 0,
+        "days": set(),
+        "walks": 0,
+        "writeups": 0,
+        "posts": 0,
+    }
+
+
+def add_to_bucket(b: Dict, post: Dict):
+    b["posts"] += 1
+    has_walk_stats = post["distance_mi"] > 0 or post["ascent_m"] > 0 or post["duration_min"] > 0 or post["leg_count"] > 0 or bool(post["start"] and post["end"])
+    if has_walk_stats:
+        b["distance_mi"] += post["distance_mi"]
+        b["distance_km"] += post["distance_km"]
+        b["ascent_m"] += post["ascent_m"]
+        b["duration_min"] += post["duration_min"]
+        if post["date_ymd"]:
+            b["days"].add(post["date_ymd"])
+        b["walks"] += max(1, post["leg_count"])
+        if not post["unpublished"]:
+            b["writeups"] += 1
+
+
+def finalize_bucket(b: Dict) -> Dict:
+    return {
+        "distance_mi": round(b["distance_mi"], 2),
+        "distance_km": round(b["distance_km"], 2),
+        "ascent_m": int(round(b["ascent_m"])),
+        "ascent_ft": int(round(b["ascent_m"] * 3.28084)),
+        "duration_min": b["duration_min"],
+        "duration_human": format_duration_human(b["duration_min"]),
+        "days": len(b["days"]),
+        "walks": b["walks"],
+        "writeups": b["writeups"],
+        "posts": b["posts"],
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Pre-build data generator for Hugo walking blog.")
+    ap.add_argument("--root", default=".", help="Hugo site root")
+    ap.add_argument("--lookup-gazetteer", action="store_true", help="Look up unknown place names online (OS Names / Nominatim)")
+    ap.add_argument("--staging", action="store_true", help="Include draft posts in generated data")
+    args = ap.parse_args()
+
+    root = Path(args.root).resolve()
+    posts_dir = root / "content" / "posts"
+    gen_data = root / "data" / "generated"
+    gen_static = root / "static" / "generated"
+    exports_dir = root / "static" / "exports"
+    for d in (gen_data, gen_static / "routes", gen_static / "walks", exports_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # Load gazetteer cache
+    gaz_path = root / "data" / "gazetteer.yaml"
+    gaz_raw = yaml.safe_load(gaz_path.read_text(encoding="utf-8")) if gaz_path.exists() else {}
+    gaz_places: Dict[str, Dict] = (gaz_raw or {}).get("places") or {}
+    alias_to_canon: Dict[str, str] = {}
+    for pslug, pdata in gaz_places.items():
+        alias_to_canon[norm_place(pdata.get("name", pslug))] = pslug
+        for al in pdata.get("aliases") or []:
+            alias_to_canon[norm_place(al)] = pslug
+
+    def canon_place(name: str) -> Tuple[str, str]:
+        """Returns (canonical_slug, display_name)."""
+        np = norm_place(name)
+        if np in alias_to_canon:
+            ps = alias_to_canon[np]
+            return ps, gaz_places[ps].get("name", name)
+        ps = slugify(np)
+        return ps, name
+
+    # Load DoBIH if present
+    dobih_csv = root / "data" / "dobih" / "hillcsv.csv"
+    dobih_hills, dobih_by_class = load_dobih(dobih_csv)
+    hill_lists_cfg = yaml.safe_load((root / "data" / "hill_lists.yaml").read_text(encoding="utf-8")) or {"lists": []}
+    extra_ascents_cfg = yaml.safe_load((root / "data" / "ascents_extra.yaml").read_text(encoding="utf-8")) or {"ascents": []}
+
+    # Scan all posts
+    posts = []
+    all_route_features = []
+    near_miss_report = []
+    discrepancies = []
+
+    for md in sorted(posts_dir.rglob("index.md")):
+        fm, _ = read_front_matter(md)
+        if not fm:
+            continue
+        if fm.get("draft") and not args.staging:
+            continue
+
+        date_str = str(fm.get("date", ""))
+        date_ymd = date_str[:10]
+        year = date_str[:4]
+        month = date_str[5:7]
+        slug = fm.get("slug") or md.parent.name
+        rel_path = str(md.parent.relative_to(root / "content"))
+        url = f"/{year}/{month}/{slug}/"
+        unpublished = bool(fm.get("unpublished", False))
+
+        # Parse distance (accept either distance_mi or distance_km)
+        if "distance_mi" in fm and fm["distance_mi"] is not None:
+            d_mi = float(fm["distance_mi"])
+            d_km = d_mi * KM_PER_MILE
+        elif "distance_km" in fm and fm["distance_km"] is not None:
+            d_km = float(fm["distance_km"])
+            d_mi = d_km / KM_PER_MILE
+        else:
+            d_mi, d_km = 0.0, 0.0
+
+        ascent_m = int(round(float(fm.get("ascent_m") or 0)))
+        dur_min = duration_to_minutes(fm.get("duration"))
+        leg_count = len(fm.get("walk_legs") or [])
+
+        # Auto-parse start/end from title if omitted
+        title = str(fm.get("title", ""))
+        start = fm.get("start")
+        end = fm.get("end")
+        if not (start and end) and "→" in title:
+            parts = title.split("→", 1)
+            start, end = parts[0].strip(), parts[1].strip()
+
+        # Check for GPX in page bundle
+        gpx_files = sorted(md.parent.glob("*.gpx"))
+        gpx_rel = None
+        gpx_data = None
+        hills = [int(h) for h in (fm.get("hills") or [])]
+
+        if gpx_files:
+            gpx_file = gpx_files[0]
+            gpx_rel = gpx_file.name
+            gpx_data = parse_gpx(gpx_file)
+            if d_mi == 0 and gpx_data["distance_km"] > 0:
+                d_km = gpx_data["distance_km"]
+                d_mi = d_km / KM_PER_MILE
+            elif d_mi > 0 and gpx_data["distance_km"] > 0:
+                diff_mi = abs(d_mi - gpx_data["distance_km"] / KM_PER_MILE)
+                if diff_mi > 0.5 and diff_mi / d_mi > 0.2:
+                    discrepancies.append(f"{url}: front matter {d_mi:.2f} mi vs GPX {gpx_data['distance_km']/KM_PER_MILE:.2f} mi")
+            if ascent_m == 0 and gpx_data["ascent_m"] > 0:
+                ascent_m = gpx_data["ascent_m"]
+
+            if dobih_hills and not fm.get("hills_reviewed"):
+                matched, nears = match_gpx_to_hills(gpx_data["points"], dobih_hills)
+                hills = sorted(set(hills) | set(matched))
+                if nears:
+                    near_miss_report.append({"url": url, "title": title, "near_misses": nears})
+
+            if gpx_data["coords"]:
+                route_json = {
+                    "type": "Feature",
+                    "properties": {
+                        "title": title,
+                        "url": url,
+                        "date": date_ymd,
+                        "distance_mi": round(d_mi, 2),
+                        "distance_km": round(d_km, 2),
+                        "ascent_m": ascent_m,
+                        "descent_m": gpx_data["descent_m"],
+                        "elevation": gpx_data["elevation"],
+                        "gpx": gpx_rel,
+                    },
+                    "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
+                }
+                (gen_static / "routes" / f"{year}-{month}-{slug}.json").write_text(
+                    json.dumps(route_json, separators=(",", ":")), encoding="utf-8"
+                )
+                all_route_features.append(
+                    {
+                        "type": "Feature",
+                        "properties": {"title": title, "url": url, "date": date_ymd, "walks": fm.get("walks") or []},
+                        "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
+                    }
+                )
+
+        posts.append(
+            {
+                "rel_path": rel_path,
+                "url": url,
+                "route_key": f"{year}-{month}-{slug}" if gpx_data and gpx_data["coords"] else None,
+                "title": title,
+                "date": date_str,
+                "date_ymd": date_ymd,
+                "year": year,
+                "author": fm.get("author", "Paul"),
+                "unpublished": unpublished,
+                "categories": fm.get("categories") or [],
+                "tags": fm.get("tags") or [],
+                "walks": fm.get("walks") or [],
+                "start": start,
+                "end": end,
+                "distance_mi": round(d_mi, 2),
+                "distance_km": round(d_km, 2),
+                "ascent_m": ascent_m,
+                "duration_min": dur_min,
+                "duration": fm.get("duration") or "",
+                "subtitle": fm.get("subtitle") or "",
+                "leg_count": leg_count,
+                "hills": hills,
+                "gpx": gpx_rel,
+                "coords": gpx_data["coords"] if gpx_data else None,
+            }
+        )
+
+    # Sort chronologically for cumulative stats
+    posts.sort(key=lambda p: (p["date"], p["url"]))
+
+    # 1. Build places index (+ optional online lookup)
+    places_index: Dict[str, Dict] = {}
+    os_api_key = os.environ.get("OS_API_KEY", "")
+    gaz_dirty = False
+
+    def register_place(raw_name: str, post: Dict, role: str):
+        nonlocal gaz_dirty
+        pslug, display = canon_place(raw_name)
+        if pslug not in places_index:
+            info = gaz_places.get(pslug, {})
+            if args.lookup_gazetteer and not info.get("lat"):
+                found = lookup_place_online(display, os_api_key)
+                if found:
+                    gaz_places[pslug] = {**info, **found}
+                    info = gaz_places[pslug]
+                    gaz_dirty = True
+            places_index[pslug] = {
+                "slug": pslug,
+                "name": info.get("name", display),
+                "lat": info.get("lat"),
+                "lon": info.get("lon"),
+                "grid_ref": info.get("grid_ref", ""),
+                "posts": [],
+            }
+        if not post["unpublished"]:
+            places_index[pslug]["posts"].append(
+                {"title": post["title"], "url": post["url"], "date": post["date_ymd"], "role": role, "walks": post["walks"]}
+            )
+
+    for p in posts:
+        if p["start"]:
+            register_place(p["start"], p, "start")
+        if p["end"]:
+            register_place(p["end"], p, "end")
+
+    if gaz_dirty:
+        gaz_path.write_text(yaml.safe_dump({"places": gaz_places}, sort_keys=True, allow_unicode=True), encoding="utf-8")
+
+    # 2. Walk chaining + per-walk stats + walk GeoJSON
+    walks_data: Dict[str, Dict] = {}
+    post_walk_nav: Dict[str, Dict[str, Dict]] = collections.defaultdict(dict)  # post_url -> walk_slug -> nav info
+    walk_link_index: Dict[str, Dict] = {"starts": {}, "ends": {}}
+
+    posts_by_walk: Dict[str, List[Dict]] = collections.defaultdict(list)
+    for p in posts:
+        for w in p["walks"]:
+            posts_by_walk[w].append(p)
+
+    for walk_name, wposts in sorted(posts_by_walk.items()):
+        wslug = slugify(walk_name)
+        bucket = make_bucket()
+        for p in wposts:
+            add_to_bucket(bucket, p)
+
+        stages = [p for p in wposts if p["start"] and p["end"]]
+        essays = [p for p in wposts if not (p["start"] and p["end"])]
+
+        by_start: Dict[str, List[Dict]] = collections.defaultdict(list)
+        by_end: Dict[str, List[Dict]] = collections.defaultdict(list)
+        for s in stages:
+            ss, _ = canon_place(s["start"])
+            es, _ = canon_place(s["end"])
+            by_start[ss].append(s)
+            by_end[es].append(s)
+            # Global walk-link index (prefer Coastwalk, then any walk)
+            if walk_name == "Coastwalk" or norm_place(s["start"]) not in walk_link_index["starts"]:
+                walk_link_index["starts"][norm_place(s["start"])] = {
+                    "place": s["start"],
+                    "url": None if s["unpublished"] else s["url"],
+                    "unpublished": s["unpublished"],
+                }
+            if walk_name == "Coastwalk" or norm_place(s["end"]) not in walk_link_index["ends"]:
+                walk_link_index["ends"][norm_place(s["end"])] = {
+                    "place": s["end"],
+                    "url": None if s["unpublished"] else s["url"],
+                    "unpublished": s["unpublished"],
+                }
+
+        # Order stages by following start->end chains (without guessing across breaks)
+        visited = set()
+        ordered_stages = []
+        # Heads: stages whose start has no incoming end
+        heads = [s for s in stages if canon_place(s["start"])[0] not in by_end]
+        for seed in heads + stages:
+            if seed["url"] in visited:
+                continue
+            cur = seed
+            while cur and cur["url"] not in visited:
+                visited.add(cur["url"])
+                ordered_stages.append(cur)
+                es, _ = canon_place(cur["end"])
+                nxt_candidates = [c for c in by_start.get(es, []) if c["url"] not in visited]
+                cur = nxt_candidates[0] if nxt_candidates else None
+
+        total_walk_mi = round(sum(s["distance_mi"] for s in ordered_stages), 2)
+        total_walk_km = round(sum(s["distance_km"] for s in ordered_stages), 2)
+        cum_mi = 0.0
+        cum_km = 0.0
+        stage_rows = []
+        walk_features = []
+
+        for idx, s in enumerate(ordered_stages, 1):
+            cum_mi = round(cum_mi + s["distance_mi"], 2)
+            cum_km = round(cum_km + s["distance_km"], 2)
+            ss, sname = canon_place(s["start"])
+            es, ename = canon_place(s["end"])
+
+            prev_candidates = [c for c in by_end.get(ss, []) if c["url"] != s["url"]]
+            next_candidates = [c for c in by_start.get(es, []) if c["url"] != s["url"]]
+            prev_s = prev_candidates[0] if prev_candidates else None
+            next_s = next_candidates[0] if next_candidates else None
+
+            nav = {
+                "walk_name": walk_name,
+                "walk_slug": wslug,
+                "stage_num": idx,
+                "stage_total": len(ordered_stages),
+                "cum_mi": cum_mi,
+                "cum_km": cum_km,
+                "total_mi": total_walk_mi,
+                "total_km": total_walk_km,
+                "start_slug": ss,
+                "end_slug": es,
+                "prev": (
+                    {"place": prev_s["start"], "title": prev_s["title"], "url": None if prev_s["unpublished"] else prev_s["url"], "unpublished": prev_s["unpublished"]}
+                    if prev_s
+                    else None
+                ),
+                "next": (
+                    {"place": next_s["end"], "title": next_s["title"], "url": None if next_s["unpublished"] else next_s["url"], "unpublished": next_s["unpublished"]}
+                    if next_s
+                    else None
+                ),
+            }
+            post_walk_nav[s["url"]][wslug] = nav
+
+            stage_rows.append(
+                {
+                    "stage_num": idx,
+                    "title": s["title"],
+                    "url": None if s["unpublished"] else s["url"],
+                    "unpublished": s["unpublished"],
+                    "date": s["date_ymd"],
+                    "start": sname,
+                    "start_slug": ss,
+                    "end": ename,
+                    "end_slug": es,
+                    "distance_mi": s["distance_mi"],
+                    "distance_km": s["distance_km"],
+                    "cum_mi": cum_mi,
+                    "cum_km": cum_km,
+                    "ascent_m": s["ascent_m"],
+                    "duration": s["duration"],
+                }
+            )
+            if s["coords"]:
+                walk_features.append(
+                    {
+                        "type": "Feature",
+                        "properties": {"title": s["title"], "url": s["url"], "stage": idx},
+                        "geometry": {"type": "LineString", "coordinates": s["coords"]},
+                    }
+                )
+
+        if walk_features:
+            (gen_static / "walks" / f"{wslug}.geojson").write_text(
+                json.dumps({"type": "FeatureCollection", "features": walk_features}, separators=(",", ":")),
+                encoding="utf-8",
+            )
+
+        walks_data[wslug] = {
+            "name": walk_name,
+            "slug": wslug,
+            "totals": finalize_bucket(bucket),
+            "stage_count": len(stage_rows),
+            "has_map": bool(walk_features),
+            "stages": stage_rows,
+            "essays": [{"title": e["title"], "url": e["url"], "date": e["date_ymd"]} for e in essays if not e["unpublished"]],
+        }
+
+    # 3. Stats by category, tag, year, overall + running cumulative per post
+    overall = make_bucket()
+    by_cat = collections.defaultdict(make_bucket)
+    by_tag = collections.defaultdict(make_bucket)
+    by_year = collections.defaultdict(make_bucket)
+    cat_cum: Dict[str, Dict[str, float]] = collections.defaultdict(dict)
+    tag_cum: Dict[str, Dict[str, float]] = collections.defaultdict(dict)
+
+    for p in posts:
+        add_to_bucket(overall, p)
+        if p["year"]:
+            add_to_bucket(by_year[p["year"]], p)
+        for c in p["categories"]:
+            cs = slugify(c)
+            add_to_bucket(by_cat[cs], p)
+            if p["distance_mi"] > 0:
+                cat_cum[cs][p["url"]] = round(by_cat[cs]["distance_mi"], 2)
+        for t in p["tags"]:
+            ts = slugify(t)
+            add_to_bucket(by_tag[ts], p)
+            if p["distance_mi"] > 0:
+                tag_cum[ts][p["url"]] = round(by_tag[ts]["distance_mi"], 2)
+
+    stats_out = {
+        "overall": finalize_bucket(overall),
+        "walks": {k: v["totals"] for k, v in walks_data.items()},
+        "categories": {k: finalize_bucket(v) for k, v in by_cat.items()},
+        "tags": {k: finalize_bucket(v) for k, v in by_tag.items()},
+        "years": {k: finalize_bucket(v) for k, v in sorted(by_year.items(), reverse=True)},
+        "cat_cum": dict(cat_cum),
+        "tag_cum": dict(tag_cum),
+    }
+
+    # 4. DoBIH hill-bagging summaries & export CSV
+    ascents_by_hill: Dict[int, List[Dict]] = collections.defaultdict(list)
+    for ex in extra_ascents_cfg.get("ascents") or []:
+        if "dobih" in ex:
+            ascents_by_hill[int(ex["dobih"])].append(
+                {"date": str(ex.get("date") or ""), "url": None, "title": ex.get("note") or "Pre-blog ascent", "extra": True}
+            )
+    for p in posts:
+        for hid in p["hills"]:
+            ascents_by_hill[hid].append(
+                {"date": p["date_ymd"], "url": None if p["unpublished"] else p["url"], "title": p["title"], "extra": False}
+            )
+    for hid in ascents_by_hill:
+        ascents_by_hill[hid].sort(key=lambda a: a["date"] or "9999-99-99")
+
+    # Determine first ascents per post
+    post_hills_out: Dict[str, List[Dict]] = {}
+    for p in posts:
+        if not p["hills"]:
+            continue
+        items = []
+        for hid in p["hills"]:
+            h = dobih_hills.get(hid, {"id": hid, "name": f"DoBIH #{hid}", "slug": f"hill-{hid}", "metres": 0, "feet": 0, "classes": []})
+            first = ascents_by_hill[hid][0]
+            is_first = (first["url"] == p["url"]) and (first["date"] == p["date_ymd"])
+            items.append(
+                {
+                    "id": hid,
+                    "name": h["name"],
+                    "slug": h["slug"],
+                    "metres": h["metres"],
+                    "feet": h["feet"],
+                    "classes": h["classes"],
+                    "first_ascent": is_first,
+                }
+            )
+        post_hills_out[p["url"]] = items
+
+    lists_out = []
+    for lcfg in hill_lists_cfg.get("lists") or []:
+        code = lcfg["code"]
+        member_ids = dobih_by_class.get(code, [])
+        rows = []
+        bagged_count = 0
+        for hid in member_ids:
+            h = dobih_hills[hid]
+            ascs = ascents_by_hill.get(hid, [])
+            bagged = bool(ascs)
+            if bagged:
+                bagged_count += 1
+            rows.append(
+                {
+                    "id": hid,
+                    "name": h["name"],
+                    "slug": h["slug"],
+                    "metres": h["metres"],
+                    "feet": h["feet"],
+                    "section": h["section"],
+                    "lat": h["lat"],
+                    "lon": h["lon"],
+                    "bagged": bagged,
+                    "first_date": ascs[0]["date"] if bagged else "",
+                    "ascent_count": len(ascs),
+                    "first_url": ascs[0]["url"] if bagged else None,
+                }
+            )
+        rows.sort(key=lambda r: (-r["metres"], r["name"]))
+        total = len(rows)
+        pct = round((bagged_count / total) * 100.0, 1) if total else 0.0
+        lists_out.append(
+            {
+                "slug": lcfg["slug"],
+                "name": lcfg["name"],
+                "code": code,
+                "description": lcfg.get("description", ""),
+                "bagged": bagged_count,
+                "total": total,
+                "percent": pct,
+                "hills": rows,
+            }
+        )
+
+    bagged_hills_detail = {}
+    for hid, ascs in ascents_by_hill.items():
+        h = dobih_hills.get(hid, {"id": hid, "name": f"DoBIH #{hid}", "slug": f"hill-{hid}", "metres": 0, "feet": 0, "classes": [], "lat": None, "lon": None, "grid_ref": "", "area": ""})
+        bagged_hills_detail[h["slug"]] = {**h, "ascents": ascs}
+
+    # Write hill-bagging.co.uk import CSV
+    with (exports_dir / "hill-bagging.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        for hid, ascs in sorted(ascents_by_hill.items()):
+            for a in ascs:
+                w.writerow([hid, a["date"], a["title"]])
+
+    # Write all generated JSON data files
+    (gen_data / "walks.json").write_text(
+        json.dumps({"walks": walks_data, "post_nav": dict(post_walk_nav), "walk_links": walk_link_index}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")
+    (gen_data / "places.json").write_text(json.dumps({"places": places_index}, indent=2, ensure_ascii=False), encoding="utf-8")
+    (gen_data / "hills.json").write_text(
+        json.dumps(
+            {
+                "dobih_loaded": bool(dobih_hills),
+                "lists": lists_out,
+                "bagged": bagged_hills_detail,
+                "post_hills": post_hills_out,
+                "total_bagged_unique": len(ascents_by_hill),
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (gen_static / "all_routes.geojson").write_text(
+        json.dumps({"type": "FeatureCollection", "features": all_route_features}, separators=(",", ":")),
+        encoding="utf-8",
+    )
+
+    print(
+        f"Prebuild complete: {len(posts)} posts, {len(walks_data)} walks, "
+        f"{len(places_index)} places, {len(all_route_features)} GPX routes, "
+        f"{len(ascents_by_hill)} bagged hills."
+    )
+    if discrepancies:
+        print(f"Distance discrepancies ({len(discrepancies)}):")
+        for d in discrepancies[:20]:
+            print("  -", d)
+    if near_miss_report:
+        print(f"DoBIH near misses (25-100m) on {len(near_miss_report)} posts:")
+        for nm in near_miss_report[:20]:
+            print("  -", nm["url"], nm["near_misses"])
+
+
+if __name__ == "__main__":
+    main()

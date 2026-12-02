@@ -1,0 +1,75 @@
+# Pull-Based Hosting Setup (`paul-bennett/blog-built`)
+
+Zero hosting credentials are stored on GitHub. GitHub Actions builds `live` and
+`staging` on every push to `main` (plus daily at 06:00 UTC for scheduled posts)
+and force-pushes single orphan commits to the private `paul-bennett/blog-built`
+repository. Your web host pulls changes via a read-only deploy key.
+
+## 1. Create a write deploy key for GitHub Actions
+
+On your Mac (or anywhere temporary):
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "actions-push-blog-built" -f /tmp/actions_blog_built
+```
+
+1. In **`paul-bennett/blog-built`** → Settings → Deploy keys → **Add deploy key**:
+   - Title: `GitHub Actions push`
+   - Key: paste `/tmp/actions_blog_built.pub`
+   - Tick **Allow write access**
+2. In **`paul-bennett/blog`** → Settings → Secrets and variables → Actions → **Secrets**:
+   - Name: `BUILT_REPO_DEPLOY_KEY`
+   - Value: paste the private key `/tmp/actions_blog_built`
+3. Optional repository **Variables** in `paul-bennett/blog` (Settings → Secrets and variables → Actions → Variables):
+   - `STAGING_BASE_URL` (defaults to `https://staging.angellane.org/`)
+   - `BUILT_REPO` (defaults to `paul-bennett/blog-built`)
+4. Optional secret `OS_API_KEY` in `paul-bennett/blog` for OS Maps tiles.
+5. Delete the temporary files: `rm /tmp/actions_blog_built /tmp/actions_blog_built.pub`.
+
+## 2. Create a read-only deploy key on your web host
+
+SSH into your web host and run:
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "host-pull-blog-built" -f ~/.ssh/id_blog_built_ro
+cat ~/.ssh/id_blog_built_ro.pub
+```
+
+In **`paul-bennett/blog-built`** → Settings → Deploy keys → **Add deploy key**:
+- Title: `Web host pull (read-only)`
+- Key: paste `~/.ssh/id_blog_built_ro.pub`
+- Leave **Allow write access** **UNCHECKED**.
+
+Test SSH from the host (also adds `github.com` to `~/.ssh/known_hosts`):
+
+```bash
+ssh -T -i ~/.ssh/id_blog_built_ro git@github.com
+```
+
+## 3. Install `host-pull.sh` and cron job on your host
+
+Copy `tools/host-pull.sh` to your host (e.g. `~/bin/host-pull.sh`), `chmod +x ~/bin/host-pull.sh`, and add a cron entry (`crontab -e`):
+
+```cron
+*/10 * * * * LIVE_DIR=/path/to/live STAGING_DIR=/path/to/staging ~/bin/host-pull.sh
+```
+
+When nothing has changed on GitHub, `git ls-remote` matches the saved commit SHA and the script exits immediately without cloning or syncing.
+
+## 4. Password-protect the staging folder on Apache
+
+`host-pull.sh` preserves `.htaccess` and `.htpasswd` in `STAGING_DIR` so your password protection is never overwritten by deploys. Create them once on your host:
+
+```bash
+htpasswd -c /path/to/staging/.htpasswd paul
+```
+
+And put this in `/path/to/staging/.htaccess`:
+
+```apache
+AuthType Basic
+AuthName "Blog Staging"
+AuthUserFile /path/to/staging/.htpasswd
+Require valid-user
+Header set X-Robots-Tag "noindex, nofollow"
+```

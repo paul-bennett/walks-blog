@@ -1,0 +1,13 @@
+{{ $links := hugo.Data.generated.walks.walk_links }}
+{{ $start := .Get "start" }}
+{{ $end := .Get "end" }}
+{{ $norm := "" }}
+{{ $entry := dict }}
+{{ if $start }}
+  {{ $norm = $start | lower | replaceRE "['’.,()\"-]" " " | replaceRE "\\s+" " " | strings.TrimSpace }}
+  {{ $entry = index $links.starts $norm }}
+{{ else if $end }}
+  {{ $norm = $end | lower | replaceRE "['’.,()\"-]" " " | replaceRE "\\s+" " " | strings.TrimSpace }}
+  {{ $entry = index $links.ends $norm }}
+{{ end }}
+{{ if and $entry $entry.url }}<a href="{{ $entry.url }}">{{ $start | default $end }}</a>{{ else }}{{ $start | default $end }}{{ end }}

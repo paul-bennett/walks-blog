@@ -1,0 +1,22 @@
+{{ define "main" }}
+  {{ $h := hugo.Data.generated.hills }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }}</h1>
+    <p>Hills automatically matched against the <a href="https://www.hills-database.co.uk/">Database of British and Irish Hills</a> (CC BY 4.0).
+      <a href="{{ "/exports/hill-bagging.csv" | relURL }}" download>Download hill-bagging.co.uk import CSV</a>.
+    </p>
+    {{ if not $h.dobih_loaded }}
+      <p style="color:var(--brand);"><em>No DoBIH CSV is installed yet. Run <code>python3 tools/dobih-upgrade.py --csv hillcsv.csv --version 18.6</code> to enable full list counts and automatic GPX summit matching.</em></p>
+    {{ end }}
+    {{ range $h.lists }}
+      <div style="margin:1.1rem 0;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <h2 style="margin:0;font-size:1.15rem;"><a href="{{ printf "/hills/%s/" .slug | relURL }}">{{ .name }}</a></h2>
+          <span><strong>{{ .bagged }} / {{ .total }}</strong> ({{ .percent }}%)</span>
+        </div>
+        <p style="margin:0.2rem 0;font-size:0.88rem;color:var(--text-muted);">{{ .description }}</p>
+        <div class="progress-bar"><div class="progress-fill" style="width:{{ .percent }}%;"></div></div>
+      </div>
+    {{ end }}
+  </div>
+{{ end }}

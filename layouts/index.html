@@ -1,0 +1,25 @@
+{{ define "main" }}
+  {{ $pages := where site.RegularPages "Section" "posts" }}
+  {{ $paginator := .Paginate $pages }}
+  {{ range $paginator.Pages }}
+    <article class="post-card">
+      <div class="post-meta">
+        <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Monday, 2 January 2006" }}</time>
+        {{ with .Params.author }}<span>by {{ . }}</span>{{ end }}
+        {{ range .Params.walks }}<a class="badge badge-walk" href="{{ printf "/walks/%s/" (. | urlize) | relURL }}">{{ . }}</a>{{ end }}
+        {{ range .Params.categories }}<a class="badge" href="{{ printf "/categories/%s/" (. | urlize) | relURL }}">{{ . }}</a>{{ end }}
+      </div>
+      <h2 class="post-title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
+      {{ if not (.HasShortcode "walk-summary") }}
+        {{ partial "walk-summary.html" (dict "page" . "leg" .Params "hideNav" true) }}
+      {{ end }}
+      <div class="post-content">
+        {{ .Summary }}
+      </div>
+      {{ if .Truncated }}
+        <p style="margin:0.75rem 0 0;"><a href="{{ .RelPermalink }}">Continue reading &raquo;</a></p>
+      {{ end }}
+    </article>
+  {{ end }}
+  {{ template "_internal/pagination.html" . }}
+{{ end }}

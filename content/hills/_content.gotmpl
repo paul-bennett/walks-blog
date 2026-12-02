@@ -1,0 +1,21 @@
+{{/* Content adapter: generates /hills/<list>/ and /hills/<name>-<id>/ pages from data/generated/hills.json */}}
+{{ with hugo.Data.generated.hills }}
+  {{ range .lists }}
+    {{ $.AddPage (dict
+      "kind" "page"
+      "path" .slug
+      "title" .name
+      "layout" "hill-list"
+      "params" (dict "list_slug" .slug)
+    ) }}
+  {{ end }}
+  {{ range $slug, $h := .bagged }}
+    {{ $.AddPage (dict
+      "kind" "page"
+      "path" $slug
+      "title" $h.name
+      "layout" "hill-single"
+      "params" (dict "hill_slug" $slug)
+    ) }}
+  {{ end }}
+{{ end }}

@@ -1,0 +1,2 @@
+{{- $dest := strings.TrimSpace .Destination -}}
+<a href="{{ $dest | safeURL }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text | safeHTML }}</a>

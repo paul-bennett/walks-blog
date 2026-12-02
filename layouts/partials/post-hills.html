@@ -1,0 +1,16 @@
+{{ $hills := index (hugo.Data.generated.hills.post_hills | default dict) .RelPermalink }}
+{{ if $hills }}
+<section class="panel" style="margin-top:1.25rem;">
+  <h3 style="margin:0 0 0.6rem;color:var(--brand);">Hills on this walk</h3>
+  <ul style="margin:0;padding-left:1.2rem;">
+    {{ range $hills }}
+    <li>
+      <a href="{{ printf "/hills/%s/" .slug | relURL }}"><strong>{{ .name }}</strong></a>
+      ({{ .metres }} m / {{ .feet }} ft)
+      {{ if .first_ascent }}<span class="badge badge-first" title="First ascent">★ First ascent</span>{{ end }}
+      {{ range .classes }}<span class="badge">{{ . }}</span>{{ end }}
+    </li>
+    {{ end }}
+  </ul>
+</section>
+{{ end }}

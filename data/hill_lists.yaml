@@ -1,0 +1,45 @@
+# Configurable DoBIH hill lists to track on /hills/
+# Codes match the DoBIH CSV classification flags.
+# Matching always runs against ALL DoBIH hills, so adding a list here later
+# immediately includes all previously matched ascents.
+lists:
+  - slug: munros
+    name: Munros
+    code: M
+    description: Scottish mountains over 3,000 feet (914.4 m) on the SMC list.
+  - slug: munro-tops
+    name: Munro Tops
+    code: MT
+    description: Subsidiary Scottish summits over 3,000 feet.
+  - slug: corbetts
+    name: Corbetts
+    code: C
+    description: Scottish hills between 2,500 and 3,000 feet with at least 500 feet of prominence.
+  - slug: grahams
+    name: Grahams
+    code: G
+    description: Scottish hills between 2,000 and 2,500 feet with at least 150 m prominence.
+  - slug: donalds
+    name: Donalds
+    code: D
+    description: Scottish Lowland hills over 2,000 feet.
+  - slug: wainwrights
+    name: Wainwrights
+    code: W
+    description: The 214 Lake District fells in Alfred Wainwright's Pictorial Guides.
+  - slug: hewitts
+    name: Hewitts
+    code: Hew
+    description: Hills in England, Wales and Ireland over 2,000 feet with 30 m prominence.
+  - slug: nuttalls
+    name: Nuttalls
+    code: N
+    description: Hills in England and Wales over 2,000 feet with 15 m prominence.
+  - slug: marilyns
+    name: Marilyns
+    code: Ma
+    description: Hills in Britain and Ireland with at least 150 m prominence, regardless of height.
+  - slug: county-tops
+    name: County Tops
+    code: CoH
+    description: Historic county tops of Britain and Ireland.

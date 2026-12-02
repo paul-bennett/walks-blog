@@ -1,0 +1,60 @@
+{{ $walksData := hugo.Data.generated.walks }}
+{{ if and $walksData $walksData.walks }}
+  {{ with index $walksData.walks "coastwalk" }}
+  <div class="sidebar-widget">
+    <h3><a href="{{ "/walks/coastwalk/" | relURL }}">Coastwalk</a></h3>
+    <p style="margin:0 0 0.5rem;">
+      <strong>Distance:</strong> {{ .totals.distance_mi }} mi ({{ .totals.distance_km }} km)<br>
+      <strong>Ascent:</strong> {{ .totals.ascent_m }} m ({{ .totals.ascent_ft }} ft)<br>
+      <strong>Duration:</strong> {{ .totals.duration_human }}
+    </p>
+    <p style="margin:0;color:var(--text-muted);font-style:italic;">
+      {{ .totals.walks }} walks over {{ .totals.days }} days,
+      <a href="{{ "/walks/coastwalk/" | relURL }}">{{ .totals.writeups }} write-ups</a>
+    </p>
+  </div>
+  {{ end }}
+{{ end }}
+
+<div class="sidebar-widget">
+  <h3>Recent Posts</h3>
+  <ul>
+    {{ range first 10 (where site.RegularPages "Section" "posts") }}
+    <li><a href="{{ .RelPermalink }}">{{ .Title }}</a></li>
+    {{ end }}
+  </ul>
+  <p style="margin:0.6rem 0 0;"><a href="{{ "/archives/" | relURL }}">All entries &raquo;</a></p>
+</div>
+
+<div class="sidebar-widget">
+  <h3>Walks</h3>
+  <ul>
+    {{ range first 12 site.Taxonomies.walks.ByCount }}
+    <li><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a> <span style="color:var(--text-muted);">({{ .Count }})</span></li>
+    {{ end }}
+  </ul>
+  <p style="margin:0.6rem 0 0;"><a href="{{ "/walks/" | relURL }}">All walks &raquo;</a></p>
+</div>
+
+<div class="sidebar-widget">
+  <h3>Categories</h3>
+  <ul>
+    {{ range first 15 site.Taxonomies.categories.ByCount }}
+    <li><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a> <span style="color:var(--text-muted);">({{ .Count }})</span></li>
+    {{ end }}
+  </ul>
+  <p style="margin:0.6rem 0 0;"><a href="{{ "/categories/" | relURL }}">All categories &raquo;</a></p>
+</div>
+
+{{ with hugo.Data.blogroll.groups }}
+  {{ range . }}
+  <div class="sidebar-widget">
+    <h3>{{ .title }}</h3>
+    <ul>
+      {{ range .links }}
+      <li><a href="{{ .url }}" rel="noopener">{{ .name }}</a></li>
+      {{ end }}
+    </ul>
+  </div>
+  {{ end }}
+{{ end }}

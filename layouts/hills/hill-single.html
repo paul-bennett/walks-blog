@@ -1,0 +1,29 @@
+{{ define "main" }}
+  {{ $h := index hugo.Data.generated.hills.bagged .Params.hill_slug }}
+  <div class="panel">
+    <p style="margin:0 0 0.4rem;font-size:0.88rem;"><a href="{{ "/hills/" | relURL }}">&laquo; All hill lists</a></p>
+    <h1 class="post-title">{{ $h.name }}</h1>
+    <p>
+      <strong>{{ $h.metres }} m</strong> ({{ $h.feet }} ft)
+      {{ with $h.grid_ref }} · Grid ref: <code>{{ . }}</code>{{ end }}
+      {{ with $h.area }} · {{ . }}{{ end }}
+      · <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ $h.id }}" rel="noopener">DoBIH #{{ $h.id }}</a>
+    </p>
+    <p>{{ range $h.classes }}<span class="badge">{{ . }}</span>{{ end }}</p>
+
+    {{ if and $h.lat $h.lon }}
+      {{ $pts := slice (dict "name" $h.name "lat" $h.lat "lon" $h.lon "metres" $h.metres "bagged" true) }}
+      <div class="walk-map" data-points='{{ $pts | jsonify }}'></div>
+    {{ end }}
+
+    <h2>Ascents ({{ len $h.ascents }})</h2>
+    <ul>
+      {{ range $h.ascents }}
+      <li>
+        {{ .date }} —
+        {{ if .url }}<a href="{{ .url }}">{{ .title }}</a>{{ else }}{{ .title }}{{ end }}
+      </li>
+      {{ end }}
+    </ul>
+  </div>
+{{ end }}

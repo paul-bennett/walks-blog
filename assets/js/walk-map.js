@@ -1,0 +1,95 @@
+/* Leaflet map & elevation profile helper for walk posts, walk landing pages, hill lists, and site map */
+(function () {
+  function initBaseLayers(osKey) {
+    const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19,
+    });
+    const topo = L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenTopoMap (CC-BY-SA)",
+      maxZoom: 17,
+    });
+    const layers = { OpenStreetMap: osm, OpenTopoMap: topo };
+    if (osKey) {
+      layers["OS Leisure / Outdoor"] = L.tileLayer(
+        "https://api.os.uk/maps/raster/v1/zxy/Outdoor_3857/{z}/{x}/{y}.png?key=" + encodeURIComponent(osKey),
+        { attribution: "Contains OS data &copy; Crown copyright and database right", maxZoom: 20 }
+      );
+    }
+    return { defaultLayer: osm, layers };
+  }
+
+  function renderElevation(container, pts) {
+    if (!container || !pts || pts.length < 2) return;
+    const maxDist = pts[pts.length - 1][0] || 1;
+    let minE = Infinity, maxE = -Infinity;
+    pts.forEach((p) => { if (p[1] < minE) minE = p[1]; if (p[1] > maxE) maxE = p[1]; });
+    const span = Math.max(10, maxE - minE);
+    const W = 600, H = 120, pad = 10;
+    const coords = pts.map(([d, e]) => {
+      const x = pad + (d / maxDist) * (W - 2 * pad);
+      const y = H - pad - ((e - minE) / span) * (H - 2 * pad);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const area = `${pad},${H - pad} ` + coords.join(" ") + ` ${W - pad},${H - pad}`;
+    container.innerHTML =
+      `<div style="font-size:0.82rem;color:#a6a6a6;margin-bottom:4px;">Elevation profile: ${Math.round(minE)} m – ${Math.round(maxE)} m</div>` +
+      `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` +
+      `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
+      `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2"/>` +
+      `</svg>`;
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    if (typeof L === "undefined") return;
+    const osKey = document.body.dataset.osKey || "";
+
+    document.querySelectorAll(".walk-map[data-geojson]").forEach(function (el) {
+      const { defaultLayer, layers } = initBaseLayers(osKey);
+      const map = L.map(el, { layers: [defaultLayer] }).setView([54.5, -2.5], 6);
+      L.control.layers(layers).addTo(map);
+
+      fetch(el.dataset.geojson)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((gj) => {
+          if (!gj) return;
+          const layer = L.geoJSON(gj, {
+            style: { color: "#cc9933", weight: 3.5, opacity: 0.9 },
+            onEachFeature: function (feature, lyr) {
+              const p = feature.properties || {};
+              if (p.title) {
+                lyr.bindPopup(p.url ? `<a href="${p.url}">${p.title}</a>` : p.title);
+              }
+            },
+          }).addTo(map);
+          if (layer.getBounds().isValid()) {
+            map.fitBounds(layer.getBounds(), { padding: [24, 24] });
+          }
+          if (gj.properties && gj.properties.elevation) {
+            const chartEl = document.getElementById(el.dataset.elevationId || "");
+            renderElevation(chartEl, gj.properties.elevation);
+          }
+        })
+        .catch(() => {});
+    });
+
+    document.querySelectorAll(".walk-map[data-points]").forEach(function (el) {
+      const { defaultLayer, layers } = initBaseLayers(osKey);
+      const map = L.map(el, { layers: [defaultLayer] }).setView([55.5, -4.0], 6);
+      L.control.layers(layers).addTo(map);
+      try {
+        const pts = JSON.parse(el.dataset.points || "[]");
+        const bounds = [];
+        pts.forEach((p) => {
+          if (p.lat == null || p.lon == null) return;
+          bounds.push([p.lat, p.lon]);
+          const color = p.bagged ? "#6db87a" : "#cc9933";
+          const m = L.circleMarker([p.lat, p.lon], { radius: 5, color, fillColor: color, fillOpacity: 0.85 }).addTo(map);
+          const link = p.url ? `<a href="${p.url}">${p.name}</a>` : p.name;
+          m.bindPopup(`${link}${p.metres ? " (" + p.metres + " m)" : ""}`);
+        });
+        if (bounds.length) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 12 });
+      } catch (e) {}
+    });
+  });
+})();

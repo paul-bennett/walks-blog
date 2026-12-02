@@ -1,0 +1,21 @@
+{{ $navs := index (hugo.Data.generated.walks.post_nav | default dict) .RelPermalink }}
+{{ if $navs }}
+  {{ range $wslug, $nav := $navs }}
+  <div class="walk-nav">
+    <div>
+      {{ with $nav.prev }}
+        {{ if .url }}&laquo; <a href="{{ .url }}">{{ .place }}</a>{{ else }}&laquo; <span class="unlinked-stage">{{ .place }}</span>{{ end }}
+      {{ end }}
+    </div>
+    <div class="walk-stage-badge">
+      <a href="{{ printf "/walks/%s/" $nav.walk_slug | relURL }}">{{ $nav.walk_name }}</a>:
+      Stage {{ $nav.stage_num }} of {{ $nav.stage_total }} — {{ $nav.cum_mi }} mi of {{ $nav.total_mi }} mi so far
+    </div>
+    <div>
+      {{ with $nav.next }}
+        {{ if .url }}<a href="{{ .url }}">{{ .place }}</a> &raquo;{{ else }}<span class="unlinked-stage">{{ .place }}</span> &raquo;{{ end }}
+      {{ end }}
+    </div>
+  </div>
+  {{ end }}
+{{ end }}

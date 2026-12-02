@@ -1,0 +1,13 @@
+{{ $walk := .Get "walk" | default "coastwalk" | urlize }}
+{{ $field := .Get "field" | default "distance" }}
+{{ $w := index hugo.Data.generated.walks.walks $walk }}
+{{ if $w }}
+  {{ $t := $w.totals }}
+  {{ if eq $field "distance" }}{{ $t.distance_mi }} miles ({{ $t.distance_km }} km)
+  {{ else if eq $field "ascent" }}{{ $t.ascent_m }} metres ({{ $t.ascent_ft }} ft)
+  {{ else if eq $field "duration" }}{{ $t.duration_human }}
+  {{ else if eq $field "days" }}{{ $t.days }} days
+  {{ else if eq $field "walks" }}{{ $t.walks }} walks
+  {{ else if eq $field "writeups" }}{{ $t.writeups }} write-ups
+  {{ end }}
+{{ end }}

@@ -1,0 +1,22 @@
+{{ define "main" }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }}</h1>
+    {{ $posts := where site.RegularPages "Section" "posts" }}
+    <p>{{ len $posts }} published entries.</p>
+    {{ range $posts.GroupByDate "2006" }}
+      <h2 id="year-{{ .Key }}">{{ .Key }} <span style="color:var(--text-muted);font-size:0.9rem;">({{ len .Pages }})</span></h2>
+      {{ range .Pages.GroupByDate "January" }}
+        <h3 style="margin:0.75rem 0 0.35rem;font-size:1rem;color:var(--brand);">{{ .Key }}</h3>
+        <ul style="margin:0 0 0.5rem;">
+          {{ range .Pages }}
+          <li>
+            <span style="color:var(--text-muted);font-family:monospace;font-size:0.85rem;">{{ .Date.Format "02" }}</span>
+            <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+            {{ with .Params.distance_mi }}<span style="color:var(--text-muted);font-size:0.85rem;">· {{ . }} mi</span>{{ end }}
+          </li>
+          {{ end }}
+        </ul>
+      {{ end }}
+    {{ end }}
+  </div>
+{{ end }}
