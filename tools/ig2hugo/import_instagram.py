@@ -64,13 +64,13 @@ def fix_ig_str(s: str) -> str:
         return s
 
 
-def slugify(text: str, max_len: int = 48) -> str:
+def slugify(text: str, max_len: int = 19) -> str:
     s = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii").lower().strip()
     s = re.sub(r"['’]", "", s)
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
     if len(s) > max_len:
         s = s[:max_len].rstrip("-")
-    return s or "instagram-post"
+    return s or "ig-post"
 
 
 def format_hashtag(raw: str) -> str:
@@ -159,9 +159,10 @@ def detect_walks_and_route(caption: str) -> Tuple[List[str], Optional[str], Opti
             start, end = m_to.group(1).strip(), m_to.group(2).strip()
             title = f"{start} → {end}"
         elif re.match(r"^munro\b", prefix, re.I):
-            title = rest
+            title = rest[:45].rstrip(" ,;:-")
         else:
-            title = f"{prefix}: {rest}" if len(rest) < 60 else prefix
+            combined = f"{prefix}: {rest}"
+            title = combined if len(combined) <= 45 else prefix
     else:
         # Pattern 2: "Coast, Strachur to Otter Ferry" anywhere in caption
         m2 = re.search(r"\bCoast,\s*([A-Z][^,;\n]{2,40}?)\s+to\s+([A-Z][^,;\n]{2,40}?)(?:[;,\.\n]|$)", caption)
@@ -172,13 +173,13 @@ def detect_walks_and_route(caption: str) -> Tuple[List[str], Optional[str], Opti
                 walks.append("Coastwalk")
 
     if not title:
-        # Fallback: first sentence or first ~8 words
+        # Fallback: short title from first sentence (max 6 words / 45 chars)
         first_sent = re.split(r"(?<=[.!?])\s+|\n", first_line)[0].strip()
-        first_sent = re.sub(r"#\w+", "", first_sent).strip(" .,:;-–—")
+        first_sent = re.sub(r"#[^\W]+", "", first_sent).strip(" .,:;-–—")
         words = first_sent.split()
-        title = " ".join(words[:10]) if words else "Instagram Post"
-        if len(title) > 70:
-            title = title[:67].rsplit(" ", 1)[0] + "…"
+        title = " ".join(words[:6]) if words else "Instagram Post"
+        if len(title) > 45:
+            title = title[:42].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
 
     return walks, start, end, title
 
@@ -221,6 +222,7 @@ def main():
     ap.add_argument("--json", dest="json_file", default=None, help="Explicit path to posts_1.json (auto-detected from --export-dir if omitted)")
     ap.add_argument("--out", default=".", help="Hugo repo root (default: .)")
     ap.add_argument("--max-px", type=int, default=1600, help="Resize images to max dimension in pixels (0 = no resize, default: 1600)")
+    ap.add_argument("--overwrite-instagram", action="store_true", help="Overwrite existing source: instagram drafts (reuses already-resized photos)")
     ap.add_argument("--dry-run", action="store_true", help="Analyse posts and report stats without writing files")
     args = ap.parse_args()
 
@@ -290,19 +292,22 @@ def main():
         if any(h in ("livemusic", "gig", "musicmakesglasgow") for h in raw_tags_lower):
             categories.append("Gig")
 
-        base_slug = slugify(title)
+        base_slug = slugify(title, max_len=19)
         slug = base_slug
         n = 2
         while (yyyy, mm, slug) in seen_bundles:
-            slug = f"{base_slug}-{n}"
+            suffix = f"-{n}"
+            slug = base_slug[: 19 - len(suffix)].rstrip("-") + suffix
             n += 1
         seen_bundles.add((yyyy, mm, slug))
 
         bdir = posts_root / yyyy / mm / slug
         if bdir.exists() and not args.dry_run:
-            # Don't overwrite an existing migrated MT post or previously imported IG post
-            skipped_existing += 1
-            continue
+            idx_md = bdir / "index.md"
+            is_ig = idx_md.is_file() and "\nsource: instagram\n" in idx_md.read_text(encoding="utf-8")
+            if not (args.overwrite_instagram and is_ig):
+                skipped_existing += 1
+                continue
 
         # Collect image vs video media
         img_uris = []
@@ -330,7 +335,8 @@ def main():
                     missing_media += 1
                     continue
                 dest_name = f"photo-{idx:02d}{src.suffix.lower()}"
-                resize_and_copy_image(src, bdir / dest_name, args.max_px)
+                if not (bdir / dest_name).is_file():
+                    resize_and_copy_image(src, bdir / dest_name, args.max_px)
                 md_images.append(f"![]({dest_name})")
                 images_copied += 1
 
