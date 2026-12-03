@@ -1,0 +1,50 @@
+{{ define "main" }}
+  {{ $archives := hugo.Data.generated.archives }}
+  {{ $m := index $archives.months .Params.archive_month }}
+  {{ if $m }}
+  <div class="panel">
+    <nav class="archive-breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ "/archives/" | relURL }}">Archives</a>
+      <span aria-hidden="true">›</span>
+      <a href="{{ $m.year_url | relURL }}">{{ $m.year }}</a>
+      <span aria-hidden="true">›</span>
+      <span>{{ $m.name }}</span>
+    </nav>
+
+    <nav class="archive-nav" aria-label="Month navigation">
+      <div class="archive-nav-prev">
+        {{ if $m.prev_url }}
+          <a class="archive-nav-btn" href="{{ $m.prev_url | relURL }}" rel="prev">&laquo; {{ $m.prev_label }}</a>
+        {{ end }}
+      </div>
+      <h1 class="archive-nav-title">{{ $m.title }}</h1>
+      <div class="archive-nav-next">
+        {{ if $m.next_url }}
+          <a class="archive-nav-btn" href="{{ $m.next_url | relURL }}" rel="next">{{ $m.next_label }} &raquo;</a>
+        {{ end }}
+      </div>
+    </nav>
+
+    <p class="archive-summary">
+      {{ $m.post_count }} {{ if eq (int $m.post_count) 1 }}entry{{ else }}entries{{ end }}.
+    </p>
+
+    <div class="calendar-month-wrap">
+      {{ partial "calendar-month.html" (dict "month" $m "linkCaption" false "caption" $m.title) }}
+    </div>
+
+    <h2 class="archive-month-list-heading">Entries in {{ $m.title }}</h2>
+    <ul class="archive-entry-list">
+      {{ range $m.posts }}
+        {{ with site.GetPage . }}
+        <li>
+          <a class="archive-entry-day" href="{{ .Date.Format "/2006/01/02/" | relURL }}">{{ .Date.Format "02" }}</a>
+          <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+          {{ with .Params.distance_mi }}<span class="archive-entry-meta">· {{ . }} mi</span>{{ end }}
+        </li>
+        {{ end }}
+      {{ end }}
+    </ul>
+  </div>
+  {{ end }}
+{{ end }}

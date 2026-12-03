@@ -1,0 +1,70 @@
+{{ define "main" }}
+  {{ $archives := hugo.Data.generated.archives }}
+  {{ $d := index $archives.days .Params.archive_day }}
+  {{ if $d }}
+  <div class="panel archive-day-header">
+    <nav class="archive-breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ "/archives/" | relURL }}">Archives</a>
+      <span aria-hidden="true">›</span>
+      <a href="{{ $d.year_url | relURL }}">{{ $d.year }}</a>
+      <span aria-hidden="true">›</span>
+      <a href="{{ $d.month_url | relURL }}">{{ $d.month_label }}</a>
+      <span aria-hidden="true">›</span>
+      <span>{{ $d.day }}</span>
+    </nav>
+
+    <nav class="archive-nav" aria-label="Day navigation">
+      <div class="archive-nav-prev">
+        {{ if $d.prev_url }}
+          <a class="archive-nav-btn" href="{{ $d.prev_url | relURL }}" rel="prev">&laquo; {{ $d.prev_label }}</a>
+        {{ end }}
+      </div>
+      <h1 class="archive-nav-title">{{ $d.title }}</h1>
+      <div class="archive-nav-next">
+        {{ if $d.next_url }}
+          <a class="archive-nav-btn" href="{{ $d.next_url | relURL }}" rel="next">{{ $d.next_label }} &raquo;</a>
+        {{ end }}
+      </div>
+    </nav>
+  </div>
+
+  {{ $chained := hugo.Data.generated.walks.walks | default dict }}
+  {{ range $d.posts }}
+    {{ with site.GetPage . }}
+      <article class="post-card">
+        {{ partial "staging-sash.html" . }}
+        <div class="post-meta">
+          <time datetime="{{ .Date.Format "2006-01-02T15:04:05Z07:00" }}">{{ .Date.Format "Monday, 2 January 2006 · 15:04" }}</time>
+          {{ with .Params.author }}<span>by {{ . }}</span>{{ end }}
+          {{ range (.GetTerms "categories") }}{{ partial "category-badge.html" (dict "term" . "chained" $chained) }}{{ end }}
+        </div>
+        <h2 class="post-title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
+        {{ if not (.HasShortcode "walk-summary") }}
+          {{ partial "walk-summary.html" (dict "page" . "leg" .Params "hideNav" true) }}
+        {{ end }}
+        <div class="post-content">
+          {{ partial "post-summary.html" . }}
+        </div>
+      </article>
+    {{ end }}
+  {{ end }}
+
+  <div class="panel archive-day-footer">
+    <nav class="archive-nav" aria-label="Day navigation">
+      <div class="archive-nav-prev">
+        {{ if $d.prev_url }}
+          <a class="archive-nav-btn" href="{{ $d.prev_url | relURL }}" rel="prev">&laquo; {{ $d.prev_label }}</a>
+        {{ end }}
+      </div>
+      <div class="archive-nav-center">
+        <a href="{{ $d.month_url | relURL }}">{{ $d.month_label }}</a>
+      </div>
+      <div class="archive-nav-next">
+        {{ if $d.next_url }}
+          <a class="archive-nav-btn" href="{{ $d.next_url | relURL }}" rel="next">{{ $d.next_label }} &raquo;</a>
+        {{ end }}
+      </div>
+    </nav>
+  </div>
+  {{ end }}
+{{ end }}

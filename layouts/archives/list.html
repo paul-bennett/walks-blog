@@ -3,16 +3,30 @@
     <h1 class="post-title">{{ .Title }}</h1>
     {{ $posts := where site.RegularPages "Section" "posts" }}
     <p>{{ len $posts }} published entries.</p>
+    {{ with hugo.Data.generated.archives.years_desc }}
+      <div class="archive-year-strip" aria-label="Year calendars">
+        {{ range . }}
+          <a class="archive-year-pill" href="{{ printf "/%s/" . | relURL }}">{{ . }}</a>
+        {{ end }}
+      </div>
+    {{ end }}
     {{ range $posts.GroupByDate "2006" }}
-      <h2 id="year-{{ .Key }}">{{ .Key }} <span style="color:var(--text-muted);font-size:0.9rem;">({{ len .Pages }})</span></h2>
-      {{ range .Pages.GroupByDate "January" }}
-        <h3 style="margin:0.75rem 0 0.35rem;font-size:1rem;color:var(--brand);">{{ .Key }}</h3>
-        <ul style="margin:0 0 0.5rem;">
+      {{ $yr := .Key }}
+      <h2 id="year-{{ $yr }}">
+        <a href="{{ printf "/%s/" $yr | relURL }}">{{ $yr }}</a>
+        <span style="color:var(--text-muted);font-size:0.9rem;">({{ len .Pages }})</span>
+      </h2>
+      {{ range .Pages.GroupByDate "2006-01" }}
+        {{ $first := index .Pages 0 }}
+        <h3 style="margin:0.75rem 0 0.35rem;font-size:1rem;color:var(--brand);">
+          <a href="{{ $first.Date.Format "/2006/01/" | relURL }}" style="color:var(--brand);">{{ $first.Date.Format "January" }}</a>
+        </h3>
+        <ul class="archive-entry-list">
           {{ range .Pages }}
           <li>
-            <span style="color:var(--text-muted);font-family:monospace;font-size:0.85rem;">{{ .Date.Format "02" }}</span>
+            <a class="archive-entry-day" href="{{ .Date.Format "/2006/01/02/" | relURL }}">{{ .Date.Format "02" }}</a>
             <a href="{{ .RelPermalink }}">{{ .Title }}</a>
-            {{ with .Params.distance_mi }}<span style="color:var(--text-muted);font-size:0.85rem;">· {{ . }} mi</span>{{ end }}
+            {{ with .Params.distance_mi }}<span class="archive-entry-meta">· {{ . }} mi</span>{{ end }}
           </li>
           {{ end }}
         </ul>

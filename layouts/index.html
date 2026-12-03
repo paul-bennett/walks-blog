@@ -5,7 +5,7 @@
     <article class="post-card">
       {{ partial "staging-sash.html" . }}
       <div class="post-meta">
-        <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Monday, 2 January 2006" }}</time>
+        <a href="{{ .Date.Format "/2006/01/02/" | relURL }}" style="color:inherit;"><time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Monday, 2 January 2006" }}</time></a>
         {{ with .Params.author }}<span>by {{ . }}</span>{{ end }}
         {{ $chained := hugo.Data.generated.walks.walks | default dict }}
         {{ range (.GetTerms "categories") }}{{ partial "category-badge.html" (dict "term" . "chained" $chained) }}{{ end }}

@@ -1,0 +1,47 @@
+{{- /* Renders a single month calendar table.
+     Expects dict:
+       "month" (object with .name, .url, .post_count, .weeks)
+       "linkCaption" (bool, default true — links caption to /yyyy/mm/ when .url is non-empty)
+       "caption" (optional override string, e.g. "August 2004") */ -}}
+{{- $m := .month -}}
+{{- $linkCaption := default true .linkCaption -}}
+{{- $caption := default $m.name .caption -}}
+<div class="calendar-month{{ if not $linkCaption }} calendar-month-single{{ end }}">
+  <table class="calendar-table" summary="Monthly calendar for {{ $caption }} with links to each day's posts">
+    <caption class="calendar-head">
+      {{- if and $linkCaption $m.url -}}
+        <a href="{{ $m.url | relURL }}" title="{{ $m.post_count }} {{ if eq (int $m.post_count) 1 }}entry{{ else }}entries{{ end }}">{{ $caption }}</a>
+      {{- else -}}
+        {{ $caption }}
+      {{- end -}}
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col" abbr="Sunday">Sun</th>
+        <th scope="col" abbr="Monday">Mon</th>
+        <th scope="col" abbr="Tuesday">Tue</th>
+        <th scope="col" abbr="Wednesday">Wed</th>
+        <th scope="col" abbr="Thursday">Thu</th>
+        <th scope="col" abbr="Friday">Fri</th>
+        <th scope="col" abbr="Saturday">Sat</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{- range $m.weeks }}
+      <tr>
+        {{- range . }}
+        <td>
+          {{- if eq (int .day) 0 -}}
+            <span class="cal-blank">&nbsp;</span>
+          {{- else if .url -}}
+            <a class="cal-day cal-has-posts" href="{{ .url | relURL }}" title="{{ .count }} {{ if eq (int .count) 1 }}post{{ else }}posts{{ end }}">{{ .day }}</a>
+          {{- else -}}
+            <span class="cal-day cal-empty">{{ .day }}</span>
+          {{- end -}}
+        </td>
+        {{- end }}
+      </tr>
+      {{- end }}
+    </tbody>
+  </table>
+</div>

@@ -1,0 +1,33 @@
+{{/* Content adapter: generates /yyyy/, /yyyy/mm/, and /yyyy/mm/dd/ archive pages from data/generated/archives.json */}}
+{{ with hugo.Data.generated.archives }}
+  {{ range $k, $y := .years }}
+    {{ $.AddPage (dict
+      "kind" "page"
+      "path" (printf "y-%s" $k)
+      "url" $y.url
+      "title" (printf "%s Archives" $k)
+      "layout" "year"
+      "params" (dict "archive_year" $k)
+    ) }}
+  {{ end }}
+  {{ range $k, $m := .months }}
+    {{ $.AddPage (dict
+      "kind" "page"
+      "path" (printf "m-%s" $k)
+      "url" $m.url
+      "title" $m.title
+      "layout" "month"
+      "params" (dict "archive_month" $k)
+    ) }}
+  {{ end }}
+  {{ range $k, $d := .days }}
+    {{ $.AddPage (dict
+      "kind" "page"
+      "path" (printf "d-%s" $k)
+      "url" $d.url
+      "title" $d.title
+      "layout" "day"
+      "params" (dict "archive_day" $k)
+    ) }}
+  {{ end }}
+{{ end }}

@@ -1,0 +1,37 @@
+{{ define "main" }}
+  {{ $archives := hugo.Data.generated.archives }}
+  {{ $y := index $archives.years .Params.archive_year }}
+  {{ if $y }}
+  <div class="panel">
+    <nav class="archive-breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ "/archives/" | relURL }}">Archives</a>
+      <span aria-hidden="true">›</span>
+      <span>{{ $y.year }}</span>
+    </nav>
+
+    <nav class="archive-nav" aria-label="Year navigation">
+      <div class="archive-nav-prev">
+        {{ if $y.prev_url }}
+          <a class="archive-nav-btn" href="{{ $y.prev_url | relURL }}" rel="prev">&laquo; {{ $y.prev_label }}</a>
+        {{ end }}
+      </div>
+      <h1 class="archive-nav-title">{{ $y.year }}</h1>
+      <div class="archive-nav-next">
+        {{ if $y.next_url }}
+          <a class="archive-nav-btn" href="{{ $y.next_url | relURL }}" rel="next">{{ $y.next_label }} &raquo;</a>
+        {{ end }}
+      </div>
+    </nav>
+
+    <p class="archive-summary">
+      {{ $y.post_count }} {{ if eq (int $y.post_count) 1 }}entry{{ else }}entries{{ end }} across {{ $y.day_count }} {{ if eq (int $y.day_count) 1 }}day{{ else }}days{{ end }}.
+    </p>
+
+    <div class="calendar-year-grid">
+      {{ range $y.months }}
+        {{ partial "calendar-month.html" (dict "month" . "linkCaption" true) }}
+      {{ end }}
+    </div>
+  </div>
+  {{ end }}
+{{ end }}
