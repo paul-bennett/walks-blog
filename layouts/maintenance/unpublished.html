@@ -1,0 +1,29 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $items := $m.unpublished_posts | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ len $items }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Walk entries with <code>unpublished: true</code> and <code>build: {render: never, list: never}</code>.
+      They count toward distance/ascent/duration totals and appear unlinked in stage navigation, but are not rendered as pages.
+    </p>
+    {{ if $items }}
+    <table class="data-table">
+      <thead><tr><th>Date</th><th>Title</th><th>Categories</th><th>Distance</th><th>Path</th></tr></thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td>{{ .title }}</td>
+          <td>{{ delimit (.categories | default slice) ", " }}</td>
+          <td>{{ if gt .distance_mi 0 }}{{ .distance_mi }} mi{{ else }}—{{ end }}</td>
+          <td><code>content/{{ .rel_path }}/index.md</code></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>No unpublished walk entries.</p>
+    {{ end }}
+  </div>
+{{ end }}

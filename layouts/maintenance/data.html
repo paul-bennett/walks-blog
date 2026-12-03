@@ -1,0 +1,37 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }}</h1>
+    {{ with $m.checked_at }}<p style="color:var(--text-muted);font-size:0.9rem;">Checked {{ . }}.</p>{{ end }}
+    {{ with $m.data }}
+    <table class="data-table">
+      <thead>
+        <tr><th>Data Source</th><th>Current</th><th>Latest / Target</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        {{ range . }}
+        <tr>
+          <td>
+            {{ if .url }}<a href="{{ .url }}" rel="noopener"><strong>{{ .name }}</strong></a>{{ else }}<strong>{{ .name }}</strong>{{ end }}
+            {{ with .notes }}<div style="font-size:0.82rem;color:var(--text-muted);">{{ . }}</div>{{ end }}
+          </td>
+          <td>{{ .current }}</td>
+          <td>{{ .latest }}</td>
+          <td>
+            {{ if .update_available }}
+              <span class="badge badge-warn">Attention</span>
+            {{ else if eq .status "current" }}
+              <span class="badge badge-first">Current</span>
+            {{ else }}
+              <span class="badge">Unchecked</span>
+            {{ end }}
+          </td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p><em>Run <code>python3 tools/prebuild.py --staging</code> to populate data source checks.</em></p>
+    {{ end }}
+  </div>
+{{ end }}

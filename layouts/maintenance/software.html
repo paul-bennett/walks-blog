@@ -1,0 +1,36 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }}</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Built with <strong>Hugo {{ hugo.Version }}</strong> ({{ hugo.Environment }}){{ with $m.checked_at }} · Checked {{ . }}{{ end }}.
+    </p>
+    {{ with $m.software }}
+    <table class="data-table">
+      <thead>
+        <tr><th>Component</th><th>Current</th><th>Latest</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        {{ range . }}
+        <tr>
+          <td>{{ if .url }}<a href="{{ .url }}" rel="noopener">{{ .name }}</a>{{ else }}{{ .name }}{{ end }}</td>
+          <td><code>{{ .current }}</code></td>
+          <td><code>{{ .latest }}</code></td>
+          <td>
+            {{ if .update_available }}
+              <span class="badge badge-warn">Update available</span>
+            {{ else if eq .status "current" }}
+              <span class="badge badge-first">Up to date</span>
+            {{ else }}
+              <span class="badge">Unchecked</span>
+            {{ end }}
+          </td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p><em>Run <code>python3 tools/prebuild.py --staging</code> to populate software update checks.</em></p>
+    {{ end }}
+  </div>
+{{ end }}

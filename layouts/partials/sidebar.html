@@ -1,3 +1,39 @@
+{{ if .Site.Params.staging }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $drafts := where (where site.RegularPages "Section" "posts") ".Draft" true }}
+  {{ $future := where (where site.RegularPages "Section" "posts") ".Date" "gt" now }}
+  {{ $unpub := $m.unpublished_posts | default slice }}
+  <div class="sidebar-widget sidebar-maintenance">
+    <h3>Maintenance</h3>
+    <ul>
+      <li>
+        <a href="{{ "/maintenance/software/" | relURL }}">Software updates</a>
+        {{ if and $m (gt (int $m.software_updates) 0) }}
+          <span class="badge badge-warn" title="Software updates available">{{ $m.software_updates }}</span>
+        {{ end }}
+      </li>
+      <li>
+        <a href="{{ "/maintenance/data/" | relURL }}">Data updates</a>
+        {{ if and $m (gt (int $m.data_updates) 0) }}
+          <span class="badge badge-warn" title="Data updates or uncached items">{{ $m.data_updates }}</span>
+        {{ end }}
+      </li>
+      <li>
+        <a href="{{ "/maintenance/drafts/" | relURL }}">Drafts</a>
+        <span class="tree-count">({{ len $drafts }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/future/" | relURL }}">Scheduled (future)</a>
+        <span class="tree-count">({{ len $future }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/unpublished/" | relURL }}">Unpublished walks</a>
+        <span class="tree-count">({{ len $unpub }})</span>
+      </li>
+    </ul>
+  </div>
+{{ end }}
+
 {{ $walksData := hugo.Data.generated.walks }}
 {{ if and $walksData $walksData.walks }}
   {{ with index $walksData.walks "coastwalk" }}

@@ -975,6 +975,150 @@ def main():
         encoding="utf-8",
     )
 
+    # 6. Staging maintenance audit (software updates, data updates, unpublished walks)
+    if args.staging:
+        def _http_get_text(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[str]:
+            try:
+                req = urllib.request.Request(url, headers=headers or {"User-Agent": "pab-blog-maintenance/1.0"})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.read().decode("utf-8", errors="replace")
+            except Exception:
+                return None
+
+        def _gh_latest_release(repo: str) -> Optional[str]:
+            hdrs = {"User-Agent": "pab-blog-maintenance/1.0", "Accept": "application/vnd.github+json"}
+            tok = os.environ.get("GITHUB_TOKEN") or ""
+            if tok:
+                hdrs["Authorization"] = f"Bearer {tok}"
+            raw = _http_get_text(f"https://api.github.com/repos/{repo}/releases/latest", hdrs)
+            if not raw:
+                return None
+            try:
+                return json.loads(raw).get("tag_name")
+            except Exception:
+                return None
+
+        def _norm_ver(v: Optional[str]) -> str:
+            return re.sub(r"^[vV]", "", (v or "").strip())
+
+        def _ver_tuple(v: str) -> Tuple[int, ...]:
+            return tuple(int(x) for x in re.findall(r"\d+", v))
+
+        deploy_yml = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8") if (root / ".github" / "workflows" / "deploy.yml").exists() else ""
+        baseof_html = (root / "layouts" / "_default" / "baseof.html").read_text(encoding="utf-8") if (root / "layouts" / "_default" / "baseof.html").exists() else ""
+
+        m_hugo = re.search(r'hugo-version:\s*"([^"]+)"', deploy_yml)
+        cur_hugo = m_hugo.group(1) if m_hugo else ""
+        m_leaf = re.search(r"leaflet@([0-9.]+)/", baseof_html)
+        cur_leaf = m_leaf.group(1) if m_leaf else ""
+        m_chk = re.search(r"actions/checkout@[0-9a-f]+\s*#\s*(v[0-9.]+)", deploy_yml)
+        cur_chk = m_chk.group(1) if m_chk else ""
+        m_py_act = re.search(r"actions/setup-python@[0-9a-f]+\s*#\s*(v[0-9.]+)", deploy_yml)
+        cur_py_act = m_py_act.group(1) if m_py_act else ""
+        m_hugo_act = re.search(r"peaceiris/actions-hugo@[0-9a-f]+\s*#\s*(v[0-9.]+)", deploy_yml)
+        cur_hugo_act = m_hugo_act.group(1) if m_hugo_act else ""
+
+        sw_specs = [
+            ("Hugo", cur_hugo, "gohugoio/hugo", "https://github.com/gohugoio/hugo/releases"),
+            ("Leaflet", cur_leaf, "Leaflet/Leaflet", "https://leafletjs.com/download.html"),
+            ("actions/checkout", cur_chk, "actions/checkout", "https://github.com/actions/checkout/releases"),
+            ("actions/setup-python", cur_py_act, "actions/setup-python", "https://github.com/actions/setup-python/releases"),
+            ("peaceiris/actions-hugo", cur_hugo_act, "peaceiris/actions-hugo", "https://github.com/peaceiris/actions-hugo/releases"),
+        ]
+        software_items = []
+        sw_updates = 0
+        for name, cur, gh_repo, url in sw_specs:
+            latest = _gh_latest_release(gh_repo)
+            status = "unknown"
+            update_avail = False
+            if cur and latest:
+                c_t, l_t = _ver_tuple(_norm_ver(cur)), _ver_tuple(_norm_ver(latest))
+                # For major-only pins like "v3", compare only as many segments as pinned
+                cmp_len = min(len(c_t), len(l_t))
+                if cmp_len and l_t[:cmp_len] > c_t[:cmp_len]:
+                    status = "update"
+                    update_avail = True
+                    sw_updates += 1
+                else:
+                    status = "current"
+            software_items.append({
+                "name": name,
+                "current": cur or "—",
+                "latest": latest or "Unable to check",
+                "status": status,
+                "update_available": update_avail,
+                "url": url,
+            })
+
+        # Check DoBIH latest version from hills-database.co.uk (best-effort)
+        dobih_latest = None
+        dobih_html = _http_get_text("https://www.hills-database.co.uk/downloads.html") or _http_get_text("https://www.hill-bagging.co.uk/dobih/downloads")
+        if dobih_html:
+            vers = re.findall(r"\bv?(1[89]\.\d+|2\d\.\d+)\b", dobih_html)
+            if vers:
+                dobih_latest = max(vers, key=_ver_tuple)
+
+        dobih_update = bool(dobih_version and dobih_latest and _ver_tuple(dobih_latest) > _ver_tuple(dobih_version))
+        uncached_places = sum(1 for p in places_index.values() if p.get("lat") is None)
+        data_items = [
+            {
+                "name": "Database of British & Irish Hills (DoBIH)",
+                "current": f"v{dobih_version}" if dobih_version else "Not installed",
+                "latest": f"v{dobih_latest}" if dobih_latest else "Check hill-bagging.co.uk",
+                "status": "update" if dobih_update else ("current" if dobih_version and dobih_latest else "unknown"),
+                "update_available": dobih_update,
+                "notes": f"{len(dobih_hills)} hills loaded; upgrade via tools/dobih-upgrade.py",
+                "url": "https://www.hill-bagging.co.uk/dobih/downloads",
+            },
+            {
+                "name": "Gazetteer cache (data/gazetteer.yaml)",
+                "current": f"{len(places_index) - uncached_places} / {len(places_index)} places geocoded",
+                "latest": f"{len(places_index)} places",
+                "status": "update" if uncached_places > 0 else "current",
+                "update_available": uncached_places > 0,
+                "notes": f"{uncached_places} place(s) missing coordinates — run tools/prebuild.py --lookup-gazetteer" if uncached_places else "All walk places have cached coordinates",
+                "url": "",
+            },
+            {
+                "name": "Extra ascents (data/ascents_extra.yaml)",
+                "current": f"{len(extra_ascents_cfg.get('ascents') or [])} pre-blog ascents",
+                "latest": "Manual",
+                "status": "current",
+                "update_available": False,
+                "notes": "Hills bagged before the blog or without a walk post",
+                "url": "",
+            },
+        ]
+        data_updates = sum(1 for d in data_items if d["update_available"])
+
+        unpublished_posts = [
+            {
+                "title": p["title"],
+                "date": p["date_ymd"],
+                "rel_path": p["rel_path"],
+                "categories": p["categories"],
+                "distance_mi": p["distance_mi"],
+            }
+            for p in reversed(posts)
+            if p["unpublished"]
+        ]
+
+        (gen_data / "maintenance.json").write_text(
+            json.dumps(
+                {
+                    "checked_at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+                    "software_updates": sw_updates,
+                    "software": software_items,
+                    "data_updates": data_updates,
+                    "data": data_items,
+                    "unpublished_posts": unpublished_posts,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
     print(
         f"Prebuild complete: {len(posts)} posts, {len(walks_data)} walks, "
         f"{len(places_index)} places, {len(all_route_features)} GPX routes, "

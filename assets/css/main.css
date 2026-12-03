@@ -411,3 +411,12 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
 .post-sash-draft  { background: #c25100; }
 .post-sash-future { background: #1d6fa5; }
 .post-sash-unpub  { background: #6b468c; }
+.badge-warn {
+  background: #c25100;
+  border-color: #c25100;
+  color: #fff;
+  font-weight: 600;
+}
+.sidebar-maintenance {
+  border-left: 3px solid #c25100;
+}

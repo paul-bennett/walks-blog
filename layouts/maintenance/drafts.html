@@ -1,0 +1,24 @@
+{{ define "main" }}
+  {{ $drafts := where (where site.RegularPages "Section" "posts") ".Draft" true }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ len $drafts }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">All posts with <code>draft: true</code> (hidden on live, visible on staging).</p>
+    {{ if $drafts }}
+    <table class="data-table">
+      <thead><tr><th>Date</th><th>Title</th><th>Categories</th><th>Source</th></tr></thead>
+      <tbody>
+        {{ range $drafts.ByDate.Reverse }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .Date.Format "2006-01-02" }}</td>
+          <td><a href="{{ .RelPermalink }}">{{ .Title }}</a></td>
+          <td>{{ delimit (.Params.categories | default slice) ", " }}</td>
+          <td>{{ with .Params.source }}<span class="badge">{{ . }}</span>{{ else }}—{{ end }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>No draft entries.</p>
+    {{ end }}
+  </div>
+{{ end }}

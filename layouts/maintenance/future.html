@@ -1,0 +1,24 @@
+{{ define "main" }}
+  {{ $future := where (where site.RegularPages "Section" "posts") ".Date" "gt" now }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ len $future }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">Posts dated in the future — published automatically by the daily 06:00 UTC rebuild once their date arrives.</p>
+    {{ if $future }}
+    <table class="data-table">
+      <thead><tr><th>Publish Date</th><th>Title</th><th>Status</th><th>Categories</th></tr></thead>
+      <tbody>
+        {{ range $future.ByDate }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .Date.Format "2006-01-02 15:04" }}</td>
+          <td><a href="{{ .RelPermalink }}">{{ .Title }}</a></td>
+          <td>{{ if .Draft }}<span class="badge badge-warn">Draft</span>{{ else }}<span class="badge badge-first">Scheduled</span>{{ end }}</td>
+          <td>{{ delimit (.Params.categories | default slice) ", " }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>No future-dated entries.</p>
+    {{ end }}
+  </div>
+{{ end }}
