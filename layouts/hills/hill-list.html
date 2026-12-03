@@ -20,24 +20,30 @@
       {{ end }}
       <div class="walk-map" data-points='{{ $pts | jsonify }}'></div>
 
-      <table class="data-table">
+      <table class="data-table" data-sortable>
         <thead>
-          <tr><th>Status</th><th>Hill</th><th>Height</th><th>Section</th><th>First Ascent</th></tr>
+          <tr>
+            <th tabindex="0" aria-sort="none" data-sort-type="num" data-sort-default="desc">Status</th>
+            <th tabindex="0" aria-sort="none" data-sort-type="text">Hill</th>
+            <th tabindex="0" aria-sort="none" data-sort-type="num" data-sort-default="desc">Height</th>
+            <th tabindex="0" aria-sort="none" data-sort-type="text">Section</th>
+            <th tabindex="0" aria-sort="none" data-sort-type="text">First Ascent</th>
+          </tr>
         </thead>
         <tbody>
           {{ range $target.hills }}
           <tr class="{{ if .bagged }}bagged{{ end }}">
-            <td>{{ if .bagged }}✓{{ else }}·{{ end }}</td>
-            <td>
+            <td data-sort="{{ if .bagged }}1{{ else }}0{{ end }}">{{ if .bagged }}✓{{ else }}·{{ end }}</td>
+            <td data-sort="{{ .name }}">
               {{ if .bagged }}
                 <a href="{{ printf "/hills/%s/" .slug | relURL }}">{{ .name }}</a>
               {{ else }}
                 <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ .id }}" rel="noopener">{{ .name }}</a>
               {{ end }}
             </td>
-            <td>{{ .metres }} m ({{ .feet }} ft)</td>
-            <td>{{ .section }}</td>
-            <td>
+            <td data-sort="{{ .metres }}">{{ .metres }} m ({{ .feet }} ft)</td>
+            <td data-sort="{{ .section }}">{{ .section }}</td>
+            <td data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}">
               {{ if .bagged }}
                 {{ if .first_url }}<a href="{{ .first_url }}">{{ .first_date }}</a>{{ else }}{{ .first_date }}{{ end }}
                 {{ if gt .ascent_count 1 }}<span style="color:var(--text-muted);"> (×{{ .ascent_count }})</span>{{ end }}

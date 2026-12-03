@@ -99,4 +99,64 @@
       });
     }
   });
+
+  // Client-side column sorting for tables marked with data-sortable
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("table[data-sortable]").forEach(function (table) {
+      const tbody = table.tBodies[0];
+      if (!tbody) return;
+      const headers = Array.from(table.querySelectorAll("thead th"));
+      Array.from(tbody.rows).forEach(function (row, i) {
+        row.dataset.origIdx = String(i);
+      });
+
+      function sortBy(colIdx, th) {
+        const cur = th.getAttribute("aria-sort");
+        const defDir = th.dataset.sortDefault === "desc" ? "descending" : "ascending";
+        const nextDir = cur === "ascending" ? "descending" : cur === "descending" ? "ascending" : defDir;
+        const mult = nextDir === "ascending" ? 1 : -1;
+        const isNum = th.dataset.sortType === "num";
+
+        headers.forEach(function (h) {
+          h.setAttribute("aria-sort", h === th ? nextDir : "none");
+        });
+
+        const rows = Array.from(tbody.rows);
+        rows.sort(function (a, b) {
+          const cellA = a.cells[colIdx];
+          const cellB = b.cells[colIdx];
+          const valA = (cellA && cellA.dataset.sort !== undefined ? cellA.dataset.sort : (cellA ? cellA.textContent : "")).trim();
+          const valB = (cellB && cellB.dataset.sort !== undefined ? cellB.dataset.sort : (cellB ? cellB.textContent : "")).trim();
+
+          // Always push empty values (e.g. unbagged First Ascent) to the bottom
+          if (valA === "" && valB === "") return Number(a.dataset.origIdx) - Number(b.dataset.origIdx);
+          if (valA === "") return 1;
+          if (valB === "") return -1;
+
+          let cmp = 0;
+          if (isNum) {
+            cmp = parseFloat(valA) - parseFloat(valB);
+          } else {
+            cmp = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: "base" });
+          }
+          if (cmp !== 0) return cmp * mult;
+          return Number(a.dataset.origIdx) - Number(b.dataset.origIdx);
+        });
+
+        const frag = document.createDocumentFragment();
+        rows.forEach(function (r) { frag.appendChild(r); });
+        tbody.appendChild(frag);
+      }
+
+      headers.forEach(function (th, colIdx) {
+        th.addEventListener("click", function () { sortBy(colIdx, th); });
+        th.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            sortBy(colIdx, th);
+          }
+        });
+      });
+    });
+  });
 })();

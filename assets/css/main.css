@@ -213,8 +213,29 @@ table.data-table th, table.data-table td {
 table.data-table th {
   color: var(--brand);
   font-weight: 600;
-  cursor: pointer;
   user-select: none;
+}
+table.data-table[data-sortable] th {
+  cursor: pointer;
+  white-space: nowrap;
+}
+table.data-table[data-sortable] th:hover,
+table.data-table[data-sortable] th:focus-visible {
+  color: var(--link-hover);
+  outline: none;
+}
+table.data-table[data-sortable] th::after {
+  content: " ⇅";
+  font-size: 0.72rem;
+  opacity: 0.4;
+}
+table.data-table[data-sortable] th[aria-sort="ascending"]::after {
+  content: " ▲";
+  opacity: 1;
+}
+table.data-table[data-sortable] th[aria-sort="descending"]::after {
+  content: " ▼";
+  opacity: 1;
 }
 table.data-table tr.bagged td:first-child { color: var(--accent-green); font-weight: 600; }
 
