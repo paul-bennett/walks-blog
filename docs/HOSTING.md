@@ -23,8 +23,7 @@ ssh-keygen -t ed25519 -N "" -C "actions-push-blog-built" -f /tmp/actions_blog_bu
 3. Optional repository **Variables** in `paul-bennett/blog` (Settings → Secrets and variables → Actions → Variables):
    - `STAGING_BASE_URL` (defaults to `https://staging.angellane.org/`)
    - `BUILT_REPO` (defaults to `paul-bennett/blog-built`)
-4. Optional secret `OS_API_KEY` in `paul-bennett/blog` for OS Maps tiles.
-5. Delete the temporary files: `rm /tmp/actions_blog_built /tmp/actions_blog_built.pub`.
+4. Delete the temporary files: `rm /tmp/actions_blog_built /tmp/actions_blog_built.pub`.
 
 ## 2. Create a read-only deploy key on your web host
 

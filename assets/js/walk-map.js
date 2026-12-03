@@ -1,6 +1,6 @@
 /* Leaflet map & elevation profile helper for walk posts, walk landing pages, hill lists, and site map */
 (function () {
-  function initBaseLayers(osKey) {
+  function initBaseLayers() {
     const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
@@ -10,12 +10,6 @@
       maxZoom: 17,
     });
     const layers = { OpenStreetMap: osm, OpenTopoMap: topo };
-    if (osKey) {
-      layers["OS Leisure / Outdoor"] = L.tileLayer(
-        "https://api.os.uk/maps/raster/v1/zxy/Outdoor_3857/{z}/{x}/{y}.png?key=" + encodeURIComponent(osKey),
-        { attribution: "Contains OS data &copy; Crown copyright and database right", maxZoom: 20 }
-      );
-    }
     return { defaultLayer: osm, layers };
   }
 
@@ -42,10 +36,9 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     if (typeof L === "undefined") return;
-    const osKey = document.body.dataset.osKey || "";
 
     document.querySelectorAll(".walk-map[data-geojson]").forEach(function (el) {
-      const { defaultLayer, layers } = initBaseLayers(osKey);
+      const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([54.5, -2.5], 6);
       L.control.layers(layers).addTo(map);
 
@@ -74,7 +67,7 @@
     });
 
     document.querySelectorAll(".walk-map[data-points]").forEach(function (el) {
-      const { defaultLayer, layers } = initBaseLayers(osKey);
+      const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([55.5, -4.0], 6);
       L.control.layers(layers).addTo(map);
       try {

@@ -14,7 +14,7 @@
   {{ $js := resources.Get "js/walk-map.js" | minify | fingerprint }}
   <script defer src="{{ $js.RelPermalink }}"></script>
 </head>
-<body data-os-key="{{ .Site.Params.osApiKey }}">
+<body>
   {{ if .Site.Params.staging }}
   <div class="staging-banner">STAGING PREVIEW — includes drafts and future posts (noindex)</div>
   {{ end }}
