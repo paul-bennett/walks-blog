@@ -46,6 +46,19 @@ Run the import:
 - Formats hashtags cleanly (strips `#`, splits CamelCase words, preserves internal casing, capitalises the first letter) and adds the **`Imported from Instagram`** tag to every draft.
 - **Never overwrites existing posts** by default. Pass `--overwrite-instagram` to refresh `index.md` on previously imported `source: instagram` drafts while reusing already-resized photos.
 
+### Removing imported Instagram drafts
+
+Every imported Instagram bundle has `source: instagram` in its `index.md` front matter. To preview and delete all of them (and prune any empty date folders):
+
+```bash
+# Preview the bundles that will be removed
+grep -rl '^source: instagram$' content/posts | sed 's|/index.md$||'
+
+# Delete them and clean up empty YYYY/MM/DD folders
+grep -rl '^source: instagram$' content/posts | sed 's|/index.md$||' | xargs rm -rf
+find content/posts -type d -empty -delete
+```
+
 ---
 
 ## 3. Database of British & Irish Hills (`tools/dobih-upgrade.py`)
