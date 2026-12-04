@@ -104,6 +104,20 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .post-content img.mt-image-right { float: right; margin: 0.25rem 0 1rem 1.25rem; }
 .post-content img.mt-image-left { float: left; margin: 0.25rem 1.25rem 1rem 0; }
 .post-content::after { content: ""; display: table; clear: both; }
+.post-tags {
+  margin-top: 1.15rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.4rem;
+}
+.post-tags-label {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-right: 0.15rem;
+}
 
 blockquote {
   background: var(--surface-alt);
