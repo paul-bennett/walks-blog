@@ -9,7 +9,7 @@
       {{ partial "staging-sash.html" . }}
       <div class="post-meta">
         <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "2 January 2006" }}</time>
-        {{ with .Params.distance_mi }}<span>· {{ . }} mi</span>{{ end }}
+        {{ with .Params.distance_mi }}<span>· {{ partial "num.html" . }} mi</span>{{ end }}
       </div>
       <h2 class="post-title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
       <div class="post-content">{{ partial "post-summary.html" . }}</div>

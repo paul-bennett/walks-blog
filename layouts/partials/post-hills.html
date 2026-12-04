@@ -6,7 +6,7 @@
     {{ range $hills }}
     <li>
       <a href="{{ printf "/hills/%s/" .slug | relURL }}"><strong>{{ .name }}</strong></a>
-      ({{ .metres }} m / {{ .feet }} ft)
+      ({{ partial "num.html" .metres }} m / {{ partial "num.html" .feet }} ft)
       {{ if .first_ascent }}<span class="badge badge-first" title="First ascent">★ First ascent</span>{{ end }}
       {{ range .classes }}<span class="badge">{{ . }}</span>{{ end }}
     </li>

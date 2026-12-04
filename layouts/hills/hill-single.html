@@ -4,7 +4,7 @@
     <p style="margin:0 0 0.4rem;font-size:0.88rem;"><a href="{{ "/hills/" | relURL }}">&laquo; All hill lists</a></p>
     <h1 class="post-title">{{ $h.name }}</h1>
     <p>
-      <strong>{{ $h.metres }} m</strong> ({{ $h.feet }} ft)
+      <strong>{{ partial "num.html" $h.metres }} m</strong> ({{ partial "num.html" $h.feet }} ft)
       {{ with $h.grid_ref }} · Grid ref: <code>{{ . }}</code>{{ end }}
       {{ with $h.area }} · {{ . }}{{ end }}
       · <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ $h.id }}" rel="noopener">DoBIH #{{ $h.id }}</a>
@@ -16,7 +16,7 @@
       <div class="walk-map" data-points='{{ $pts | jsonify }}'></div>
     {{ end }}
 
-    <h2>Ascents ({{ len $h.ascents }})</h2>
+    <h2>Ascents ({{ partial "num.html" (len $h.ascents) }})</h2>
     <ul>
       {{ range $h.ascents }}
       <li>

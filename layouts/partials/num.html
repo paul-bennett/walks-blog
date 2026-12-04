@@ -1,0 +1,6 @@
+{{- /* Formats an integer or decimal number with locale thousands separators (commas in en-GB),
+     preserving up to 2 significant decimal places without trailing zeros. */ -}}
+{{- $s := lang.FormatNumber 2 (float .) -}}
+{{- $s = replaceRE `(\.[0-9]*[1-9])0+$` `$1` $s -}}
+{{- $s = replaceRE `\.0+$` `` $s -}}
+{{- $s -}}

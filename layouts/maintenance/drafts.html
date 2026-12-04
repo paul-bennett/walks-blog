@@ -1,7 +1,7 @@
 {{ define "main" }}
   {{ $drafts := where (where site.RegularPages "Section" "posts") ".Draft" true }}
   <div class="panel">
-    <h1 class="post-title">{{ .Title }} ({{ len $drafts }})</h1>
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $drafts) }})</h1>
     <p style="color:var(--text-muted);font-size:0.9rem;">All posts with <code>draft: true</code> (hidden on live, visible on staging).</p>
     {{ if $drafts }}
     <table class="data-table">

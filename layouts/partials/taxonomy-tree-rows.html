@@ -5,9 +5,9 @@
       {{ if gt .depth 0 }}<span style="color:var(--text-muted);margin-right:0.35rem;">└</span>{{ end }}
       {{ if .children }}<strong><a href="{{ .url | relURL }}">{{ .name }}</a></strong>{{ else }}<a href="{{ .url | relURL }}">{{ .name }}</a>{{ end }}
     </td>
-    <td>{{ .totals.posts }}</td>
-    <td>{{ if gt .totals.distance_mi 0 }}{{ .totals.distance_mi }} mi ({{ .totals.distance_km }} km){{ else }}—{{ end }}</td>
-    <td>{{ if gt .totals.ascent_m 0 }}{{ .totals.ascent_m }} m{{ else }}—{{ end }}</td>
+    <td>{{ partial "num.html" .totals.posts }}</td>
+    <td>{{ if gt .totals.distance_mi 0 }}{{ partial "num.html" .totals.distance_mi }} mi ({{ partial "num.html" .totals.distance_km }} km){{ else }}—{{ end }}</td>
+    <td>{{ if gt .totals.ascent_m 0 }}{{ partial "num.html" .totals.ascent_m }} m{{ else }}—{{ end }}</td>
   </tr>
   {{ with .children }}
     {{ partial "taxonomy-tree-rows.html" (dict "nodes" .) }}

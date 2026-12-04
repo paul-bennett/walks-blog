@@ -9,9 +9,9 @@
     {{ with $node.totals }}
       <div class="walk-summary">
         <div class="walk-stats-grid">
-          <div><span class="walk-stat-label">Posts:</span><strong>{{ .posts }}</strong></div>
-          {{ if gt .distance_mi 0 }}<div><span class="walk-stat-label">Total distance:</span><strong>{{ .distance_mi }} mi</strong> ({{ .distance_km }} km)</div>{{ end }}
-          {{ if gt .ascent_m 0 }}<div><span class="walk-stat-label">Total ascent:</span><strong>{{ .ascent_m }} m</strong> ({{ .ascent_ft }} ft)</div>{{ end }}
+          <div><span class="walk-stat-label">Posts:</span><strong>{{ partial "num.html" .posts }}</strong></div>
+          {{ if gt .distance_mi 0 }}<div><span class="walk-stat-label">Total distance:</span><strong>{{ partial "num.html" .distance_mi }} mi</strong> ({{ partial "num.html" .distance_km }} km)</div>{{ end }}
+          {{ if gt .ascent_m 0 }}<div><span class="walk-stat-label">Total ascent:</span><strong>{{ partial "num.html" .ascent_m }} m</strong> ({{ partial "num.html" .ascent_ft }} ft)</div>{{ end }}
           {{ if gt .duration_min 0 }}<div><span class="walk-stat-label">Total time:</span><strong>{{ .duration_human }}</strong></div>{{ end }}
         </div>
       </div>
@@ -25,9 +25,9 @@
           {{ range . }}
           <tr>
             <td><a href="{{ .url | relURL }}"><strong>{{ .name }}</strong></a></td>
-            <td>{{ .totals.posts }}</td>
-            <td>{{ if gt .totals.distance_mi 0 }}{{ .totals.distance_mi }} mi ({{ .totals.distance_km }} km){{ else }}—{{ end }}</td>
-            <td>{{ if gt .totals.ascent_m 0 }}{{ .totals.ascent_m }} m{{ else }}—{{ end }}</td>
+            <td>{{ partial "num.html" .totals.posts }}</td>
+            <td>{{ if gt .totals.distance_mi 0 }}{{ partial "num.html" .totals.distance_mi }} mi ({{ partial "num.html" .totals.distance_km }} km){{ else }}—{{ end }}</td>
+            <td>{{ if gt .totals.ascent_m 0 }}{{ partial "num.html" .totals.ascent_m }} m{{ else }}—{{ end }}</td>
           </tr>
           {{ end }}
         </tbody>
@@ -35,13 +35,13 @@
     {{ end }}
 
     {{ with $node.posts }}
-      <h2>All Entries ({{ len . }})</h2>
+      <h2>All Entries ({{ partial "num.html" (len .) }})</h2>
       <ul>
         {{ range . }}
         <li>
           <span style="color:var(--text-muted);font-family:monospace;font-size:0.85rem;">{{ .date }}</span>
           <a href="{{ .url | relURL }}">{{ .title }}</a>
-          {{ if gt .distance_mi 0 }}<span style="color:var(--text-muted);font-size:0.85rem;">· {{ .distance_mi }} mi</span>{{ end }}
+          {{ if gt .distance_mi 0 }}<span style="color:var(--text-muted);font-size:0.85rem;">· {{ partial "num.html" .distance_mi }} mi</span>{{ end }}
         </li>
         {{ end }}
       </ul>

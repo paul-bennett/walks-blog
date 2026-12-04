@@ -9,7 +9,7 @@
     </div>
     <div class="walk-stage-badge">
       <a href="{{ printf "/categories/%s/" $nav.walk_slug | relURL }}">{{ $nav.walk_name }}</a>:
-      Stage {{ $nav.stage_num }} of {{ $nav.stage_total }} — {{ $nav.cum_mi }} mi of {{ $nav.total_mi }} mi so far
+      Stage {{ partial "num.html" $nav.stage_num }} of {{ partial "num.html" $nav.stage_total }} — {{ partial "num.html" $nav.cum_mi }} mi of {{ partial "num.html" $nav.total_mi }} mi so far
     </div>
     <div>
       {{ with $nav.next }}

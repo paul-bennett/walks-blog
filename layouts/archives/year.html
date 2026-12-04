@@ -24,7 +24,7 @@
     </nav>
 
     <p class="archive-summary">
-      {{ $y.post_count }} {{ if eq (int $y.post_count) 1 }}entry{{ else }}entries{{ end }} across {{ $y.day_count }} {{ if eq (int $y.day_count) 1 }}day{{ else }}days{{ end }}.
+      {{ partial "num.html" $y.post_count }} {{ if eq (int $y.post_count) 1 }}entry{{ else }}entries{{ end }} across {{ partial "num.html" $y.day_count }} {{ if eq (int $y.day_count) 1 }}day{{ else }}days{{ end }}.
     </p>
 
     <div class="calendar-year-grid">

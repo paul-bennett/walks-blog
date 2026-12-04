@@ -20,15 +20,15 @@
       </li>
       <li>
         <a href="{{ "/maintenance/drafts/" | relURL }}">Drafts</a>
-        <span class="tree-count">({{ len $drafts }})</span>
+        <span class="tree-count">({{ partial "num.html" (len $drafts) }})</span>
       </li>
       <li>
         <a href="{{ "/maintenance/future/" | relURL }}">Scheduled (future)</a>
-        <span class="tree-count">({{ len $future }})</span>
+        <span class="tree-count">({{ partial "num.html" (len $future) }})</span>
       </li>
       <li>
         <a href="{{ "/maintenance/unpublished/" | relURL }}">Unpublished walks</a>
-        <span class="tree-count">({{ len $unpub }})</span>
+        <span class="tree-count">({{ partial "num.html" (len $unpub) }})</span>
       </li>
     </ul>
   </div>
@@ -40,13 +40,13 @@
   <div class="sidebar-widget">
     <h3><a href="{{ "/categories/coastwalk/" | relURL }}">Coastwalk</a></h3>
     <p style="margin:0 0 0.5rem;">
-      <strong>Distance:</strong> {{ .totals.distance_mi }} mi ({{ .totals.distance_km }} km)<br>
-      <strong>Ascent:</strong> {{ .totals.ascent_m }} m ({{ .totals.ascent_ft }} ft)<br>
+      <strong>Distance:</strong> {{ partial "num.html" .totals.distance_mi }} mi ({{ partial "num.html" .totals.distance_km }} km)<br>
+      <strong>Ascent:</strong> {{ partial "num.html" .totals.ascent_m }} m ({{ partial "num.html" .totals.ascent_ft }} ft)<br>
       <strong>Duration:</strong> {{ .totals.duration_human }}
     </p>
     <p style="margin:0;color:var(--text-muted);font-style:italic;">
-      {{ .totals.walks }} walks over {{ .totals.days }} days,
-      <a href="{{ "/categories/coastwalk/" | relURL }}">{{ .totals.writeups }} write-ups</a>
+      {{ partial "num.html" .totals.walks }} walks over {{ partial "num.html" .totals.days }} days,
+      <a href="{{ "/categories/coastwalk/" | relURL }}">{{ partial "num.html" .totals.writeups }} write-ups</a>
     </p>
   </div>
   {{ end }}
@@ -67,7 +67,7 @@
   <h3>Long-Distance Walks</h3>
   <ul>
     {{ range first 12 (sort $walksData.walks "totals.distance_mi" "desc") }}
-    <li><a href="{{ printf "/categories/%s/" .slug | relURL }}">{{ .name }}</a> <span style="color:var(--text-muted);">({{ .totals.walks }})</span></li>
+    <li><a href="{{ printf "/categories/%s/" .slug | relURL }}">{{ .name }}</a> <span style="color:var(--text-muted);">({{ partial "num.html" .totals.walks }})</span></li>
     {{ end }}
   </ul>
   <p style="margin:0.6rem 0 0;"><a href="{{ "/categories/walks/" | relURL }}">All walks &raquo;</a></p>
@@ -81,7 +81,7 @@
   {{ else }}
   <ul>
     {{ range first 15 site.Taxonomies.categories.ByCount }}
-    <li><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a> <span style="color:var(--text-muted);">({{ .Count }})</span></li>
+    <li><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a> <span style="color:var(--text-muted);">({{ partial "num.html" .Count }})</span></li>
     {{ end }}
   </ul>
   {{ end }}

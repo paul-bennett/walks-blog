@@ -6,11 +6,11 @@
     {{ with $stats.overall }}
     <div class="walk-summary">
       <div class="walk-stats-grid">
-        <div><span class="walk-stat-label">Total distance:</span><strong>{{ .distance_mi }} mi</strong> ({{ .distance_km }} km)</div>
-        <div><span class="walk-stat-label">Total ascent:</span><strong>{{ .ascent_m }} m</strong> ({{ .ascent_ft }} ft)</div>
+        <div><span class="walk-stat-label">Total distance:</span><strong>{{ partial "num.html" .distance_mi }} mi</strong> ({{ partial "num.html" .distance_km }} km)</div>
+        <div><span class="walk-stat-label">Total ascent:</span><strong>{{ partial "num.html" .ascent_m }} m</strong> ({{ partial "num.html" .ascent_ft }} ft)</div>
         <div><span class="walk-stat-label">Total time:</span><strong>{{ .duration_human }}</strong></div>
-        <div><span class="walk-stat-label">Walks:</span><strong>{{ .walks }}</strong> across {{ .days }} days</div>
-        {{ if $hills }}<div><span class="walk-stat-label">Unique DoBIH hills:</span><strong>{{ $hills.total_bagged_unique }}</strong></div>{{ end }}
+        <div><span class="walk-stat-label">Walks:</span><strong>{{ partial "num.html" .walks }}</strong> across {{ partial "num.html" .days }} days</div>
+        {{ if $hills }}<div><span class="walk-stat-label">Unique DoBIH hills:</span><strong>{{ partial "num.html" $hills.total_bagged_unique }}</strong></div>{{ end }}
       </div>
     </div>
     {{ end }}
@@ -22,9 +22,9 @@
         {{ range $slug, $w := hugo.Data.generated.walks.walks }}
         <tr>
           <td><a href="{{ printf "/categories/%s/" $slug | relURL }}">{{ $w.name }}</a></td>
-          <td>{{ $w.totals.walks }}</td>
-          <td>{{ $w.totals.distance_mi }} mi ({{ $w.totals.distance_km }} km)</td>
-          <td>{{ $w.totals.ascent_m }} m</td>
+          <td>{{ partial "num.html" $w.totals.walks }}</td>
+          <td>{{ partial "num.html" $w.totals.distance_mi }} mi ({{ partial "num.html" $w.totals.distance_km }} km)</td>
+          <td>{{ partial "num.html" $w.totals.ascent_m }} m</td>
           <td>{{ $w.totals.duration_human }}</td>
         </tr>
         {{ end }}
@@ -38,10 +38,10 @@
         {{ range $yr, $y := $stats.years }}
         <tr>
           <td>{{ $yr }}</td>
-          <td>{{ $y.posts }}</td>
-          <td>{{ $y.walks }}</td>
-          <td>{{ if gt $y.distance_mi 0 }}{{ $y.distance_mi }} mi ({{ $y.distance_km }} km){{ else }}—{{ end }}</td>
-          <td>{{ if gt $y.ascent_m 0 }}{{ $y.ascent_m }} m{{ else }}—{{ end }}</td>
+          <td>{{ partial "num.html" $y.posts }}</td>
+          <td>{{ partial "num.html" $y.walks }}</td>
+          <td>{{ if gt $y.distance_mi 0 }}{{ partial "num.html" $y.distance_mi }} mi ({{ partial "num.html" $y.distance_km }} km){{ else }}—{{ end }}</td>
+          <td>{{ if gt $y.ascent_m 0 }}{{ partial "num.html" $y.ascent_m }} m{{ else }}—{{ end }}</td>
         </tr>
         {{ end }}
       </tbody>

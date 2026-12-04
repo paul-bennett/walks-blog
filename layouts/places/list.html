@@ -2,10 +2,10 @@
   {{ $places := hugo.Data.generated.places.places }}
   <div class="panel">
     <h1 class="post-title">{{ .Title }}</h1>
-    <p>{{ len $places }} places visited on linear walks.</p>
+    <p>{{ partial "num.html" (len $places) }} places visited on linear walks.</p>
     <ul style="columns:2;column-gap:1.5rem;">
       {{ range $slug, $p := $places }}
-      <li><a href="{{ printf "/places/%s/" $slug | relURL }}">{{ $p.name }}</a> <span style="color:var(--text-muted);">({{ len $p.posts }})</span></li>
+      <li><a href="{{ printf "/places/%s/" $slug | relURL }}">{{ $p.name }}</a> <span style="color:var(--text-muted);">({{ partial "num.html" (len $p.posts) }})</span></li>
       {{ end }}
     </ul>
   </div>

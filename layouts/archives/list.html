@@ -2,7 +2,7 @@
   <div class="panel">
     <h1 class="post-title">{{ .Title }}</h1>
     {{ $posts := where site.RegularPages "Section" "posts" }}
-    <p>{{ len $posts }} published entries.</p>
+    <p>{{ partial "num.html" (len $posts) }} published entries.</p>
     {{ with hugo.Data.generated.archives.years_desc }}
       <div class="archive-year-strip" aria-label="Year calendars">
         {{ range . }}
@@ -14,7 +14,7 @@
       {{ $yr := .Key }}
       <h2 id="year-{{ $yr }}">
         <a href="{{ printf "/%s/" $yr | relURL }}">{{ $yr }}</a>
-        <span style="color:var(--text-muted);font-size:0.9rem;">({{ len .Pages }})</span>
+        <span style="color:var(--text-muted);font-size:0.9rem;">({{ partial "num.html" (len .Pages) }})</span>
       </h2>
       {{ range .Pages.GroupByDate "2006-01" }}
         {{ $first := index .Pages 0 }}
@@ -26,7 +26,7 @@
           <li>
             <a class="archive-entry-day" href="{{ .Date.Format "/2006/01/02/" | relURL }}">{{ .Date.Format "02" }}</a>
             <a href="{{ .RelPermalink }}">{{ .Title }}</a>
-            {{ with .Params.distance_mi }}<span class="archive-entry-meta">· {{ . }} mi</span>{{ end }}
+            {{ with .Params.distance_mi }}<span class="archive-entry-meta">· {{ partial "num.html" . }} mi</span>{{ end }}
           </li>
           {{ end }}
         </ul>

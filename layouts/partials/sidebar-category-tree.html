@@ -6,14 +6,14 @@
     <details class="sidebar-tree-branch">
       <summary>
         <a href="{{ .url | relURL }}">{{ .name }}</a>
-        <span class="tree-count">({{ .totals.posts }})</span>
+        <span class="tree-count">({{ partial "num.html" .totals.posts }})</span>
       </summary>
       {{ partial "sidebar-category-tree.html" (dict "nodes" .children) }}
     </details>
     {{- else -}}
     <span class="sidebar-tree-leaf">
       <a href="{{ .url | relURL }}">{{ .name }}</a>
-      <span class="tree-count">({{ .totals.posts }})</span>
+      <span class="tree-count">({{ partial "num.html" .totals.posts }})</span>
     </span>
     {{- end -}}
   </li>

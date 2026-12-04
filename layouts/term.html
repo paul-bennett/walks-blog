@@ -12,10 +12,10 @@
       {{ $t := $walkData.totals }}
       <div class="walk-summary">
         <div class="walk-stats-grid">
-          <div><span class="walk-stat-label">Distance:</span><strong>{{ $t.distance_mi }} mi</strong> ({{ $t.distance_km }} km)</div>
-          <div><span class="walk-stat-label">Ascent:</span><strong>{{ $t.ascent_m }} m</strong> ({{ $t.ascent_ft }} ft)</div>
+          <div><span class="walk-stat-label">Distance:</span><strong>{{ partial "num.html" $t.distance_mi }} mi</strong> ({{ partial "num.html" $t.distance_km }} km)</div>
+          <div><span class="walk-stat-label">Ascent:</span><strong>{{ partial "num.html" $t.ascent_m }} m</strong> ({{ partial "num.html" $t.ascent_ft }} ft)</div>
           <div><span class="walk-stat-label">Duration:</span><strong>{{ $t.duration_human }}</strong></div>
-          <div><span class="walk-stat-label">Walks:</span><strong>{{ $t.walks }}</strong> over {{ $t.days }} days ({{ $t.writeups }} write-ups)</div>
+          <div><span class="walk-stat-label">Walks:</span><strong>{{ partial "num.html" $t.walks }}</strong> over {{ partial "num.html" $t.days }} days ({{ partial "num.html" $t.writeups }} write-ups)</div>
         </div>
       </div>
 
@@ -24,7 +24,7 @@
       {{ end }}
 
       {{ if $walkData.stages }}
-        <h2>Stages ({{ len $walkData.stages }})</h2>
+        <h2>Stages ({{ partial "num.html" (len $walkData.stages) }})</h2>
         <table class="data-table">
           <thead>
             <tr>
@@ -39,7 +39,7 @@
           <tbody>
             {{ range $walkData.stages }}
             <tr>
-              <td>{{ .stage_num }}</td>
+              <td>{{ partial "num.html" .stage_num }}</td>
               <td>
                 {{ if .url }}
                   <a href="{{ .url }}">{{ .title }}</a>
@@ -48,9 +48,9 @@
                 {{ end }}
               </td>
               <td>{{ .date }}</td>
-              <td>{{ if gt .distance_mi 0 }}{{ .distance_mi }} mi{{ else }}—{{ end }}</td>
-              <td>{{ if gt .cum_mi 0 }}{{ .cum_mi }} mi{{ else }}—{{ end }}</td>
-              <td>{{ if gt .ascent_m 0 }}{{ .ascent_m }} m{{ else }}—{{ end }}</td>
+              <td>{{ if gt .distance_mi 0 }}{{ partial "num.html" .distance_mi }} mi{{ else }}—{{ end }}</td>
+              <td>{{ if gt .cum_mi 0 }}{{ partial "num.html" .cum_mi }} mi{{ else }}—{{ end }}</td>
+              <td>{{ if gt .ascent_m 0 }}{{ partial "num.html" .ascent_m }} m{{ else }}—{{ end }}</td>
             </tr>
             {{ end }}
           </tbody>
@@ -84,12 +84,12 @@
         {{ partial "taxonomy-breadcrumbs.html" (dict "tax" "categories" "slug" $slug) }}
       {{ end }}
       <h1 class="post-title">{{ .Title }}</h1>
-      <p style="margin:0;color:var(--text-muted);">{{ len .Pages }} direct posts · <a href="{{ printf "%sindex.xml" .RelPermalink }}">RSS feed</a></p>
+      <p style="margin:0;color:var(--text-muted);">{{ partial "num.html" (len .Pages) }} direct posts · <a href="{{ printf "%sindex.xml" .RelPermalink }}">RSS feed</a></p>
       {{ if and $stats (gt $stats.distance_mi 0) }}
       <div class="walk-summary" style="margin-top:0.9rem;margin-bottom:0;">
         <div class="walk-stats-grid">
-          <div><span class="walk-stat-label">Total distance:</span><strong>{{ $stats.distance_mi }} mi</strong> ({{ $stats.distance_km }} km)</div>
-          {{ if gt $stats.ascent_m 0 }}<div><span class="walk-stat-label">Total ascent:</span><strong>{{ $stats.ascent_m }} m</strong> ({{ $stats.ascent_ft }} ft)</div>{{ end }}
+          <div><span class="walk-stat-label">Total distance:</span><strong>{{ partial "num.html" $stats.distance_mi }} mi</strong> ({{ partial "num.html" $stats.distance_km }} km)</div>
+          {{ if gt $stats.ascent_m 0 }}<div><span class="walk-stat-label">Total ascent:</span><strong>{{ partial "num.html" $stats.ascent_m }} m</strong> ({{ partial "num.html" $stats.ascent_ft }} ft)</div>{{ end }}
           {{ if gt $stats.duration_min 0 }}<div><span class="walk-stat-label">Total time:</span><strong>{{ $stats.duration_human }}</strong></div>{{ end }}
         </div>
       </div>
@@ -100,7 +100,7 @@
         <div style="margin-top:1rem;">
           <strong>Sub-categories:</strong>
           {{ range . }}
-            <a class="badge" href="{{ .url | relURL }}">{{ .name }} ({{ .totals.posts }})</a>
+            <a class="badge" href="{{ .url | relURL }}">{{ .name }} ({{ partial "num.html" .totals.posts }})</a>
           {{ end }}
         </div>
         {{ end }}
@@ -113,8 +113,8 @@
         {{ partial "staging-sash.html" . }}
         <div class="post-meta">
           <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "2 January 2006" }}</time>
-          {{ with .Params.distance_mi }}<span>· {{ . }} mi</span>{{ end }}
-          {{ with index ($cumMap | default dict) .RelPermalink }}<span>· cumulative: {{ . }} mi</span>{{ end }}
+          {{ with .Params.distance_mi }}<span>· {{ partial "num.html" . }} mi</span>{{ end }}
+          {{ with index ($cumMap | default dict) .RelPermalink }}<span>· cumulative: {{ partial "num.html" . }} mi</span>{{ end }}
         </div>
         <h2 class="post-title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
         <div class="post-content">{{ partial "post-summary.html" . }}</div>

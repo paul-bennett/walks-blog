@@ -26,7 +26,7 @@
     </nav>
 
     <p class="archive-summary">
-      {{ $m.post_count }} {{ if eq (int $m.post_count) 1 }}entry{{ else }}entries{{ end }}.
+      {{ partial "num.html" $m.post_count }} {{ if eq (int $m.post_count) 1 }}entry{{ else }}entries{{ end }}.
     </p>
 
     <div class="calendar-month-wrap">
@@ -40,7 +40,7 @@
         <li>
           <a class="archive-entry-day" href="{{ .Date.Format "/2006/01/02/" | relURL }}">{{ .Date.Format "02" }}</a>
           <a href="{{ .RelPermalink }}">{{ .Title }}</a>
-          {{ with .Params.distance_mi }}<span class="archive-entry-meta">· {{ . }} mi</span>{{ end }}
+          {{ with .Params.distance_mi }}<span class="archive-entry-meta">· {{ partial "num.html" . }} mi</span>{{ end }}
         </li>
         {{ end }}
       {{ end }}

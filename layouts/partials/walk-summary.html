@@ -8,14 +8,14 @@
   <div class="walk-stats-grid">
     {{ if $leg.distance_mi }}
       {{ $km := mul (float $leg.distance_mi) 1.609344 }}
-      <div><span class="walk-stat-label">Distance:</span><strong>{{ $leg.distance_mi }} mi</strong> ({{ printf "%.1f" $km }} km){{ if $leg.approximate }} <em>(approx.)</em>{{ end }}</div>
+      <div><span class="walk-stat-label">Distance:</span><strong>{{ partial "num.html" $leg.distance_mi }} mi</strong> ({{ lang.FormatNumber 1 $km }} km){{ if $leg.approximate }} <em>(approx.)</em>{{ end }}</div>
     {{ else if $leg.distance_km }}
       {{ $mi := div (float $leg.distance_km) 1.609344 }}
-      <div><span class="walk-stat-label">Distance:</span><strong>{{ printf "%.1f" $mi }} mi</strong> ({{ $leg.distance_km }} km)</div>
+      <div><span class="walk-stat-label">Distance:</span><strong>{{ lang.FormatNumber 1 $mi }} mi</strong> ({{ partial "num.html" $leg.distance_km }} km)</div>
     {{ end }}
     {{ if $leg.ascent_m }}
       {{ $ft := mul (float $leg.ascent_m) 3.28084 }}
-      <div><span class="walk-stat-label">Ascent:</span><strong>{{ $leg.ascent_m }} m</strong> ({{ printf "%.0f" $ft }} ft)</div>
+      <div><span class="walk-stat-label">Ascent:</span><strong>{{ partial "num.html" $leg.ascent_m }} m</strong> ({{ lang.FormatNumber 0 $ft }} ft)</div>
     {{ end }}
     {{ with $leg.duration }}
       <div><span class="walk-stat-label">Duration:</span><strong>{{ . }}</strong></div>

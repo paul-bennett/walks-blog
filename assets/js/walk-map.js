@@ -27,7 +27,7 @@
     });
     const area = `${pad},${H - pad} ` + coords.join(" ") + ` ${W - pad},${H - pad}`;
     container.innerHTML =
-      `<div style="font-size:0.82rem;color:#a6a6a6;margin-bottom:4px;">Elevation profile: ${Math.round(minE)} m – ${Math.round(maxE)} m</div>` +
+      `<div style="font-size:0.82rem;color:#a6a6a6;margin-bottom:4px;">Elevation profile: ${Math.round(minE).toLocaleString("en-GB")} m – ${Math.round(maxE).toLocaleString("en-GB")} m</div>` +
       `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` +
       `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
       `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2"/>` +
@@ -79,7 +79,7 @@
           const color = p.bagged ? "#6db87a" : "#cc9933";
           const m = L.circleMarker([p.lat, p.lon], { radius: 5, color, fillColor: color, fillOpacity: 0.85 }).addTo(map);
           const link = p.url ? `<a href="${p.url}">${p.name}</a>` : p.name;
-          m.bindPopup(`${link}${p.metres ? " (" + p.metres + " m)" : ""}`);
+          m.bindPopup(`${link}${p.metres ? " (" + Number(p.metres).toLocaleString("en-GB") + " m)" : ""}`);
         });
         if (bounds.length) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 12 });
       } catch (e) {}

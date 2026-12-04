@@ -8,7 +8,7 @@
     <p style="margin:0 0 0.4rem;font-size:0.88rem;"><a href="{{ "/hills/" | relURL }}">&laquo; All hill lists</a></p>
     <h1 class="post-title">{{ $target.name }}</h1>
     <p>{{ $target.description }}</p>
-    <p><strong>{{ $target.name }}: {{ $target.bagged }} / {{ $target.total }} ({{ $target.percent }}%)</strong></p>
+    <p><strong>{{ $target.name }}: {{ partial "num.html" $target.bagged }} / {{ partial "num.html" $target.total }} ({{ $target.percent }}%)</strong></p>
     <div class="progress-bar"><div class="progress-fill" style="width:{{ $target.percent }}%;"></div></div>
 
     {{ if $target.hills }}
@@ -41,12 +41,12 @@
                 <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ .id }}" rel="noopener">{{ .name }}</a>
               {{ end }}
             </td>
-            <td data-sort="{{ .metres }}">{{ .metres }} m ({{ .feet }} ft)</td>
+            <td data-sort="{{ .metres }}">{{ partial "num.html" .metres }} m ({{ partial "num.html" .feet }} ft)</td>
             <td data-sort="{{ .section }}">{{ .section }}</td>
             <td data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}">
               {{ if .bagged }}
                 {{ if .first_url }}<a href="{{ .first_url }}">{{ .first_date }}</a>{{ else }}{{ .first_date }}{{ end }}
-                {{ if gt .ascent_count 1 }}<span style="color:var(--text-muted);"> (×{{ .ascent_count }})</span>{{ end }}
+                {{ if gt .ascent_count 1 }}<span style="color:var(--text-muted);"> (×{{ partial "num.html" .ascent_count }})</span>{{ end }}
               {{ else }}—{{ end }}
             </td>
           </tr>
