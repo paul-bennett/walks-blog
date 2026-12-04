@@ -5,7 +5,7 @@
   {{ end }}
   <div class="panel">
     <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $igPosts) }})</h1>
-    <p style="color:var(--text-muted);font-size:0.9rem;">All posts tagged with <code>Imported from Instagram</code>.</p>
+    <p style="color:var(--text-muted);font-size:0.9rem;">All posts tagged with <code>Imported From Instagram</code>.</p>
     {{ if $igPosts }}
     <table class="data-table">
       <thead><tr><th>Date</th><th>Title</th><th>Status</th><th>Categories</th></tr></thead>
@@ -25,7 +25,7 @@
       </tbody>
     </table>
     {{ else }}
-    <p>No posts with the <code>Imported from Instagram</code> tag.</p>
+    <p>No posts with the <code>Imported From Instagram</code> tag.</p>
     {{ end }}
   </div>
 {{ end }}

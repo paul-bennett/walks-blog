@@ -43,7 +43,7 @@ Run the import:
 - Resizes photos to max **1600 px** (via macOS built-in `sips`, preserving EXIF GPS; override with `--max-px 0` to disable).
 - Skips videos (`.mp4`/`.mov`) and adds an HTML comment noting any skipped video.
 - Parses trailing walk stats (`distance_mi`, `ascent_m`, `duration`) and detects Coastwalk and long-distance trails (`Start to End` → `start`/`end` + `Start → End` title) into `categories:`.
-- Formats hashtags cleanly (strips `#`, splits CamelCase words, preserves internal casing, capitalises the first letter) and adds the **`Imported from Instagram`** tag to every draft.
+- Formats hashtags cleanly (strips `#`, splits CamelCase words, preserves internal casing, capitalises the first letter) and adds the **`Imported From Instagram`** tag to every draft.
 - **Never overwrites existing posts** by default. Pass `--overwrite-instagram` to refresh `index.md` on previously imported `source: instagram` drafts while reusing already-resized photos.
 
 ### Removing imported Instagram drafts

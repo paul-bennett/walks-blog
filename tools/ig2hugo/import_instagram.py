@@ -287,7 +287,7 @@ def main():
             # Prefer CamelCase/spaced version over all-lowercase if both appear
             if key not in dedup_tags or (dedup_tags[key].islower() and not formatted.islower()):
                 dedup_tags[key] = formatted
-        hashtags = ["Imported from Instagram"] + sorted(dedup_tags.values(), key=str.lower)
+        hashtags = ["Imported From Instagram"] + sorted(dedup_tags.values(), key=str.lower)
         categories = []
         if any(h in ("munro", "munros", "munroofthemonth") for h in raw_tags_lower) or re.match(r"^munro:", caption, re.I):
             categories.append("Munros")
