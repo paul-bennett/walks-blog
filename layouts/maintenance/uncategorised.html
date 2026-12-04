@@ -1,0 +1,34 @@
+{{ define "main" }}
+  {{ $uncat := slice }}
+  {{ range (where site.RegularPages "Section" "posts").ByDate.Reverse }}
+    {{ if eq (len (.Params.categories | default slice)) 0 }}
+      {{ $uncat = $uncat | append . }}
+    {{ end }}
+  {{ end }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $uncat) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">All posts without any assigned <code>categories</code>.</p>
+    {{ if $uncat }}
+    <table class="data-table">
+      <thead><tr><th>Date</th><th>Title</th><th>Status</th><th>Tags</th><th>Source</th></tr></thead>
+      <tbody>
+        {{ range $uncat }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .Date.Format "2006-01-02" }}</td>
+          <td><a href="{{ .RelPermalink }}">{{ .Title }}</a></td>
+          <td>
+            {{ if .Draft }}<span class="badge badge-warn">Draft</span>
+            {{ else if gt .Date now }}<span class="badge">Future</span>
+            {{ else }}Published{{ end }}
+          </td>
+          <td>{{ delimit (.Params.tags | default slice) ", " }}</td>
+          <td>{{ with .Params.source }}<span class="badge">{{ . }}</span>{{ else }}—{{ end }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>All posts have at least one category.</p>
+    {{ end }}
+  </div>
+{{ end }}

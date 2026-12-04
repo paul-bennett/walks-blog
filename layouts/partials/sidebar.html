@@ -1,8 +1,12 @@
 {{ if .Site.Params.staging }}
   {{ $m := hugo.Data.generated.maintenance }}
-  {{ $drafts := where (where site.RegularPages "Section" "posts") ".Draft" true }}
-  {{ $future := where (where site.RegularPages "Section" "posts") ".Date" "gt" now }}
+  {{ $allPosts := where site.RegularPages "Section" "posts" }}
+  {{ $drafts := where $allPosts ".Draft" true }}
+  {{ $future := where $allPosts ".Date" "gt" now }}
   {{ $unpub := $m.unpublished_posts | default slice }}
+  {{ $uncatCount := partialCached "uncat-count.html" . }}
+  {{ $igCount := 0 }}
+  {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
   <div class="sidebar-widget sidebar-maintenance">
     <h3>Maintenance</h3>
     <ul>
@@ -29,6 +33,14 @@
       <li>
         <a href="{{ "/maintenance/unpublished/" | relURL }}">Unpublished walks</a>
         <span class="tree-count">({{ partial "num.html" (len $unpub) }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/uncategorised/" | relURL }}">Uncategorised</a>
+        <span class="tree-count">({{ partial "num.html" $uncatCount }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/instagram/" | relURL }}">Imported from Instagram</a>
+        <span class="tree-count">({{ partial "num.html" $igCount }})</span>
       </li>
     </ul>
   </div>
