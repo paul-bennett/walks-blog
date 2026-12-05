@@ -8,7 +8,7 @@
       <a href="{{ printf "/hills/%s/" .slug | relURL }}"><strong>{{ .name }}</strong></a>
       ({{ partial "num.html" .metres }} m / {{ partial "num.html" .feet }} ft)
       {{ if .first_ascent }}<span class="badge badge-first" title="First ascent">★ First ascent</span>{{ end }}
-      {{ range .classes }}<span class="badge">{{ . }}</span>{{ end }}
+      {{ range .classes }}{{ partial "hill-class-badge.html" . }}{{ end }}
     </li>
     {{ end }}
   </ul>

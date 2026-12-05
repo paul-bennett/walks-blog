@@ -1,0 +1,12 @@
+{{- /* Renders a DoBIH classification lozenge with a rollover tooltip, linking to /hills/<slug>/
+     if the code corresponds to a configured hill list in data/hill_lists.yaml. */ -}}
+{{- $code := string . -}}
+{{- $matched := where (hugo.Data.hill_lists.lists | default slice) "code" $code -}}
+{{- if gt (len $matched) 0 -}}
+  {{- $list := index $matched 0 -}}
+  {{- $tip := printf "%s — %s" $list.name $list.description -}}
+  <a class="badge badge-hill-list" href="{{ printf "/hills/%s/" $list.slug | relURL }}" title="{{ $tip }}">{{ $code }}</a>
+{{- else -}}
+  {{- $tip := index (hugo.Data.dobih_classes | default dict) $code | default (printf "DoBIH classification: %s" $code) -}}
+  <span class="badge" title="{{ $tip }}">{{ $code }}</span>
+{{- end -}}

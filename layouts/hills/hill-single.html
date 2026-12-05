@@ -9,7 +9,7 @@
       {{ with $h.area }} · {{ . }}{{ end }}
       · <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ $h.id }}" rel="noopener">DoBIH #{{ $h.id }}</a>
     </p>
-    <p>{{ range $h.classes }}<span class="badge">{{ . }}</span>{{ end }}</p>
+    <p>{{ range $h.classes }}{{ partial "hill-class-badge.html" . }}{{ end }}</p>
 
     {{ if and $h.lat $h.lon }}
       {{ $pts := slice (dict "name" $h.name "lat" $h.lat "lon" $h.lon "metres" $h.metres "bagged" true) }}

@@ -197,6 +197,9 @@ blockquote {
 }
 .badge-walk { border-color: var(--brand); color: var(--brand); }
 .badge-first { border-color: var(--accent-green); color: var(--accent-green); }
+.badge-hill-list { border-color: var(--brand); color: var(--link); }
+.badge-hill-list:hover { background: var(--brand); color: #1a1a1a; text-decoration: none; }
+span.badge[title] { cursor: help; }
 
 .progress-bar {
   width: 100%;
