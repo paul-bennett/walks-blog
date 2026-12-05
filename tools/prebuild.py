@@ -102,7 +102,7 @@ def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tu
     return [pts[0], pts[-1]]
 
 
-def _summarize_track_points(pts: List[Tuple[float, float, Optional[float]]]) -> Dict:
+def _summarize_track_points(pts: List[Tuple[float, float, Optional[float], Optional[str]]]) -> Dict:
     if not pts:
         return {"points": [], "coords": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
 
@@ -112,7 +112,7 @@ def _summarize_track_points(pts: List[Tuple[float, float, Optional[float]]]) -> 
     profile = []
     step = max(1, len(pts) // 160)
     last_ele = pts[0][2]
-    for i, (lat, lon, ele) in enumerate(pts):
+    for i, (lat, lon, ele, _ts) in enumerate(pts):
         if i > 0:
             dist_m += haversine_m(pts[i - 1][0], pts[i - 1][1], lat, lon)
             if ele is not None and last_ele is not None:
@@ -129,7 +129,7 @@ def _summarize_track_points(pts: List[Tuple[float, float, Optional[float]]]) -> 
             if ele is not None:
                 profile.append([round(dist_m / 1000.0, 2), round(ele, 1)])
 
-    coords = simplify_dp([(lon, lat) for lat, lon, _ in pts])
+    coords = simplify_dp([(lon, lat) for lat, lon, _, _ in pts])
     return {
         "points": pts,
         "coords": [[round(x, 5), round(y, 5)] for x, y in coords],
@@ -140,22 +140,42 @@ def _summarize_track_points(pts: List[Tuple[float, float, Optional[float]]]) -> 
     }
 
 
+def _norm_track_time(val) -> Optional[str]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        dt = val.astimezone(timezone.utc) if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
+        return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        dt = dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception:
+        return s
+
+
 def parse_gpx(path: Path) -> Dict:
     tree = ET.parse(path)
     root = tree.getroot()
-    pts = []  # (lat, lon, ele_or_none)
+    pts = []  # (lat, lon, ele_or_none, time_iso_or_none)
     for el in root.iter():
         if el.tag.endswith("trkpt"):
             lat = float(el.attrib["lat"])
             lon = float(el.attrib["lon"])
             ele = None
+            ts = None
             for child in el:
                 if child.tag.endswith("ele") and child.text:
                     try:
                         ele = float(child.text.strip())
                     except ValueError:
                         pass
-            pts.append((lat, lon, ele))
+                elif child.tag.endswith("time") and child.text:
+                    ts = _norm_track_time(child.text)
+            pts.append((lat, lon, ele, ts))
     return _summarize_track_points(pts)
 
 
@@ -167,7 +187,7 @@ def parse_fit(path: Path) -> Dict:
         return _summarize_track_points([])
 
     semicircle_to_deg = 180.0 / (2 ** 31)
-    pts = []  # (lat, lon, ele_or_none)
+    pts = []  # (lat, lon, ele_or_none, time_iso_or_none)
     with fitdecode.FitReader(str(path)) as fit:
         for frame in fit:
             if not isinstance(frame, fitdecode.FitDataMessage) or frame.name != "record":
@@ -182,7 +202,8 @@ def parse_fit(path: Path) -> Dict:
             if ele is None:
                 ele = frame.get_value("altitude", fallback=None)
             ele = float(ele) if ele is not None else None
-            pts.append((lat, lon, ele))
+            ts = _norm_track_time(frame.get_value("timestamp", fallback=None))
+            pts.append((lat, lon, ele, ts))
     return _summarize_track_points(pts)
 
 
@@ -190,6 +211,29 @@ def parse_track(path: Path) -> Dict:
     if path.suffix.lower() == ".fit":
         return parse_fit(path)
     return parse_gpx(path)
+
+
+def write_clean_gpx(out_path: Path, name: str, pts: List[Tuple[float, float, Optional[float], Optional[str]]]) -> None:
+    """Write a sanitized GPX 1.1 file containing only lat/lon, altitude, and UTC time (no heart rate or extensions)."""
+    from xml.sax.saxutils import escape
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<gpx version="1.1" creator="pab-blog" xmlns="http://www.topografix.com/GPX/1/1">',
+        "  <trk>",
+        f"    <name>{escape(name or 'Track')}</name>",
+        "    <trkseg>",
+    ]
+    for lat, lon, ele, ts in pts:
+        parts = [f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}">']
+        if ele is not None:
+            parts.append(f"<ele>{ele:.1f}</ele>")
+        if ts:
+            parts.append(f"<time>{escape(ts)}</time>")
+        parts.append("</trkpt>")
+        lines.append("".join(parts))
+    lines.extend(["    </trkseg>", "  </trk>", "</gpx>", ""])
+    out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def read_front_matter(md_path: Path) -> Tuple[Dict, str]:
@@ -312,7 +356,7 @@ def match_gpx_to_hills(pts: List[Tuple[float, float, Optional[float]]], hills: D
             continue
         best_d = 1e9
         best_ele = None
-        for lat, lon, ele in pts:
+        for lat, lon, ele, *_ in pts:
             d = haversine_m(lat, lon, h["lat"], h["lon"])
             if d < best_d:
                 best_d = d
@@ -429,6 +473,7 @@ def main():
     # Scan all posts
     posts = []
     all_route_features = []
+    routes_index: Dict[str, Dict] = {}
     near_miss_report = []
     discrepancies = []
 
@@ -501,6 +546,10 @@ def main():
                     near_miss_report.append({"url": url, "title": title, "near_misses": nears})
 
             if gpx_data["coords"]:
+                route_key = f"{year}-{month}-{day}-{slug}"
+                clean_gpx_name = f"{route_key}.gpx"
+                write_clean_gpx(gen_static / "routes" / clean_gpx_name, title, gpx_data["points"])
+                routes_index[url] = {"route_key": route_key, "download_name": clean_gpx_name}
                 route_json = {
                     "type": "Feature",
                     "properties": {
@@ -512,11 +561,11 @@ def main():
                         "ascent_m": ascent_m,
                         "descent_m": gpx_data["descent_m"],
                         "elevation": gpx_data["elevation"],
-                        "gpx": gpx_rel,
+                        "gpx": clean_gpx_name,
                     },
                     "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
                 }
-                (gen_static / "routes" / f"{year}-{month}-{day}-{slug}.json").write_text(
+                (gen_static / "routes" / f"{route_key}.json").write_text(
                     json.dumps(route_json, separators=(",", ":")), encoding="utf-8"
                 )
                 all_route_features.append(
@@ -1021,6 +1070,7 @@ def main():
         json.dumps({"walks": walks_data, "post_nav": dict(post_walk_nav), "walk_links": walk_link_index}, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+    (gen_data / "routes.json").write_text(json.dumps(routes_index, indent=2, ensure_ascii=False), encoding="utf-8")
     (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")
     (gen_data / "places.json").write_text(json.dumps({"places": places_index}, indent=2, ensure_ascii=False), encoding="utf-8")
     dobih_ver_file = root / "data" / "dobih" / "VERSION"

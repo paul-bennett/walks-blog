@@ -23,13 +23,11 @@
       {{ partial "walk-summary.html" (dict "page" . "leg" .Params "hideNav" false) }}
     {{ end }}
 
-    {{ $tracks := union (.Resources.Match "*.gpx") (.Resources.Match "*.fit") }}
-    {{ if $tracks }}
-      {{ $trackRes := index $tracks 0 }}
-      {{ $routeKey := printf "%s-%s-%s-%s" (.Date.Format "2006") (.Date.Format "01") (.Date.Format "02") .Slug }}
-      <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/routes/{{ $routeKey }}.json" data-elevation-id="elev-{{ $routeKey }}"></div>
-      <div class="elevation-chart" id="elev-{{ $routeKey }}"></div>
-      <p style="margin:0 0 1rem;font-size:0.88rem;"><a href="{{ $trackRes.RelPermalink }}" download>Download track ({{ $trackRes.Name }})</a></p>
+    {{ $route := index (hugo.Data.generated.routes | default dict) .RelPermalink }}
+    {{ if $route }}
+      <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/routes/{{ $route.route_key }}.json" data-elevation-id="elev-{{ $route.route_key }}"></div>
+      <div class="elevation-chart" id="elev-{{ $route.route_key }}"></div>
+      <p style="margin:0 0 1rem;font-size:0.88rem;"><a href="{{ partial "rel-root.html" . }}generated/routes/{{ $route.route_key }}.gpx" download="{{ $route.download_name }}">Download GPX track ({{ $route.download_name }})</a></p>
     {{ end }}
 
     <div class="post-content">
