@@ -504,6 +504,7 @@ def main():
                 "date_ymd": date_ymd,
                 "year": year,
                 "author": fm.get("author", "Paul"),
+                "draft": bool(fm.get("draft", False)),
                 "unpublished": unpublished,
                 "categories": post_cats,
                 "tags": fm.get("tags") or [],
@@ -740,12 +741,39 @@ def main():
     }
 
     # 4. DoBIH hill-bagging summaries & export CSV
+    all_post_hill_dates = {(hid, p["date_ymd"]) for p in posts for hid in p["hills"]}
+    pub_post_hill_dates = {(hid, p["date_ymd"]) for p in posts if not p["draft"] for hid in p["hills"]}
+
+    extra_ascents_raw = list(extra_ascents_cfg.get("ascents") or [])
+    kept_extra_on_disk = []
+    removed_extra = 0
     ascents_by_hill: Dict[int, List[Dict]] = collections.defaultdict(list)
-    for ex in extra_ascents_cfg.get("ascents") or []:
-        if "dobih" in ex:
-            ascents_by_hill[int(ex["dobih"])].append(
-                {"date": str(ex.get("date") or ""), "url": None, "title": ex.get("note") or "Pre-blog ascent", "extra": True}
-            )
+    for ex in extra_ascents_raw:
+        if "dobih" not in ex:
+            kept_extra_on_disk.append(ex)
+            continue
+        key = (int(ex["dobih"]), str(ex.get("date") or "")[:10])
+        if key in pub_post_hill_dates:
+            removed_extra += 1
+            continue
+        kept_extra_on_disk.append(ex)
+        if key in all_post_hill_dates:
+            # Covered by a draft post in staging — don't double-count in memory,
+            # but keep in ascents_extra.yaml until the post is published.
+            continue
+        ascents_by_hill[key[0]].append(
+            {"date": key[1], "url": None, "title": ex.get("note") or "Pre-blog ascent", "extra": True}
+        )
+
+    if removed_extra:
+        extra_ascents_cfg["ascents"] = kept_extra_on_disk
+        extra_path = root / "data" / "ascents_extra.yaml"
+        extra_path.write_text(
+            yaml.safe_dump({"ascents": kept_extra_on_disk}, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        print(f"Removed {removed_extra} ascent(s) from {extra_path.relative_to(root)} now covered by posts.")
+
     for p in posts:
         for hid in p["hills"]:
             ascents_by_hill[hid].append(
