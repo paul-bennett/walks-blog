@@ -7,11 +7,11 @@
   <meta name="description" content="{{ with .Params.subtitle }}{{ . }}{{ else }}{{ .Site.Params.description }}{{ end }}">
   {{ if .Site.Params.staging }}<meta name="robots" content="noindex, nofollow">{{ end }}
   {{ with .OutputFormats.Get "RSS" }}<link rel="alternate" type="application/rss+xml" title="{{ $.Site.Title }}" href="{{ .RelPermalink }}">{{ end }}
-  {{ $css := resources.Get "css/main.css" | minify | fingerprint }}
+  {{ $css := resources.Get "css/main.css" | minify }}
   <link rel="stylesheet" href="{{ $css.RelPermalink }}">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  {{ $js := resources.Get "js/walk-map.js" | minify | fingerprint }}
+  {{ $js := resources.Get "js/walk-map.js" | minify }}
   <script defer src="{{ $js.RelPermalink }}"></script>
 </head>
 <body>
@@ -24,8 +24,19 @@
       <main>
         {{ block "main" . }}{{ end }}
       </main>
-      <aside>
-        {{ partial "sidebar.html" . }}
+      {{- $relRoot := cond (eq .Kind "404") "/" (partial "rel-root.html" .) -}}
+      <aside id="site-sidebar" data-root="{{ $relRoot }}" data-sidebar="{{ $relRoot }}sidebar.html">
+        <noscript>
+          <div class="sidebar-widget">
+            <h3>Explore</h3>
+            <ul>
+              <li><a href="{{ "/archives/" | relURL }}">Archives</a></li>
+              <li><a href="{{ "/categories/" | relURL }}">Categories</a></li>
+              <li><a href="{{ "/categories/walks/" | relURL }}">Walks</a></li>
+              <li><a href="{{ "/stats/" | relURL }}">Stats</a></li>
+            </ul>
+          </div>
+        </noscript>
       </aside>
     </div>
   </div>

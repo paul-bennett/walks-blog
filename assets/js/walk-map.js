@@ -159,4 +159,29 @@
       });
     });
   });
+
+  // Load shared sidebar fragment (/sidebar.html) so dynamic counts don't dirty every HTML page
+  (function loadSidebar() {
+    const aside = document.getElementById("site-sidebar");
+    if (!aside || !aside.dataset.sidebar) return;
+    const root = aside.dataset.root || "";
+    fetch(aside.dataset.sidebar)
+      .then((r) => (r.ok ? r.text() : null))
+      .then((html) => {
+        if (!html) return;
+        const tpl = document.createElement("template");
+        tpl.innerHTML = html;
+        if (root) {
+          tpl.content.querySelectorAll("a[href]").forEach(function (a) {
+            const href = a.getAttribute("href");
+            if (href && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i.test(href)) {
+              a.setAttribute("href", root + href);
+            }
+          });
+        }
+        aside.innerHTML = "";
+        aside.appendChild(tpl.content);
+      })
+      .catch(() => {});
+  })();
 })();
