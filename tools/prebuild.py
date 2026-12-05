@@ -102,24 +102,9 @@ def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tu
     return [pts[0], pts[-1]]
 
 
-def parse_gpx(path: Path) -> Dict:
-    tree = ET.parse(path)
-    root = tree.getroot()
-    pts = []  # (lat, lon, ele_or_none)
-    for el in root.iter():
-        if el.tag.endswith("trkpt"):
-            lat = float(el.attrib["lat"])
-            lon = float(el.attrib["lon"])
-            ele = None
-            for child in el:
-                if child.tag.endswith("ele") and child.text:
-                    try:
-                        ele = float(child.text.strip())
-                    except ValueError:
-                        pass
-            pts.append((lat, lon, ele))
+def _summarize_track_points(pts: List[Tuple[float, float, Optional[float]]]) -> Dict:
     if not pts:
-        return {"points": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
+        return {"points": [], "coords": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
 
     dist_m = 0.0
     ascent = 0.0
@@ -153,6 +138,58 @@ def parse_gpx(path: Path) -> Dict:
         "descent_m": int(round(descent)),
         "elevation": profile,
     }
+
+
+def parse_gpx(path: Path) -> Dict:
+    tree = ET.parse(path)
+    root = tree.getroot()
+    pts = []  # (lat, lon, ele_or_none)
+    for el in root.iter():
+        if el.tag.endswith("trkpt"):
+            lat = float(el.attrib["lat"])
+            lon = float(el.attrib["lon"])
+            ele = None
+            for child in el:
+                if child.tag.endswith("ele") and child.text:
+                    try:
+                        ele = float(child.text.strip())
+                    except ValueError:
+                        pass
+            pts.append((lat, lon, ele))
+    return _summarize_track_points(pts)
+
+
+def parse_fit(path: Path) -> Dict:
+    try:
+        import fitdecode
+    except ImportError:
+        print(f"Warning: fitdecode not installed; skipping FIT track {path} (install with: pip install fitdecode)")
+        return _summarize_track_points([])
+
+    semicircle_to_deg = 180.0 / (2 ** 31)
+    pts = []  # (lat, lon, ele_or_none)
+    with fitdecode.FitReader(str(path)) as fit:
+        for frame in fit:
+            if not isinstance(frame, fitdecode.FitDataMessage) or frame.name != "record":
+                continue
+            lat_raw = frame.get_value("position_lat", fallback=None)
+            lon_raw = frame.get_value("position_long", fallback=None)
+            if lat_raw is None or lon_raw is None:
+                continue
+            lat = float(lat_raw) * semicircle_to_deg
+            lon = float(lon_raw) * semicircle_to_deg
+            ele = frame.get_value("enhanced_altitude", fallback=None)
+            if ele is None:
+                ele = frame.get_value("altitude", fallback=None)
+            ele = float(ele) if ele is not None else None
+            pts.append((lat, lon, ele))
+    return _summarize_track_points(pts)
+
+
+def parse_track(path: Path) -> Dict:
+    if path.suffix.lower() == ".fit":
+        return parse_fit(path)
+    return parse_gpx(path)
 
 
 def read_front_matter(md_path: Path) -> Tuple[Dict, str]:
@@ -434,23 +471,26 @@ def main():
             parts = title.split("→", 1)
             start, end = parts[0].strip(), parts[1].strip()
 
-        # Check for GPX in page bundle
-        gpx_files = sorted(md.parent.glob("*.gpx"))
+        # Check for GPX or Garmin FIT track in page bundle
+        track_files = sorted(
+            [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() in (".gpx", ".fit")],
+            key=lambda f: (0 if f.suffix.lower() == ".gpx" else 1, f.name.lower()),
+        )
         gpx_rel = None
         gpx_data = None
         hills = [int(h) for h in (fm.get("hills") or [])]
 
-        if gpx_files:
-            gpx_file = gpx_files[0]
-            gpx_rel = gpx_file.name
-            gpx_data = parse_gpx(gpx_file)
+        if track_files:
+            track_file = track_files[0]
+            gpx_rel = track_file.name
+            gpx_data = parse_track(track_file)
             if d_mi == 0 and gpx_data["distance_km"] > 0:
                 d_km = gpx_data["distance_km"]
                 d_mi = d_km / KM_PER_MILE
             elif d_mi > 0 and gpx_data["distance_km"] > 0:
                 diff_mi = abs(d_mi - gpx_data["distance_km"] / KM_PER_MILE)
                 if diff_mi > 0.5 and diff_mi / d_mi > 0.2:
-                    discrepancies.append(f"{url}: front matter {d_mi:.2f} mi vs GPX {gpx_data['distance_km']/KM_PER_MILE:.2f} mi")
+                    discrepancies.append(f"{url}: front matter {d_mi:.2f} mi vs track {gpx_data['distance_km']/KM_PER_MILE:.2f} mi")
             if ascent_m == 0 and gpx_data["ascent_m"] > 0:
                 ascent_m = gpx_data["ascent_m"]
 

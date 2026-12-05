@@ -8,7 +8,7 @@ Create a local virtual environment once inside the repo (`.venv/` is gitignored)
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install pyyaml
+.venv/bin/pip install pyyaml fitdecode
 ```
 
 *(If you also re-run the Movable Type converter, install `beautifulsoup4` too: `.venv/bin/pip install beautifulsoup4`, and ensure `pandoc` is installed via `brew install pandoc`.)*
@@ -84,9 +84,9 @@ Install the new release into `data/dobih/hillcsv.csv` (and optionally import any
 
 ---
 
-## 4. GPX tracks & gazetteer (`tools/prebuild.py`)
+## 4. GPX / Garmin FIT tracks & gazetteer (`tools/prebuild.py`)
 
-- **GPX tracks:** drop a `route.gpx` (or any `*.gpx`) into any post's bundle folder (`content/posts/YYYY/MM/DD/<slug>/`). `tools/prebuild.py` automatically simplifies the track to GeoJSON, builds the elevation profile, fills in missing distance/ascent, adds it to the site-wide `/map/`, and matches DoBIH summits within 25 m (reporting 25–100 m near misses).
+- **Track logs (`.gpx` or `.fit`):** drop any `*.gpx` or Garmin `*.fit` file into a post's bundle folder (`content/posts/YYYY/MM/DD/<slug>/`) — no front matter changes needed. `tools/prebuild.py` automatically simplifies the track to GeoJSON, builds the elevation profile, fills in missing distance/ascent, adds it to the walk map and site-wide `/map/`, matches DoBIH summits within 25 m (reporting 25–100 m near misses), and removes any matching `(dobih, date)` entry from `data/ascents_extra.yaml` once the post is published. Set `hills_reviewed: true` in front matter if you want to override auto-matched hills or silence near-miss warnings.
 - **Gazetteer coordinates:** place coordinates and aliases are cached in `data/gazetteer.yaml` (hand-editable). To look up newly added place names online (OS Names API if `OS_API_KEY` is set, otherwise Nominatim):
 
 ```bash
