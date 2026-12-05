@@ -1,5 +1,16 @@
 /* Leaflet map & elevation profile helper for walk posts, walk landing pages, hill lists, and site map */
 (function () {
+  // Show a blue banner at the top of the page when served from localhost
+  (function showLocalhostBanner() {
+    const h = window.location.hostname;
+    if (h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]" || h.endsWith(".localhost")) {
+      const banner = document.createElement("div");
+      banner.className = "localhost-banner";
+      banner.textContent = "LOCAL PREVIEW — served from " + window.location.host;
+      document.body.prepend(banner);
+    }
+  })();
+
   function initBaseLayers() {
     const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap contributors",
