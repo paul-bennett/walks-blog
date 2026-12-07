@@ -27,7 +27,7 @@
             <th tabindex="0" aria-sort="none" data-sort-type="text">Hill</th>
             <th tabindex="0" aria-sort="none" data-sort-type="num" data-sort-default="desc">Height</th>
             <th tabindex="0" aria-sort="none" data-sort-type="text">Section</th>
-            <th tabindex="0" aria-sort="none" data-sort-type="text">First Ascent</th>
+            <th tabindex="0" aria-sort="none" data-sort-type="text">Ascents</th>
           </tr>
         </thead>
         <tbody>
@@ -43,11 +43,13 @@
             </td>
             <td data-sort="{{ .metres }}">{{ partial "num.html" .metres }} m ({{ partial "num.html" .feet }} ft)</td>
             <td data-sort="{{ .section }}">{{ .section }}</td>
-            <td data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}">
-              {{ if .bagged }}
-                {{ if .first_url }}<a href="{{ .first_url }}">{{ .first_date }}</a>{{ else }}{{ .first_date }}{{ end }}
-                {{ if gt .ascent_count 1 }}<span style="color:var(--text-muted);"> (×{{ partial "num.html" .ascent_count }})</span>{{ end }}
-              {{ else }}—{{ end }}
+            <td data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}" style="white-space:nowrap;">
+              {{- if .bagged -}}
+                {{- range $i, $a := .ascents -}}
+                  {{- if $i }}<br>{{ end -}}
+                  {{- if $a.url }}<a href="{{ $a.url }}">{{ $a.date }}</a>{{ else }}{{ $a.date }}{{ end -}}
+                {{- end -}}
+              {{- else -}}—{{- end -}}
             </td>
           </tr>
           {{ end }}

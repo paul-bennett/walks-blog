@@ -928,6 +928,7 @@ def main():
                     "first_date": ascs[0]["date"] if bagged else "",
                     "ascent_count": len(ascs),
                     "first_url": ascs[0]["url"] if bagged else None,
+                    "ascents": [{"date": a["date"], "url": a["url"]} for a in ascs],
                 }
             )
         rows.sort(key=lambda r: (-r["metres"], r["name"]))
