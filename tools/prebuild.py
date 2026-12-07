@@ -449,20 +449,27 @@ def main():
         return ps, name
 
     # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`)
+    # and which walks are completed (`completed: true`, inherited the same way).
     tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
+    completed_slugs = set()
 
-    def _collect_chained(nodes, inherited: bool = False):
+    def _collect_walk_flags(nodes, inherited_chained: bool = False, inherited_completed: bool = False):
         for n in nodes or []:
-            val = n["chained"] if "chained" in n else inherited
+            val_chained = n["chained"] if "chained" in n else inherited_chained
+            val_completed = n["completed"] if "completed" in n else inherited_completed
             children = n.get("children") or []
             if children:
-                _collect_chained(children, val)
-            elif val:
-                chained_slugs.add(slugify(n["name"]))
+                _collect_walk_flags(children, val_chained, val_completed)
+            else:
+                slug = slugify(n["name"])
+                if val_chained:
+                    chained_slugs.add(slug)
+                if val_completed:
+                    completed_slugs.add(slug)
 
-    _collect_chained((tree_cfg or {}).get("categories"), False)
+    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False)
 
     # Load DoBIH if present
     dobih_csv = root / "data" / "dobih" / "hillcsv.csv"
@@ -731,6 +738,7 @@ def main():
             nav = {
                 "walk_name": walk_name,
                 "walk_slug": wslug,
+                "completed": wslug in completed_slugs,
                 "stage_num": idx,
                 "stage_total": len(ordered_stages),
                 "cum_mi": cum_mi,
