@@ -305,14 +305,26 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   color: var(--text-muted);
 }
 .site-footer p { margin: 0.25rem 0; }
+.preview-banners {
+  position: sticky;
+  top: 0;
+  z-index: 1100;
+}
 .staging-banner,
 .localhost-banner {
+  position: sticky;
+  top: 0;
+  z-index: 1100;
   background: #6b2d00;
   color: #fff;
   text-align: center;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   font-weight: 600;
+}
+.preview-banners .staging-banner,
+.preview-banners .localhost-banner {
+  position: static;
 }
 .localhost-banner {
   background: #1a4b8c;
