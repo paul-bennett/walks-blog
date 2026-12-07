@@ -20,6 +20,7 @@
       {{ end }}
       <div class="walk-map" data-points='{{ $pts | jsonify }}'></div>
 
+      {{ $baggedMap := hugo.Data.generated.hills.bagged | default dict }}
       <table class="data-table" data-sortable>
         <thead>
           <tr>
@@ -45,9 +46,19 @@
             <td data-sort="{{ .section }}">{{ .section }}</td>
             <td data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}" style="white-space:nowrap;">
               {{- if .bagged -}}
-                {{- range $i, $a := .ascents -}}
-                  {{- if $i }}<br>{{ end -}}
-                  {{- if $a.url }}<a href="{{ $a.url }}">{{ $a.date }}</a>{{ else }}{{ $a.date }}{{ end -}}
+                {{- $ascs := .ascents -}}
+                {{- if not $ascs -}}
+                  {{- with index $baggedMap .slug }}{{ $ascs = .ascents }}{{ end -}}
+                {{- end -}}
+                {{- if $ascs -}}
+                  {{- range $i, $a := $ascs -}}
+                    {{- if $i }}<br>{{ end -}}
+                    {{- if $a.url }}<a href="{{ $a.url }}">{{ $a.date }}</a>{{ else }}{{ $a.date }}{{ end -}}
+                  {{- end -}}
+                {{- else if .first_url -}}
+                  <a href="{{ .first_url }}">{{ .first_date }}</a>
+                {{- else -}}
+                  {{ .first_date }}
                 {{- end -}}
               {{- else -}}—{{- end -}}
             </td>
