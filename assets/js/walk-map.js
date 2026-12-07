@@ -7,7 +7,16 @@
       const banner = document.createElement("div");
       banner.className = "localhost-banner";
       banner.textContent = "LOCAL PREVIEW — served from " + window.location.host;
-      document.body.prepend(banner);
+      const staging = document.querySelector(".staging-banner");
+      if (staging) {
+        const wrap = document.createElement("div");
+        wrap.className = "preview-banners";
+        wrap.appendChild(banner);
+        staging.parentNode.insertBefore(wrap, staging);
+        wrap.appendChild(staging);
+      } else {
+        document.body.prepend(banner);
+      }
     }
   })();
 
