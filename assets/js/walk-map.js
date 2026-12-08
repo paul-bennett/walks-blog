@@ -120,8 +120,10 @@
               });
               const href = resolveRootUrl(root, pl.url);
               const nameHtml = href ? `<a href="${href}">${escapeHtml(pl.name)}</a>` : escapeHtml(pl.name);
-              L.marker([pl.lat, pl.lon], { icon, title: `${roleText}: ${pl.name}` })
-                .bindPopup(`<strong>${roleText}:</strong> ${nameHtml}`)
+              const popupHtml = pl.name ? `<strong>${roleText}:</strong> ${nameHtml}` : `<strong>${roleText}</strong>`;
+              const titleText = pl.name ? `${roleText}: ${pl.name}` : roleText;
+              L.marker([pl.lat, pl.lon], { icon, title: titleText })
+                .bindPopup(popupHtml)
                 .addTo(map);
               allBounds.extend([pl.lat, pl.lon]);
             });

@@ -715,34 +715,65 @@ def main():
     for p in posts:
         place_markers: List[Dict] = []
         if not p["strip_location"]:
-            start_entry = None
-            end_entry = None
-            if p["start"]:
-                ss, _ = canon_place(p["start"])
-                pi = places_index.get(ss)
-                if pi and pi.get("lat") is not None and pi.get("lon") is not None:
-                    start_entry = pi
-            if p["end"]:
-                es, _ = canon_place(p["end"])
-                pi = places_index.get(es)
-                if pi and pi.get("lat") is not None and pi.get("lon") is not None:
-                    end_entry = pi
-            if start_entry and end_entry and start_entry["slug"] == end_entry["slug"]:
-                place_markers.append(
-                    {
-                        "role": "start_end",
-                        "name": start_entry["name"],
-                        "slug": start_entry["slug"],
-                        "url": f"/places/{start_entry['slug']}/",
-                        "lat": start_entry["lat"],
-                        "lon": start_entry["lon"],
-                    }
-                )
-            else:
-                if start_entry:
+            has_track_coords = bool(p["coords"] and len(p["coords"]) >= 1)
+            if has_track_coords:
+                # Derive start/end coordinates directly from the GPX/FIT track endpoints
+                s_lon, s_lat = p["coords"][0][0], p["coords"][0][1]
+                e_lon, e_lat = p["coords"][-1][0], p["coords"][-1][1]
+                s_slug, s_name = canon_place(p["start"]) if p["start"] else (None, "")
+                e_slug, e_name = canon_place(p["end"]) if p["end"] else (None, "")
+                same_point = haversine_m(s_lat, s_lon, e_lat, e_lon) <= 50.0
+                if same_point and (not s_slug or not e_slug or s_slug == e_slug):
+                    slug = s_slug or e_slug
+                    name = s_name or e_name
+                    place_markers.append(
+                        {
+                            "role": "start_end",
+                            "name": name,
+                            "slug": slug,
+                            "url": f"/places/{slug}/" if slug else None,
+                            "lat": round(s_lat, 6),
+                            "lon": round(s_lon, 6),
+                        }
+                    )
+                else:
                     place_markers.append(
                         {
                             "role": "start",
+                            "name": s_name,
+                            "slug": s_slug,
+                            "url": f"/places/{s_slug}/" if s_slug else None,
+                            "lat": round(s_lat, 6),
+                            "lon": round(s_lon, 6),
+                        }
+                    )
+                    place_markers.append(
+                        {
+                            "role": "end",
+                            "name": e_name,
+                            "slug": e_slug,
+                            "url": f"/places/{e_slug}/" if e_slug else None,
+                            "lat": round(e_lat, 6),
+                            "lon": round(e_lon, 6),
+                        }
+                    )
+            else:
+                start_entry = None
+                end_entry = None
+                if p["start"]:
+                    ss, _ = canon_place(p["start"])
+                    pi = places_index.get(ss)
+                    if pi and pi.get("lat") is not None and pi.get("lon") is not None:
+                        start_entry = pi
+                if p["end"]:
+                    es, _ = canon_place(p["end"])
+                    pi = places_index.get(es)
+                    if pi and pi.get("lat") is not None and pi.get("lon") is not None:
+                        end_entry = pi
+                if start_entry and end_entry and start_entry["slug"] == end_entry["slug"]:
+                    place_markers.append(
+                        {
+                            "role": "start_end",
                             "name": start_entry["name"],
                             "slug": start_entry["slug"],
                             "url": f"/places/{start_entry['slug']}/",
@@ -750,17 +781,29 @@ def main():
                             "lon": start_entry["lon"],
                         }
                     )
-                if end_entry:
-                    place_markers.append(
-                        {
-                            "role": "end",
-                            "name": end_entry["name"],
-                            "slug": end_entry["slug"],
-                            "url": f"/places/{end_entry['slug']}/",
-                            "lat": end_entry["lat"],
-                            "lon": end_entry["lon"],
-                        }
-                    )
+                else:
+                    if start_entry:
+                        place_markers.append(
+                            {
+                                "role": "start",
+                                "name": start_entry["name"],
+                                "slug": start_entry["slug"],
+                                "url": f"/places/{start_entry['slug']}/",
+                                "lat": start_entry["lat"],
+                                "lon": start_entry["lon"],
+                            }
+                        )
+                    if end_entry:
+                        place_markers.append(
+                            {
+                                "role": "end",
+                                "name": end_entry["name"],
+                                "slug": end_entry["slug"],
+                                "url": f"/places/{end_entry['slug']}/",
+                                "lat": end_entry["lat"],
+                                "lon": end_entry["lon"],
+                            }
+                        )
 
         has_track = bool(p["coords"])
         has_photos = bool(p["photos"])
