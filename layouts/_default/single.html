@@ -25,9 +25,11 @@
 
     {{ $route := index (hugo.Data.generated.routes | default dict) .RelPermalink }}
     {{ if $route }}
-      <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/routes/{{ $route.route_key }}.json" data-elevation-id="elev-{{ $route.route_key }}"></div>
+      <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/routes/{{ $route.route_key }}.json" data-root="{{ partial "rel-root.html" . }}"{{ if $route.download_name }} data-elevation-id="elev-{{ $route.route_key }}"{{ end }}></div>
+      {{ if $route.download_name }}
       <div class="elevation-chart" id="elev-{{ $route.route_key }}"></div>
       <p style="margin:0 0 1rem;font-size:0.88rem;"><a href="{{ partial "rel-root.html" . }}generated/routes/{{ $route.route_key }}.gpx" download="{{ $route.download_name }}">Download GPX track ({{ $route.download_name }})</a></p>
+      {{ end }}
     {{ end }}
 
     <div class="post-content">

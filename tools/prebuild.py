@@ -32,8 +32,23 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
+from exif_gps import extract_jpeg_gps
+
 KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
+_MD_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)")
+_IMG_EXTS = (".jpg", ".jpeg", ".png")
+
+
+def extract_md_image_captions(body: str) -> Dict[str, str]:
+    """Map lowercased image filenames to their Markdown alt text in a post body."""
+    captions: Dict[str, str] = {}
+    for alt, target in _MD_IMG_RE.findall(body or ""):
+        fname = Path(target.strip("<>")).name.lower()
+        alt_clean = alt.strip()
+        if fname and alt_clean and fname not in captions:
+            captions[fname] = alt_clean
+    return captions
 
 
 def slugify(text: str) -> str:
@@ -448,28 +463,42 @@ def main():
         ps = slugify(np)
         return ps, name
 
-    # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`)
-    # and which walks are completed (`completed: true`, inherited the same way).
+    # Clear stale generated route files so posts newly marked strip_location don't leave old JSON behind
+    for old_f in (gen_static / "routes").iterdir():
+        if old_f.is_file() and old_f.suffix in (".json", ".gpx"):
+            old_f.unlink()
+
+    # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`),
+    # completed walks (`completed: true`), or location-stripped (`strip_location: true`).
     tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
     completed_slugs = set()
+    strip_location_slugs = set()
 
-    def _collect_walk_flags(nodes, inherited_chained: bool = False, inherited_completed: bool = False):
+    def _collect_walk_flags(
+        nodes,
+        inherited_chained: bool = False,
+        inherited_completed: bool = False,
+        inherited_strip: bool = False,
+    ):
         for n in nodes or []:
             val_chained = n["chained"] if "chained" in n else inherited_chained
             val_completed = n["completed"] if "completed" in n else inherited_completed
+            val_strip = n["strip_location"] if "strip_location" in n else inherited_strip
+            slug = slugify(n["name"])
+            if val_strip:
+                strip_location_slugs.add(slug)
             children = n.get("children") or []
             if children:
-                _collect_walk_flags(children, val_chained, val_completed)
+                _collect_walk_flags(children, val_chained, val_completed, val_strip)
             else:
-                slug = slugify(n["name"])
                 if val_chained:
                     chained_slugs.add(slug)
                 if val_completed:
                     completed_slugs.add(slug)
 
-    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False)
+    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False, False)
 
     # Load DoBIH if present
     dobih_csv = root / "data" / "dobih" / "hillcsv.csv"
@@ -481,11 +510,13 @@ def main():
     posts = []
     all_route_features = []
     routes_index: Dict[str, Dict] = {}
+    strip_location_images: List[str] = []
+    strip_location_posts: List[str] = []
     near_miss_report = []
     discrepancies = []
 
     for md in sorted(posts_dir.rglob("index.md")):
-        fm, _ = read_front_matter(md)
+        fm, body = read_front_matter(md)
         if not fm:
             continue
         if fm.get("draft") and not args.staging:
@@ -523,6 +554,12 @@ def main():
             parts = title.split("→", 1)
             start, end = parts[0].strip(), parts[1].strip()
 
+        post_cats = fm.get("categories") or []
+        if "strip_location" in fm:
+            strip_loc = bool(fm.get("strip_location"))
+        else:
+            strip_loc = any(slugify(c) in strip_location_slugs for c in post_cats)
+
         # Check for GPX or Garmin FIT track in page bundle
         track_files = sorted(
             [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() in (".gpx", ".fit")],
@@ -530,6 +567,7 @@ def main():
         )
         gpx_rel = None
         gpx_data = None
+        clean_gpx_name = None
         hills = [int(h) for h in (fm.get("hills") or [])]
 
         if track_files:
@@ -556,34 +594,41 @@ def main():
                 route_key = f"{year}-{month}-{day}-{slug}"
                 clean_gpx_name = f"{route_key}.gpx"
                 write_clean_gpx(gen_static / "routes" / clean_gpx_name, title, gpx_data["points"])
-                routes_index[url] = {"route_key": route_key, "download_name": clean_gpx_name}
-                route_json = {
-                    "type": "Feature",
-                    "properties": {
-                        "title": title,
-                        "url": url,
-                        "date": date_ymd,
-                        "distance_mi": round(d_mi, 2),
-                        "distance_km": round(d_km, 2),
-                        "ascent_m": ascent_m,
-                        "descent_m": gpx_data["descent_m"],
-                        "elevation": gpx_data["elevation"],
-                        "gpx": clean_gpx_name,
-                    },
-                    "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
-                }
-                (gen_static / "routes" / f"{route_key}.json").write_text(
-                    json.dumps(route_json, separators=(",", ":")), encoding="utf-8"
-                )
                 all_route_features.append(
                     {
                         "type": "Feature",
-                        "properties": {"title": title, "url": url, "date": date_ymd, "categories": fm.get("categories") or []},
+                        "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
                         "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
                     }
                 )
 
-        post_cats = fm.get("categories") or []
+        # Scan bundle images for EXIF GPS markers (or record for EXIF stripping if strip_location)
+        bundle_imgs = sorted(
+            [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() in _IMG_EXTS],
+            key=lambda f: f.name.lower(),
+        )
+        photo_markers: List[Dict] = []
+        if strip_loc:
+            strip_location_posts.append(url)
+            for img_f in bundle_imgs:
+                strip_location_images.append(f"{url}{img_f.name}")
+        elif bundle_imgs:
+            captions = extract_md_image_captions(body)
+            for img_f in bundle_imgs:
+                if img_f.suffix.lower() not in (".jpg", ".jpeg"):
+                    continue
+                gps = extract_jpeg_gps(img_f)
+                if gps:
+                    photo_markers.append(
+                        {
+                            "lat": gps[0],
+                            "lon": gps[1],
+                            "file": img_f.name,
+                            "url": f"{url}{img_f.name}",
+                            "caption": captions.get(img_f.name.lower(), img_f.stem),
+                        }
+                    )
+
         # Any category marked `chained: true` in taxonomy_tree.yaml (plus any legacy `walks:`) gets linear stage chaining
         post_walks = [c for c in post_cats if slugify(c) in chained_slugs]
         for w in fm.get("walks") or []:
@@ -594,7 +639,8 @@ def main():
             {
                 "rel_path": rel_path,
                 "url": url,
-                "route_key": f"{year}-{month}-{day}-{slug}" if gpx_data and gpx_data["coords"] else None,
+                "route_key": f"{year}-{month}-{day}-{slug}",
+                "clean_gpx_name": clean_gpx_name,
                 "title": title,
                 "date": date_str,
                 "date_ymd": date_ymd,
@@ -602,6 +648,7 @@ def main():
                 "author": fm.get("author", "Paul"),
                 "draft": bool(fm.get("draft", False)),
                 "unpublished": unpublished,
+                "strip_location": strip_loc,
                 "categories": post_cats,
                 "tags": fm.get("tags") or [],
                 "walks": post_walks,
@@ -610,6 +657,8 @@ def main():
                 "distance_mi": round(d_mi, 2),
                 "distance_km": round(d_km, 2),
                 "ascent_m": ascent_m,
+                "descent_m": gpx_data["descent_m"] if gpx_data else 0,
+                "elevation": gpx_data["elevation"] if gpx_data else None,
                 "duration_min": dur_min,
                 "duration": fm.get("duration") or "",
                 "subtitle": fm.get("subtitle") or "",
@@ -617,6 +666,7 @@ def main():
                 "hills": hills,
                 "gpx": gpx_rel,
                 "coords": gpx_data["coords"] if gpx_data else None,
+                "photos": photo_markers,
             }
         )
 
@@ -660,6 +710,140 @@ def main():
 
     if gaz_dirty:
         gaz_path.write_text(yaml.safe_dump({"places": gaz_places}, sort_keys=True, allow_unicode=True), encoding="utf-8")
+
+    # 1b. Emit per-post map JSON (track + photo EXIF GPS markers + start/end place markers)
+    for p in posts:
+        place_markers: List[Dict] = []
+        if not p["strip_location"]:
+            has_track_coords = bool(p["coords"] and len(p["coords"]) >= 1)
+            if has_track_coords:
+                # Derive start/end coordinates directly from the GPX/FIT track endpoints
+                s_lon, s_lat = p["coords"][0][0], p["coords"][0][1]
+                e_lon, e_lat = p["coords"][-1][0], p["coords"][-1][1]
+                s_slug, s_name = canon_place(p["start"]) if p["start"] else (None, "")
+                e_slug, e_name = canon_place(p["end"]) if p["end"] else (None, "")
+                same_point = haversine_m(s_lat, s_lon, e_lat, e_lon) <= 50.0
+                if same_point and (not s_slug or not e_slug or s_slug == e_slug):
+                    slug = s_slug or e_slug
+                    name = s_name or e_name
+                    place_markers.append(
+                        {
+                            "role": "start_end",
+                            "name": name,
+                            "slug": slug,
+                            "url": f"/places/{slug}/" if slug else None,
+                            "lat": round(s_lat, 6),
+                            "lon": round(s_lon, 6),
+                        }
+                    )
+                else:
+                    place_markers.append(
+                        {
+                            "role": "start",
+                            "name": s_name,
+                            "slug": s_slug,
+                            "url": f"/places/{s_slug}/" if s_slug else None,
+                            "lat": round(s_lat, 6),
+                            "lon": round(s_lon, 6),
+                        }
+                    )
+                    place_markers.append(
+                        {
+                            "role": "end",
+                            "name": e_name,
+                            "slug": e_slug,
+                            "url": f"/places/{e_slug}/" if e_slug else None,
+                            "lat": round(e_lat, 6),
+                            "lon": round(e_lon, 6),
+                        }
+                    )
+            else:
+                start_entry = None
+                end_entry = None
+                if p["start"]:
+                    ss, _ = canon_place(p["start"])
+                    pi = places_index.get(ss)
+                    if pi and pi.get("lat") is not None and pi.get("lon") is not None:
+                        start_entry = pi
+                if p["end"]:
+                    es, _ = canon_place(p["end"])
+                    pi = places_index.get(es)
+                    if pi and pi.get("lat") is not None and pi.get("lon") is not None:
+                        end_entry = pi
+                if start_entry and end_entry and start_entry["slug"] == end_entry["slug"]:
+                    place_markers.append(
+                        {
+                            "role": "start_end",
+                            "name": start_entry["name"],
+                            "slug": start_entry["slug"],
+                            "url": f"/places/{start_entry['slug']}/",
+                            "lat": start_entry["lat"],
+                            "lon": start_entry["lon"],
+                        }
+                    )
+                else:
+                    if start_entry:
+                        place_markers.append(
+                            {
+                                "role": "start",
+                                "name": start_entry["name"],
+                                "slug": start_entry["slug"],
+                                "url": f"/places/{start_entry['slug']}/",
+                                "lat": start_entry["lat"],
+                                "lon": start_entry["lon"],
+                            }
+                        )
+                    if end_entry:
+                        place_markers.append(
+                            {
+                                "role": "end",
+                                "name": end_entry["name"],
+                                "slug": end_entry["slug"],
+                                "url": f"/places/{end_entry['slug']}/",
+                                "lat": end_entry["lat"],
+                                "lon": end_entry["lon"],
+                            }
+                        )
+
+        has_track = bool(p["coords"])
+        has_photos = bool(p["photos"])
+        has_places = bool(place_markers)
+        if has_track or has_photos or has_places:
+            rkey = p["route_key"]
+            routes_index[p["url"]] = {
+                "route_key": rkey,
+                "download_name": p["clean_gpx_name"],
+                "photo_count": len(p["photos"]),
+                "place_count": len(place_markers),
+            }
+            props: Dict = {
+                "title": p["title"],
+                "url": p["url"],
+                "date": p["date_ymd"],
+            }
+            if has_track:
+                props.update(
+                    {
+                        "distance_mi": p["distance_mi"],
+                        "distance_km": p["distance_km"],
+                        "ascent_m": p["ascent_m"],
+                        "descent_m": p["descent_m"],
+                        "elevation": p["elevation"],
+                        "gpx": p["clean_gpx_name"],
+                    }
+                )
+            if has_photos:
+                props["photos"] = p["photos"]
+            if has_places:
+                props["places"] = place_markers
+            route_json = {
+                "type": "Feature",
+                "properties": props,
+                "geometry": {"type": "LineString", "coordinates": p["coords"]} if has_track else None,
+            }
+            (gen_static / "routes" / f"{rkey}.json").write_text(
+                json.dumps(route_json, separators=(",", ":")), encoding="utf-8"
+            )
 
     # 2. Walk chaining + per-walk stats + walk GeoJSON
     walks_data: Dict[str, Dict] = {}
@@ -1080,6 +1264,10 @@ def main():
         encoding="utf-8",
     )
     (gen_data / "routes.json").write_text(json.dumps(routes_index, indent=2, ensure_ascii=False), encoding="utf-8")
+    (gen_data / "strip_location.json").write_text(
+        json.dumps({"posts": sorted(strip_location_posts), "images": sorted(strip_location_images)}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
     (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")
     (gen_data / "places.json").write_text(json.dumps({"places": places_index}, indent=2, ensure_ascii=False), encoding="utf-8")
     dobih_ver_file = root / "data" / "dobih" / "VERSION"
