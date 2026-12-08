@@ -329,6 +329,10 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
 .localhost-banner {
   background: #1a4b8c;
 }
+.localhost-banner a {
+  color: #fff;
+  text-decoration: underline;
+}
 
 /* Category badge with parent-hierarchy disclosure popover */
 .cat-badge-group {
