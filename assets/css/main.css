@@ -667,3 +667,46 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   font-size: 0.85rem;
 }
 
+/* Post map photo & start/end place markers */
+.map-photo-marker,
+.map-place-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-weight: 700;
+  line-height: 1;
+}
+.map-photo-marker {
+  background: #2563eb;
+  font-size: 12px;
+}
+.map-place-start {
+  background: #2e7d32;
+  font-size: 11px;
+}
+.map-place-end {
+  background: #b91c1c;
+  font-size: 11px;
+}
+.map-photo-popup {
+  text-align: center;
+}
+.map-photo-popup img {
+  display: block;
+  max-width: 210px;
+  max-height: 150px;
+  width: auto;
+  height: auto;
+  margin: 0 auto 0.35rem;
+  border-radius: 4px;
+}
+.map-photo-caption {
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+

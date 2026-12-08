@@ -57,30 +57,106 @@
   document.addEventListener("DOMContentLoaded", function () {
     if (typeof L === "undefined") return;
 
+    function resolveRootUrl(root, url) {
+      if (!url) return "";
+      if (root && root !== "/" && url.startsWith("/") && !url.startsWith("//")) {
+        return root + url.slice(1);
+      }
+      return url;
+    }
+
+    function escapeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
     document.querySelectorAll(".walk-map[data-geojson]").forEach(function (el) {
       const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([54.5, -2.5], 6);
       L.control.layers(layers).addTo(map);
+      const root = el.dataset.root || "";
 
       fetch(el.dataset.geojson)
         .then((r) => (r.ok ? r.json() : null))
         .then((gj) => {
           if (!gj) return;
-          const layer = L.geoJSON(gj, {
-            style: { color: "#cc9933", weight: 3.5, opacity: 0.9 },
-            onEachFeature: function (feature, lyr) {
-              const p = feature.properties || {};
-              if (p.title) {
-                lyr.bindPopup(p.url ? `<a href="${p.url}">${p.title}</a>` : p.title);
-              }
-            },
-          }).addTo(map);
-          if (layer.getBounds().isValid()) {
-            map.fitBounds(layer.getBounds(), { padding: [24, 24] });
+          const allBounds = L.latLngBounds([]);
+
+          if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
+            const layer = L.geoJSON(gj, {
+              style: { color: "#cc9933", weight: 3.5, opacity: 0.9 },
+              onEachFeature: function (feature, lyr) {
+                const p = feature.properties || {};
+                if (p.title) {
+                  const href = resolveRootUrl(root, p.url);
+                  lyr.bindPopup(href ? `<a href="${href}">${escapeHtml(p.title)}</a>` : escapeHtml(p.title));
+                }
+              },
+            }).addTo(map);
+            if (layer.getBounds().isValid()) {
+              allBounds.extend(layer.getBounds());
+            }
           }
-          if (gj.properties && gj.properties.elevation) {
-            const chartEl = document.getElementById(el.dataset.elevationId || "");
-            renderElevation(chartEl, gj.properties.elevation);
+
+          const props = gj.properties || {};
+
+          // Plot start/end place markers linking to /places/<slug>/
+          if (Array.isArray(props.places)) {
+            props.places.forEach(function (pl) {
+              if (pl.lat == null || pl.lon == null) return;
+              const isStart = pl.role === "start";
+              const isBoth = pl.role === "start_end";
+              const label = isBoth ? "S/E" : isStart ? "S" : "E";
+              const roleText = isBoth ? "Start / End" : isStart ? "Start" : "End";
+              const cls = isBoth ? "map-place-start" : isStart ? "map-place-start" : "map-place-end";
+              const icon = L.divIcon({
+                className: `map-place-marker ${cls}`,
+                html: `<span>${label}</span>`,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+              });
+              const href = resolveRootUrl(root, pl.url);
+              const nameHtml = href ? `<a href="${href}">${escapeHtml(pl.name)}</a>` : escapeHtml(pl.name);
+              L.marker([pl.lat, pl.lon], { icon, title: `${roleText}: ${pl.name}` })
+                .bindPopup(`<strong>${roleText}:</strong> ${nameHtml}`)
+                .addTo(map);
+              allBounds.extend([pl.lat, pl.lon]);
+            });
+          }
+
+          // Plot photo EXIF GPS markers with clickable thumbnail popups
+          if (Array.isArray(props.photos)) {
+            props.photos.forEach(function (ph) {
+              if (ph.lat == null || ph.lon == null) return;
+              const icon = L.divIcon({
+                className: "map-photo-marker",
+                html: "<span>&#128247;</span>",
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+              });
+              const imgUrl = resolveRootUrl(root, ph.url);
+              const cap = escapeHtml(ph.caption || ph.file || "Photo");
+              const popupHtml =
+                `<div class="map-photo-popup">` +
+                `<a href="${imgUrl}" target="_blank" rel="noopener"><img src="${imgUrl}" alt="${cap}" loading="lazy"></a>` +
+                `<div class="map-photo-caption">${cap}</div>` +
+                `</div>`;
+              L.marker([ph.lat, ph.lon], { icon, title: ph.caption || ph.file || "Photo" })
+                .bindPopup(popupHtml, { maxWidth: 240 })
+                .addTo(map);
+              allBounds.extend([ph.lat, ph.lon]);
+            });
+          }
+
+          if (allBounds.isValid()) {
+            map.fitBounds(allBounds, { padding: [24, 24], maxZoom: 15 });
+          }
+          if (props.elevation && el.dataset.elevationId) {
+            const chartEl = document.getElementById(el.dataset.elevationId);
+            renderElevation(chartEl, props.elevation);
           }
         })
         .catch(() => {});
