@@ -17,7 +17,7 @@
         {{ else }}
           {{ $statsMap := index (hugo.Data.generated.stats | default dict) .Data.Plural | default dict }}
           {{ range .Data.Terms.Alphabetical }}
-            {{ $s := index $statsMap (.Page.Title | urlize) }}
+            {{ $s := index $statsMap (.Page.Title | urlize | replaceRE "[/-]+" "-") }}
             <tr>
               <td><a href="{{ .Page.RelPermalink }}">{{ .Page.Title }}</a></td>
               <td>{{ partial "num.html" .Count }}</td>
