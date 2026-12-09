@@ -161,3 +161,17 @@ git push
 - `git submodule update --remote themes/walks-blog` fetches the latest `walks-blog` commit locally.
 - `git add themes/walks-blog && git commit` records the new pinned commit SHA in your site repo.
 - `git push` pushes the updated pointer to GitHub, which also triggers your site repo's GitHub Actions workflow to rebuild and deploy with the updated theme.
+
+---
+
+## Import Scripts (`tools/ig2hugo/` & `tools/mt2hugo/`)
+
+> [!WARNING]
+> The Instagram (`tools/ig2hugo/import_instagram.py`) and Movable Type (`tools/mt2hugo/convert.py`) import scripts were written specifically for the author's own Instagram account and Movable Type blog (relying on custom caption conventions, hashtags, category IDs, and custom `<mt:pabWalk>` tags). They are included for reference only and are unlikely to do anything particularly useful for anyone else in their current forms without modification.
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
+

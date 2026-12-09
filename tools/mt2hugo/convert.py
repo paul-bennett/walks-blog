@@ -2,6 +2,11 @@
 """
 Convert a Movable Type 4.25 SQLite database (mt.db) into Hugo page bundles.
 
+WARNING: This script was designed to run against the author's very specific
+Movable Type blog (hardcoded category/author IDs, custom <mt:pabWalk> tags, and
+one-off fixes). It is unlikely to do anything particularly useful for anyone
+else in its current form without modification.
+
 Usage:
     python3 tools/mt2hugo/convert.py --db /path/to/mt-copy.db --out . [--site-dir /path/to/public_html]
 

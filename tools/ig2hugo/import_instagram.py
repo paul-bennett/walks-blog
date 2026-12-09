@@ -2,6 +2,11 @@
 """
 Import Instagram JSON export (posts_1.json + media/) into Hugo draft page bundles.
 
+WARNING: This script was designed to run against the author's very specific
+Instagram account (caption conventions, trail/category regexes, and hashtags).
+It is unlikely to do anything particularly useful for anyone else in its current
+form without modification.
+
 Usage (on macOS or Linux):
     python3 tools/ig2hugo/import_instagram.py --export-dir /path/to/unzipped-instagram-export [--dry-run] [--max-px 1600]
 

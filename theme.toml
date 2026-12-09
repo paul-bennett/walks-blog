@@ -1,5 +1,5 @@
 name = "walks-blog"
-license = "MIT"
+license = "Apache-2.0"
 description = "Hugo theme and pre/post-build toolkit for walking, long-distance trail, and hill-bagging blogs"
 homepage = "https://github.com/paul-bennett/walks-blog"
 min_version = "0.140.0"

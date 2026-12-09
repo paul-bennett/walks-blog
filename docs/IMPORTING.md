@@ -2,6 +2,9 @@
 
 Reference for running the local import and pre-build scripts on macOS (or Linux).
 
+> [!WARNING]
+> Both the Instagram importer (`tools/ig2hugo/import_instagram.py`) and the Movable Type converter (`tools/mt2hugo/convert.py`) were designed to run against the author's very specific Instagram account and Movable Type blog (with custom caption formats, trail patterns, category IDs, and custom `<mt:pabWalk>` tags). They are unlikely to do anything particularly useful for anyone else in their current forms without modification.
+
 ## 1. Local Python setup (macOS / Homebrew)
 
 Create a local virtual environment once inside the repo (`.venv/` is gitignored):
