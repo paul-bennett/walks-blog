@@ -11,24 +11,111 @@ A Hugo theme and Python pre/post-build pipeline for walking, long-distance trail
 - **Selective incremental builds:** Renders the dynamic sidebar once into `/sidebar.html` and uses stable minified CSS/JS filenames so adding a post only updates genuinely impacted pages.
 - **Calendar archives, staging preview & pull-based hosting:** Year/month/day calendar archives, staging-only Maintenance dashboard, and zero-credential pull-based deployment ([`docs/HOSTING.md`](docs/HOSTING.md)).
 
-## Quick Start (Example Site)
+---
 
-Requires **Hugo Extended** (v0.140+, tested with v0.171.0) and **Python 3.12+** (`pip install pyyaml fitdecode`).
+## Prerequisites
+
+- **Hugo Extended** v0.140+ (tested with v0.171.0)
+- **Python 3.12+** with `pyyaml` and `fitdecode`:
+  ```bash
+  pip install pyyaml fitdecode
+  ```
+
+---
+
+## Try the Example Site
+
+Clone this repository and run the bundled `exampleSite/`:
 
 ```bash
+git clone https://github.com/paul-bennett/walks-blog.git
+cd walks-blog
 python3 tools/prebuild.py --root exampleSite
 hugo server --source exampleSite --themesDir ..
 ```
 
-## Using in Your Own Site Repo
+Open `http://localhost:1313/` to browse the demo site.
 
-Add `walks-blog` as a git submodule in your content repo:
+---
+
+## Creating Your Own Blog (Step-by-Step)
+
+Keep your posts, photos, and personal data in your own repository (public or private) and attach `walks-blog` as a Hugo theme submodule.
+
+### 1. Create your site repository and add the theme
 
 ```bash
+mkdir my-walking-blog
+cd my-walking-blog
+git init
 git submodule add https://github.com/paul-bennett/walks-blog.git themes/walks-blog
 ```
 
-Set `theme = "walks-blog"` in your site's `hugo.toml` (see `exampleSite/hugo.toml` for all supported options, including `params.featuredWalk`, `params.defaultAuthor`, and optional `params.prelaunch`), then build with:
+### 2. Copy the starter configuration and data files
+
+```bash
+cp themes/walks-blog/exampleSite/hugo.toml .
+cp themes/walks-blog/exampleSite/.gitignore .
+mkdir -p data config/staging content/posts
+cp themes/walks-blog/exampleSite/data/*.yaml data/
+```
+
+Edit `hugo.toml` to set your `baseURL`, `title`, `copyright`, `params.author`, `params.defaultAuthor`, and `params.featuredWalk` (the slug of the walk you want summarised in the sidebar, or leave empty to omit it).
+
+Optionally create `config/staging/hugo.toml` for a drafts/future-posts staging preview:
+
+```toml
+buildDrafts = true
+buildFuture = true
+
+[params]
+  staging = true
+```
+
+### 3. Add your first post
+
+Each post lives in a Hugo page bundle at `content/posts/YYYY/MM/DD/<slug>/index.md`. Drop any photos (`.jpg`/`.jpeg`/`.png`) and an optional `.gpx` or `.fit` track file into the same folder:
+
+```markdown
+---
+title: "Harbour Town → Cliff Head"
+date: 2025-05-01T17:00:00+01:00
+author: "Alex"
+categories: ["Example Coast Path"]
+start: "Harbour Town"
+end: "Cliff Head"
+distance_mi: 4.8
+ascent_m: 145
+duration: "2:10"
+---
+
+Write your walk report here and embed photos from the same folder:
+
+![View from the cliffs](cliffs.jpg)
+```
+
+- **Chained walks & categories:** Edit `data/taxonomy_tree.yaml` to define your category tree. Set `chained: true` on linear walks, `completed: true` on finished trails, and `strip_location: true` on any privacy-sensitive category (e.g. `Garden`) or individual post front matter.
+- **Place coordinates:** Run `python3 themes/walks-blog/tools/prebuild.py --lookup-gazetteer` to populate `data/gazetteer.yaml` automatically (set `OS_API_KEY` to use Ordnance Survey Names API first, otherwise OpenStreetMap Nominatim is used).
+- **UK hill-bagging (optional):** Fetch the latest DoBIH database into `data/dobih/` with:
+  ```bash
+  python3 themes/walks-blog/tools/dobih-upgrade.py
+  ```
+
+### 4. Preview locally
+
+Run `prebuild.py` before starting `hugo server` (and re-run it whenever you add posts, photos, or tracks):
+
+```bash
+# Live preview
+python3 themes/walks-blog/tools/prebuild.py
+hugo server
+
+# Or staging preview (includes drafts, future posts, and Maintenance sidebar)
+python3 themes/walks-blog/tools/prebuild.py --staging
+hugo server --config hugo.toml,config/staging/hugo.toml
+```
+
+### 5. Build for production
 
 ```bash
 python3 themes/walks-blog/tools/prebuild.py
@@ -36,4 +123,41 @@ hugo --minify --gc --destination public
 python3 themes/walks-blog/tools/postbuild.py public
 ```
 
-See [`docs/IMPORTING.md`](docs/IMPORTING.md) for front-matter conventions and [`docs/HOSTING.md`](docs/HOSTING.md) for pull-based hosting via GitHub Actions.
+`postbuild.py` losslessly strips EXIF/XMP GPS metadata from published photographs belonging to `strip_location: true` posts without modifying your source files in `content/posts/`.
+
+For automated GitHub Actions builds and zero-credential pull-based hosting, see [`docs/HOSTING.md`](docs/HOSTING.md). For front-matter conventions and importers, see [`docs/IMPORTING.md`](docs/IMPORTING.md).
+
+---
+
+## Cloning Your Site Repo on Another Machine
+
+Always pass `--recurse-submodules` so the theme is checked out alongside your content:
+
+```bash
+git clone --recurse-submodules <your-site-repo-url>
+```
+
+If you already cloned without `--recurse-submodules`, run:
+
+```bash
+git submodule update --init --recursive
+```
+
+---
+
+## Updating the Theme Submodule
+
+A git submodule in your site repo is pinned to a specific commit SHA of `walks-blog` rather than tracking `main` automatically. This means updates pushed to `walks-blog` will never unexpectedly break your live site — your site only adopts a new version of the theme when you explicitly bump the pointer.
+
+To pull the latest `walks-blog` changes into your site repo:
+
+```bash
+git submodule update --remote themes/walks-blog
+git add themes/walks-blog
+git commit -m "Update walks-blog theme"
+git push
+```
+
+- `git submodule update --remote themes/walks-blog` fetches the latest `walks-blog` commit locally.
+- `git add themes/walks-blog && git commit` records the new pinned commit SHA in your site repo.
+- `git push` pushes the updated pointer to GitHub, which also triggers your site repo's GitHub Actions workflow to rebuild and deploy with the updated theme.
