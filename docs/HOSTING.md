@@ -1,28 +1,28 @@
-# Pull-Based Hosting Setup (`paul-bennett/blog-built`)
+# Pull-Based Hosting Setup (`<owner>/<blog-built>`)
 
 Zero hosting credentials are stored on GitHub. GitHub Actions builds `live` and
 `staging` on every push to `main` (plus daily at 06:00 UTC for scheduled posts)
-and force-pushes single orphan commits to the private `paul-bennett/blog-built`
+and pushes incremental commits to your private `<owner>/<blog-built>`
 repository. Your web host pulls changes via a read-only deploy key.
 
 ## 1. Create a write deploy key for GitHub Actions
 
-On your Mac (or anywhere temporary):
+On your local machine (or anywhere temporary):
 
 ```bash
 ssh-keygen -t ed25519 -N "" -C "actions-push-blog-built" -f /tmp/actions_blog_built
 ```
 
-1. In **`paul-bennett/blog-built`** → Settings → Deploy keys → **Add deploy key**:
+1. In **`<owner>/<blog-built>`** → Settings → Deploy keys → **Add deploy key**:
    - Title: `GitHub Actions push`
    - Key: paste `/tmp/actions_blog_built.pub`
    - Tick **Allow write access**
-2. In **`paul-bennett/blog`** → Settings → Secrets and variables → Actions → **Secrets**:
+2. In **`<owner>/<blog-content>`** → Settings → Secrets and variables → Actions → **Secrets**:
    - Name: `BUILT_REPO_DEPLOY_KEY`
    - Value: paste the private key `/tmp/actions_blog_built`
-3. Optional repository **Variables** in `paul-bennett/blog` (Settings → Secrets and variables → Actions → Variables):
-   - `STAGING_BASE_URL` (defaults to `https://staging.angellane.org/`)
-   - `BUILT_REPO` (defaults to `paul-bennett/blog-built`)
+3. Optional repository **Variables** in `<owner>/<blog-content>` (Settings → Secrets and variables → Actions → Variables):
+   - `STAGING_BASE_URL` (e.g. `https://staging.example.org/`)
+   - `BUILT_REPO` (e.g. `<owner>/<blog-built>`)
 4. Delete the temporary files: `rm /tmp/actions_blog_built /tmp/actions_blog_built.pub`.
 
 ## 2. Create a read-only deploy key on your web host
@@ -34,7 +34,7 @@ ssh-keygen -t ed25519 -N "" -C "host-pull-blog-built" -f ~/.ssh/id_blog_built_ro
 cat ~/.ssh/id_blog_built_ro.pub
 ```
 
-In **`paul-bennett/blog-built`** → Settings → Deploy keys → **Add deploy key**:
+In **`<owner>/<blog-built>`** → Settings → Deploy keys → **Add deploy key**:
 - Title: `Web host pull (read-only)`
 - Key: paste `~/.ssh/id_blog_built_ro.pub`
 - Leave **Allow write access** **UNCHECKED**.

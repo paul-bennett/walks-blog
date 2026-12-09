@@ -1,0 +1,46 @@
+baseURL = "https://example.org/"
+theme = "walks-blog"
+locale = "en-gb"
+title = "Example Walking Blog"
+copyright = "All contents copyright © 2025 Example Walker"
+enableRobotsTXT = true
+removePathAccents = true
+relativeURLs = true
+summaryLength = 70
+ignoreFiles = ['data/dobih/', '(?i)content/posts/.*\.(fit|gpx)$']
+
+[pagination]
+  pagerSize = 20
+
+[permalinks]
+  posts = "/:year/:month/:day/:slug/"
+
+[taxonomies]
+  category = "categories"
+  tag = "tags"
+
+[markup]
+  [markup.goldmark]
+    [markup.goldmark.renderer]
+      unsafe = true
+
+[outputFormats]
+  [outputFormats.Sidebar]
+    mediaType = "text/html"
+    baseName = "sidebar"
+    isPlainText = false
+    notAlternative = true
+
+[outputs]
+  home = ["HTML", "RSS", "Sidebar"]
+  section = ["HTML", "RSS"]
+  taxonomy = ["HTML", "RSS"]
+  term = ["HTML", "RSS"]
+
+[params]
+  description = "A sample site demonstrating the walks-blog Hugo theme"
+  author = "Example Walker"
+  defaultAuthor = "Alex"
+  featuredWalk = "example-coast-path"
+  unitOrder = "mi"
+  staging = false

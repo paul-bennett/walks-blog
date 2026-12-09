@@ -1,0 +1,5 @@
+data/generated/
+static/generated/
+static/exports/
+public/
+.hugo_build.lock

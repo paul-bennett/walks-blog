@@ -1,0 +1,39 @@
+name: Verify exampleSite build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install pyyaml fitdecode
+
+      - name: Install Hugo Extended
+        uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
+        with:
+          hugo-version: "0.171.0"
+          extended: true
+
+      - name: Check JS syntax
+        run: node --check assets/js/walk-map.js
+
+      - name: Build exampleSite
+        run: |
+          python3 tools/prebuild.py --root exampleSite
+          hugo --source exampleSite --themesDir .. --minify --gc --destination /tmp/example-public
+          python3 tools/postbuild.py --root exampleSite /tmp/example-public
+          test -f /tmp/example-public/index.html
+          test -f /tmp/example-public/sidebar.html
+          test -f /tmp/example-public/css/main.min.css
+          test -f /tmp/example-public/js/walk-map.min.js

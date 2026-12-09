@@ -1,0 +1,8 @@
+name = "walks-blog"
+license = "MIT"
+description = "Hugo theme and pre/post-build toolkit for walking, long-distance trail, and hill-bagging blogs"
+homepage = "https://github.com/paul-bennett/walks-blog"
+min_version = "0.140.0"
+
+[author]
+  name = "Paul Bennett"

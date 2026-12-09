@@ -1,10 +1,12 @@
 /* Leaflet map & elevation profile helper for walk posts, walk landing pages, hill lists, and site map */
 (function () {
-  // Show a blue sticky banner at the top of the page when served from localhost or hugo.angellane.org
+  // Show a blue sticky banner at the top of the page on localhost or a configured pre-launch host
   (function showHostBanner() {
     const h = window.location.hostname.toLowerCase();
     const isLocal = h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]" || h.endsWith(".localhost");
-    const isPrelaunch = h === "hugo.angellane.org";
+    const preMeta = document.querySelector('meta[name="prelaunch-banner"]');
+    const preHost = preMeta ? (preMeta.dataset.host || "").toLowerCase() : "";
+    const isPrelaunch = Boolean(preHost && h === preHost);
     if (!isLocal && !isPrelaunch) return;
 
     const banner = document.createElement("div");
@@ -12,7 +14,19 @@
     if (isLocal) {
       banner.textContent = "LOCAL PREVIEW — served from " + window.location.host;
     } else {
-      banner.innerHTML = 'Pre-launch site; the blog will relaunch on <a href="https://angellane.org/">https://angellane.org/</a> later in December';
+      const preUrl = preMeta.dataset.url || "";
+      const preText = preMeta.dataset.text || "Pre-launch preview site";
+      if (preUrl && preText.includes("{url}")) {
+        const parts = preText.split("{url}");
+        banner.appendChild(document.createTextNode(parts[0]));
+        const a = document.createElement("a");
+        a.href = preUrl;
+        a.textContent = preUrl;
+        banner.appendChild(a);
+        banner.appendChild(document.createTextNode(parts.slice(1).join("{url}")));
+      } else {
+        banner.textContent = preText;
+      }
     }
     const staging = document.querySelector(".staging-banner");
     if (staging) {

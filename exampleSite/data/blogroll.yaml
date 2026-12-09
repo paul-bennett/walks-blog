@@ -1,0 +1,7 @@
+groups:
+- title: Useful Links
+  links:
+  - name: OpenStreetMap
+    url: https://www.openstreetmap.org/
+  - name: OpenTopoMap
+    url: https://opentopomap.org/

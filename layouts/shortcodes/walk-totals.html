@@ -1,4 +1,4 @@
-{{ $walk := .Get "walk" | default "coastwalk" | urlize }}
+{{ $walk := .Get "walk" | default .Site.Params.featuredWalk | urlize }}
 {{ $field := .Get "field" | default "distance" }}
 {{ $w := index hugo.Data.generated.walks.walks $walk }}
 {{ if $w }}

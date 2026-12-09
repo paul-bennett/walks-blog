@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Incrementally pull pre-built live and staging sites from the private paul-bennett/blog-built repo.
+# Incrementally pull pre-built live and staging sites from a private built-output repo.
 # Intended to be run on your web host via cron (e.g. every 10 minutes).
 #
-# Required: git, rsync, ssh (with a READ-ONLY deploy key registered on paul-bennett/blog-built).
+# Required: git, rsync, ssh (with a READ-ONLY deploy key registered on your built-output repo).
 #
 # Configuration (set in environment or edit defaults below):
 #   REPO_URL      - SSH URL of your private built-output repo
@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-git@github.com:paul-bennett/blog-built.git}"
+REPO_URL="${REPO_URL:?Set REPO_URL to the SSH URL of your built-output repo, e.g. git@github.com:OWNER/blog-built.git}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_blog_built_ro}"
 LIVE_DIR="${LIVE_DIR:-$HOME/public_html}"
 STAGING_DIR="${STAGING_DIR:-$HOME/staging_html}"

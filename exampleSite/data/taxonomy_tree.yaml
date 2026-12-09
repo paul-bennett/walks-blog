@@ -1,0 +1,10 @@
+categories:
+- name: Garden
+  strip_location: true
+- name: Walks
+  children:
+  - name: Example Coast Path
+    chained: true
+  - name: Completed Trail
+    chained: true
+    completed: true

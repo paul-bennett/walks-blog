@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Post-build step for paul-bennett/blog.
+Post-build step for walks-blog.
 
 Reads data/generated/strip_location.json (emitted by tools/prebuild.py) and
 losslessly strips EXIF/XMP GPS location metadata from all listed photographs
 in the built output directory (e.g. public-live or public-staging).
 
 Usage:
-    python3 tools/postbuild.py <public_dir>
+    python3 tools/postbuild.py [--root .] <public_dir>
 """
 
 from __future__ import annotations
@@ -22,9 +22,10 @@ from exif_gps import strip_image_gps_file
 def main() -> None:
     ap = argparse.ArgumentParser(description="Strip EXIF GPS metadata from privacy-flagged built images.")
     ap.add_argument("public_dir", type=Path, help="Hugo output directory (e.g. public-live)")
+    ap.add_argument("--root", type=Path, default=Path("."), help="Hugo site root (default: current directory)")
     args = ap.parse_args()
 
-    root = Path(__file__).resolve().parent.parent
+    root = args.root.resolve()
     manifest_path = root / "data" / "generated" / "strip_location.json"
     if not manifest_path.exists():
         return

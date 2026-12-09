@@ -23,6 +23,7 @@ import math
 import os
 import re
 import time
+import tomllib
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -282,7 +283,7 @@ def lookup_place_online(name: str, os_api_key: str) -> Optional[Dict]:
         q = urllib.parse.urlencode({"q": f"{name}, UK", "format": "json", "limit": 1})
         req = urllib.request.Request(
             f"https://nominatim.openstreetmap.org/search?{q}",
-            headers={"User-Agent": "pab-angellane-blog-builder/1.0"},
+            headers={"User-Agent": "walks-blog-builder/1.0"},
         )
         time.sleep(1.1)  # Nominatim 1 req/s rate limit
         with urllib.request.urlopen(req, timeout=8) as resp:
@@ -500,11 +501,25 @@ def main():
 
     _collect_walk_flags((tree_cfg or {}).get("categories"), False, False, False)
 
+    theme_root = Path(__file__).resolve().parent.parent
+    hugo_cfg_path = root / "hugo.toml"
+    hugo_cfg = tomllib.loads(hugo_cfg_path.read_text(encoding="utf-8")) if hugo_cfg_path.exists() else {}
+    site_params = hugo_cfg.get("params") or {}
+    default_author = str(site_params.get("defaultAuthor") or site_params.get("author") or "")
+    featured_walk_slug = slugify(str(site_params.get("featuredWalk") or ""))
+
     # Load DoBIH if present
     dobih_csv = root / "data" / "dobih" / "hillcsv.csv"
     dobih_hills, dobih_by_class = load_dobih(dobih_csv)
-    hill_lists_cfg = yaml.safe_load((root / "data" / "hill_lists.yaml").read_text(encoding="utf-8")) or {"lists": []}
-    extra_ascents_cfg = yaml.safe_load((root / "data" / "ascents_extra.yaml").read_text(encoding="utf-8")) or {"ascents": []}
+    hill_lists_path = root / "data" / "hill_lists.yaml"
+    if not hill_lists_path.exists():
+        hill_lists_path = theme_root / "data" / "hill_lists.yaml"
+    hill_lists_cfg = yaml.safe_load(hill_lists_path.read_text(encoding="utf-8")) if hill_lists_path.exists() else {"lists": []}
+    hill_lists_cfg = hill_lists_cfg or {"lists": []}
+    extra_ascents_path = root / "data" / "ascents_extra.yaml"
+    extra_ascents_cfg = (
+        yaml.safe_load(extra_ascents_path.read_text(encoding="utf-8")) if extra_ascents_path.exists() else {"ascents": []}
+    ) or {"ascents": []}
 
     # Scan all posts
     posts = []
@@ -645,7 +660,7 @@ def main():
                 "date": date_str,
                 "date_ymd": date_ymd,
                 "year": year,
-                "author": fm.get("author", "Paul"),
+                "author": fm.get("author", default_author),
                 "draft": bool(fm.get("draft", False)),
                 "unpublished": unpublished,
                 "strip_location": strip_loc,
@@ -871,14 +886,14 @@ def main():
             es, _ = canon_place(s["end"])
             by_start[ss].append(s)
             by_end[es].append(s)
-            # Global walk-link index (prefer Coastwalk, then any walk)
-            if walk_name == "Coastwalk" or norm_place(s["start"]) not in walk_link_index["starts"]:
+            # Global walk-link index (prefer featured walk, then any walk)
+            if (featured_walk_slug and wslug == featured_walk_slug) or norm_place(s["start"]) not in walk_link_index["starts"]:
                 walk_link_index["starts"][norm_place(s["start"])] = {
                     "place": s["start"],
                     "url": None if s["unpublished"] else s["url"],
                     "unpublished": s["unpublished"],
                 }
-            if walk_name == "Coastwalk" or norm_place(s["end"]) not in walk_link_index["ends"]:
+            if (featured_walk_slug and wslug == featured_walk_slug) or norm_place(s["end"]) not in walk_link_index["ends"]:
                 walk_link_index["ends"][norm_place(s["end"])] = {
                     "place": s["end"],
                     "url": None if s["unpublished"] else s["url"],

@@ -6,6 +6,9 @@
   <title>{{ if not .IsHome }}{{ .Title }} · {{ end }}{{ .Site.Title }}</title>
   <meta name="description" content="{{ with .Params.subtitle }}{{ . }}{{ else }}{{ .Site.Params.description }}{{ end }}">
   {{ if .Site.Params.staging }}<meta name="robots" content="noindex, nofollow">{{ end }}
+  {{- with .Site.Params.prelaunch }}{{- if .host }}
+  <meta name="prelaunch-banner" data-host="{{ .host }}" data-url="{{ .url }}" data-text="{{ .text }}">
+  {{- end }}{{- end }}
   {{ with .OutputFormats.Get "RSS" }}<link rel="alternate" type="application/rss+xml" title="{{ $.Site.Title }}" href="{{ .RelPermalink }}">{{ end }}
   {{ $css := resources.Get "css/main.css" | minify }}
   <link rel="stylesheet" href="{{ $css.RelPermalink }}">

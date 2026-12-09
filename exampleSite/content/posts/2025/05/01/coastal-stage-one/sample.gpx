@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="walks-blog-example" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Harbour Town to Cliff Head</name>
+    <trkseg>
+      <trkpt lat="50.6105" lon="-2.4512"><ele>12</ele><time>2025-05-01T10:00:00Z</time></trkpt>
+      <trkpt lat="50.6140" lon="-2.4400"><ele>68</ele><time>2025-05-01T10:30:00Z</time></trkpt>
+      <trkpt lat="50.6185" lon="-2.4260"><ele>115</ele><time>2025-05-01T11:05:00Z</time></trkpt>
+      <trkpt lat="50.6220" lon="-2.4180"><ele>84</ele><time>2025-05-01T11:40:00Z</time></trkpt>
+      <trkpt lat="50.6250" lon="-2.4100"><ele>42</ele><time>2025-05-01T12:10:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

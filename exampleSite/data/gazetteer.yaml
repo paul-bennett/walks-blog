@@ -1,0 +1,13 @@
+places:
+  harbour-town:
+    name: "Harbour Town"
+    lat: 50.6105
+    lon: -2.4512
+  cliff-head:
+    name: "Cliff Head"
+    lat: 50.6250
+    lon: -2.4100
+  sandy-bay:
+    name: "Sandy Bay"
+    lat: 50.6400
+    lon: -2.3700
