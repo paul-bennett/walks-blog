@@ -87,9 +87,10 @@ Install the new release into `data/dobih/hillcsv.csv` (and optionally import any
 
 ---
 
-## 4. GPX / Garmin FIT tracks & gazetteer (`tools/prebuild.py`)
+## 4. GPX / Garmin FIT tracks, durations & gazetteer (`tools/prebuild.py`)
 
 - **Track logs (`.gpx` or `.fit`):** drop any `*.gpx` or Garmin `*.fit` file into a post's bundle folder (`content/posts/YYYY/MM/DD/<slug>/`) — no front matter changes needed. Raw `.gpx`/`.fit` files in `content/posts/` are never published directly; instead `tools/prebuild.py` generates a sanitized GPX download (location, altitude, and UTC timestamp only — no heart rate or sensor extensions), simplifies the track to GeoJSON, builds the elevation profile, fills in missing distance/ascent, adds it to the walk map and site-wide `/map/`, matches DoBIH summits within 25 m (reporting 25–100 m near misses), and removes any matching `(dobih, date)` entry from `data/ascents_extra.yaml` once the post is published. Set `hills_reviewed: true` in front matter if you want to override auto-matched hills or silence near-miss warnings.
+- **Walk durations:** posts (and individual `walk_legs` entries) support `duration`, `moving_duration`, and `elapsed_duration` (in `"H:MM"` format). When `moving_duration` and/or `elapsed_duration` are provided, both are displayed in the walk summary box and aggregated in `/stats/` and long-distance walk landing pages.
 - **Gazetteer coordinates:** place coordinates and aliases are cached in `data/gazetteer.yaml` (hand-editable). To look up newly added place names online (OS Names API if `OS_API_KEY` is set, otherwise Nominatim):
 
 ```bash
@@ -102,7 +103,7 @@ OS_API_KEY=... .venv/bin/python3 tools/prebuild.py --lookup-gazetteer
 
 `tools/prebuild.py` automatically extracts EXIF GPS coordinates from bundle `.jpg`/`.jpeg` photos and plots them as clickable thumbnail markers on each post's Leaflet map (with start/end place markers derived from the GPX/FIT track when present, or from `data/gazetteer.yaml` otherwise).
 
-To prevent home or private locations from leaking onto maps or in downloadable photographs, two mechanisms are supported:
+To prevent home or private locations from leaking onto maps, downloadable tracks, or photographs, two mechanisms are supported:
 
 ### Geographic exclusion zones (`data/location_exclusions.yaml`)
 
@@ -111,11 +112,13 @@ Keep a private `data/location_exclusions.yaml` in your site repository (never pu
 ```yaml
 default_strip_radius_m: 250
 default_warn_radius_m: 1000
+track_policy: trim          # "trim" (default) or "warn"
 zones:
   - label: "Home"
     postcode: "AB12 3CD"   # optional UK postcode; resolved once via --lookup-exclusions
     strip_radius_m: 250    # optional; defaults to default_strip_radius_m
     warn_radius_m: 1000    # optional; defaults to default_warn_radius_m
+    track_policy: trim     # optional per-zone override ("trim" or "warn")
     lat: 56.123456         # populated by --lookup-exclusions or entered directly
     lon: -4.123456
 ```
@@ -126,10 +129,14 @@ zones:
   ```
 - **Strip radius (`strip_radius_m`, default `250 m`):** Any geotagged photo within `strip_radius_m` of a zone is omitted from the post's Leaflet map (`static/generated/routes/*.json`) and added to `data/generated/strip_location.json`.
 - **Warning radius (`warn_radius_m`, default `1000 m`):** Photos outside `strip_radius_m` but within `warn_radius_m` are **not** stripped, but are flagged under **Nearby Warnings** on the staging Maintenance report so you can review them and either widen `strip_radius_m` or mark the post `strip_location: true`.
+- **GPX/FIT track policy (`track_policy`, default `trim`):**
+  - `trim`: leading and trailing track points inside `strip_radius_m` are automatically trimmed before emitting published route GeoJSON (`static/generated/routes/*.json`), sanitised GPX downloads (`static/generated/routes/*.gpx`), site-wide `/map/` features, and track-derived start/end markers — while preserving full track distance, ascent, and DoBIH summit matching.
+  - `warn`: tracks are left untouched and flagged as warnings on `/maintenance/photo-map/` (incrementing the Maintenance sidebar warning badge).
+  - Tracks whose untrimmed start/end falls within `warn_radius_m`, or whose interior passes through `strip_radius_m`, are also reported as warnings.
 
 ### Per-post override (`strip_location: true`)
 
-For one-off posts outside any geographic exclusion zone, set `strip_location: true` in the post's front matter. All images in that post's bundle are omitted from maps and queued for EXIF GPS stripping.
+For one-off posts outside any geographic exclusion zone, set `strip_location: true` in the post's front matter. All images in that post's bundle are omitted from maps and queued for EXIF GPS stripping, and any track/place markers for that post are omitted from published maps.
 
 ### Lossless EXIF/XMP GPS stripping (`tools/postbuild.py`)
 
@@ -142,15 +149,18 @@ Run `tools/postbuild.py <public_dir>` immediately after `hugo`:
 - Losslessly and deterministically removes the TIFF `GPSInfo` IFD (`0x8825`, zeroing GPS data bytes in place without recompressing pixels) and `exif:GPS*` XMP tags from JPEGs, and drops `eXIf`/GPS XMP chunks from PNGs.
 - Only modifies files inside `<public_dir>` — original source photos in `content/posts/` are never mutated.
 
-### Staging Maintenance report (`/maintenance/photo-map/`)
+### Staging Maintenance reports (`/maintenance/photo-map/`, `/maintenance/missing-subtitles/`)
 
-On staging builds (`params.staging = true`), a **Photo map (N)** link appears in the Maintenance sidebar (with a warning badge when any photos fall inside `warn_radius_m`). The page combines:
-- A clustered Leaflet map of all non-stripped geotagged photographs (with clickable thumbnail popups linking to each post, amber markers for nearby-warning photos, red circles for exclusion zones, and dashed amber circles for warning zones).
-- The **Exclusion Zones** list (label, postcode, strip radius, warning radius).
-- **Nearby Warnings** (photos between `strip_radius_m` and `warn_radius_m`).
-- **Stripped Images** (all stripped photos with post links and reasons).
+On staging builds (`params.staging = true`), the Maintenance sidebar includes:
+- **Photo map (N)** (with a warning badge when any photos or tracks trigger a location warning), combining:
+  - A clustered Leaflet map of all non-stripped geotagged photographs (with clickable thumbnail popups linking to each post, amber markers for nearby-warning photos, red circles for exclusion zones, and dashed amber circles for warning zones).
+  - The **Exclusion Zones** list (label, postcode, strip radius, warning radius, track policy).
+  - **Tracks in Exclusion / Warning Zones** (trimmed or flagged GPX/FIT tracks with post links and details).
+  - **Nearby Warnings** (photos between `strip_radius_m` and `warn_radius_m`).
+  - **Stripped Images** (all stripped photos with post links and reasons).
+- **Missing subtitles (N)** (`/maintenance/missing-subtitles/`): lists published walk posts that are missing a `subtitle` in front matter or in one or more `walk_legs` entries.
 
-Neither this page, nor `static/generated/all_photos.json`, nor `data/location_exclusions.yaml` is ever built on the live site.
+Neither these maintenance pages, nor `static/generated/all_photos.json`, nor `data/location_exclusions.yaml` is ever built on the live site.
 
 ---
 

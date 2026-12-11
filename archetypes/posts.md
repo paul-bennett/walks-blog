@@ -12,6 +12,8 @@ tags: []
 # distance_mi: 0.0
 # ascent_m: 0
 # duration: "0:00"
+# moving_duration: "0:00"
+# elapsed_duration: "0:00"
 # subtitle: ""
 # DoBIH hill numbers (pre-filled from route.gpx by tools/prebuild.py):
 # hills: []

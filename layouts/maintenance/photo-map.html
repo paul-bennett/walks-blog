@@ -3,6 +3,7 @@
   {{ $photoCount := $sl.photo_map_count | default 0 }}
   {{ $items := $sl.details | default slice }}
   {{ $warnings := $sl.warnings | default slice }}
+  {{ $tracks := $sl.tracks | default slice }}
   {{ $zones := $sl.zones | default slice }}
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="">
   <script defer src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" integrity="sha384-eXVCORTRlv4FUUgS/xmOyr66XBVraen8ATNLMESp92FKXLAMiKkerixTiBvXriZr" crossorigin=""></script>
@@ -30,6 +31,7 @@
           <th>Postcode</th>
           <th>Strip Radius</th>
           <th>Warning Radius</th>
+          <th>Track Policy</th>
         </tr>
       </thead>
       <tbody>
@@ -39,6 +41,7 @@
           <td>{{ if .postcode }}<code>{{ .postcode }}</code>{{ else }}—{{ end }}</td>
           <td style="white-space:nowrap;">{{ partial "num.html" .strip_radius_m }} m</td>
           <td style="white-space:nowrap;">{{ partial "num.html" .warn_radius_m }} m</td>
+          <td><code>{{ .track_policy | default "trim" }}</code></td>
         </tr>
         {{ end }}
       </tbody>
@@ -47,6 +50,43 @@
     <p style="color:var(--text-muted);font-size:0.9rem;">
       No geographic exclusion zones configured in <code>data/location_exclusions.yaml</code>.
     </p>
+    {{ end }}
+
+    {{ if $tracks }}
+    <h2>Tracks in Exclusion / Warning Zones ({{ partial "num.html" (len $tracks) }})</h2>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      GPX/FIT tracks that start, end, or pass through a configured exclusion or warning zone.
+      Under <code>track_policy: trim</code> (default), leading and trailing points inside <code>strip_radius_m</code>
+      are omitted from published maps, sanitised GPX downloads, and start/end markers while preserving total distance and ascent.
+    </p>
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Track</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Action</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $tracks }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .post_url | relURL }}">{{ .post_title }}</a></td>
+          <td><code>{{ .file }}</code></td>
+          <td>
+            {{ if eq .action "trimmed" }}
+              <span class="badge">Trimmed</span>
+            {{ else }}
+              <span class="badge badge-warn">Warning</span>
+            {{ end }}
+          </td>
+          <td>{{ .details }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
     {{ end }}
 
     {{ if $warnings }}

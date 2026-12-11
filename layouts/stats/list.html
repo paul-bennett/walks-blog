@@ -9,6 +9,8 @@
         <div><span class="walk-stat-label">Total distance:</span><strong>{{ partial "num.html" .distance_mi }} mi</strong> ({{ partial "num.html" .distance_km }} km)</div>
         <div><span class="walk-stat-label">Total ascent:</span><strong>{{ partial "num.html" .ascent_m }} m</strong> ({{ partial "num.html" .ascent_ft }} ft)</div>
         <div><span class="walk-stat-label">Total time:</span><strong>{{ .duration_human }}</strong></div>
+        {{ if gt (.moving_duration_min | default 0) 0 }}<div><span class="walk-stat-label">Moving time:</span><strong>{{ .moving_duration_human }}</strong></div>{{ end }}
+        {{ if gt (.elapsed_duration_min | default 0) 0 }}<div><span class="walk-stat-label">Elapsed time:</span><strong>{{ .elapsed_duration_human }}</strong></div>{{ end }}
         <div><span class="walk-stat-label">Walks:</span><strong>{{ partial "num.html" .walks }}</strong> across {{ partial "num.html" .days }} days</div>
         {{ if $hills }}<div><span class="walk-stat-label">Unique DoBIH hills:</span><strong>{{ partial "num.html" $hills.total_bagged_unique }}</strong></div>{{ end }}
       </div>
