@@ -1,0 +1,37 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $items := $m.missing_subtitle_posts | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Walk posts that are missing a <code>subtitle</code> in front matter (or have one or more
+      <code>walk_legs</code> entries missing a <code>subtitle</code>). This page is only built on staging.
+    </p>
+    {{ if $items }}
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Title</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Categories</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Details</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .url | relURL }}">{{ .title }}</a></td>
+          <td>{{ delimit (.categories | default slice) ", " }}</td>
+          <td>{{ .note }}</td>
+          <td><code>content/{{ .rel_path }}/index.md</code></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>All walk posts have subtitles.</p>
+    {{ end }}
+  </div>
+{{ end }}

@@ -4,12 +4,14 @@
   {{ $drafts := where $allPosts ".Draft" true }}
   {{ $future := where $allPosts ".Date" "gt" now }}
   {{ $unpub := $m.unpublished_posts | default slice }}
+  {{ $missingSub := $m.missing_subtitle_posts | default slice }}
   {{ $uncatCount := partialCached "uncat-count.html" . }}
   {{ $igCount := 0 }}
   {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
   {{ $strippedCount := len ($sl.details | default slice) }}
-  {{ $locWarnCount := len ($sl.warnings | default slice) }}
+  {{ $trackWarnCount := len (where ($sl.tracks | default slice) "action" "warn") }}
+  {{ $locWarnCount := add (len ($sl.warnings | default slice)) $trackWarnCount }}
   {{ $photoMapCount := $sl.photo_map_count | default 0 }}
   <div class="sidebar-widget sidebar-maintenance">
     <h3>Maintenance</h3>
@@ -39,6 +41,10 @@
         <span class="tree-count">({{ partial "num.html" (len $unpub) }})</span>
       </li>
       <li>
+        <a href="{{ "/maintenance/missing-subtitles/" | relURL }}">Missing subtitles</a>
+        <span class="tree-count">({{ partial "num.html" (len $missingSub) }})</span>
+      </li>
+      <li>
         <a href="{{ "/maintenance/uncategorised/" | relURL }}">Uncategorised</a>
         <span class="tree-count">({{ partial "num.html" $uncatCount }})</span>
       </li>
@@ -46,7 +52,7 @@
         <a href="{{ "/maintenance/photo-map/" | relURL }}">Photo map</a>
         <span class="tree-count">({{ partial "num.html" $photoMapCount }})</span>
         {{ if gt $locWarnCount 0 }}
-          <span class="badge badge-warn" title="Photos within warning distance of an exclusion zone">{{ $locWarnCount }}</span>
+          <span class="badge badge-warn" title="Photos or tracks within warning distance of an exclusion zone">{{ $locWarnCount }}</span>
         {{ end }}
       </li>
       <li>

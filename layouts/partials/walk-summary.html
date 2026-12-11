@@ -1,7 +1,7 @@
 {{/* Renders the walk summary box from page front matter (or a specific leg dict). */}}
 {{ $page := .page }}
 {{ $leg := .leg }}
-{{ $hasData := or $leg.distance_mi $leg.distance_km $leg.ascent_m $leg.duration $leg.subtitle }}
+{{ $hasData := or $leg.distance_mi $leg.distance_km $leg.ascent_m $leg.duration $leg.moving_duration $leg.elapsed_duration $leg.subtitle }}
 {{ if $hasData }}
 <div class="walk-summary">
   {{ with $leg.subtitle }}<p class="walk-summary-subtitle">{{ . }}</p>{{ end }}
@@ -17,8 +17,14 @@
       {{ $ft := mul (float $leg.ascent_m) 3.28084 }}
       <div><span class="walk-stat-label">Ascent:</span><strong>{{ partial "num.html" $leg.ascent_m }} m</strong> ({{ lang.FormatNumber 0 $ft }} ft)</div>
     {{ end }}
-    {{ with $leg.duration }}
-      <div><span class="walk-stat-label">Duration:</span><strong>{{ . }}</strong></div>
+    {{ with $leg.moving_duration }}
+      <div><span class="walk-stat-label">Moving time:</span><strong>{{ . }}</strong></div>
+    {{ end }}
+    {{ with $leg.elapsed_duration }}
+      <div><span class="walk-stat-label">Elapsed time:</span><strong>{{ . }}</strong></div>
+    {{ end }}
+    {{ if and $leg.duration (not $leg.elapsed_duration) }}
+      <div><span class="walk-stat-label">Duration:</span><strong>{{ $leg.duration }}</strong></div>
     {{ end }}
   </div>
   {{ if not .hideNav }}

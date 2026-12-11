@@ -252,6 +252,128 @@ def write_clean_gpx(out_path: Path, name: str, pts: List[Tuple[float, float, Opt
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def process_track_exclusions(
+    pts: List[Tuple[float, float, Optional[float], Optional[str]]],
+    exclusion_zones: List[Dict],
+    default_policy: str = "trim",
+) -> Tuple[List[Tuple[float, float, Optional[float], Optional[str]]], List[Dict]]:
+    """Apply geographic exclusion zones to GPX/FIT track points.
+
+    Returns (published_pts, events), where each event is a dict with keys:
+    'action' ('trimmed' | 'warn') and 'details' (human-readable summary).
+    """
+    if not pts or not exclusion_zones:
+        return pts, []
+
+    n = len(pts)
+
+    def _match_point(lat: float, lon: float):
+        strip_z = None
+        strip_d = None
+        warn_z = None
+        warn_d = None
+        for z in exclusion_zones:
+            d = haversine_m(lat, lon, z["lat"], z["lon"])
+            if d <= z["strip_radius_m"] and (strip_d is None or d < strip_d):
+                strip_z = z
+                strip_d = d
+            elif d <= z["warn_radius_m"] and (warn_d is None or d < warn_d):
+                warn_z = z
+                warn_d = d
+        return strip_z, strip_d, warn_z, warn_d
+
+    pt_strip = []
+    for lat, lon, _ele, _ts in pts:
+        sz, sd, wz, wd = _match_point(lat, lon)
+        pt_strip.append((sz, sd, wz, wd))
+
+    # Leading points inside any trim-policy zone's strip_radius_m
+    lead_cut = 0
+    lead_zones = []
+    while lead_cut < n:
+        sz = pt_strip[lead_cut][0]
+        if sz is not None and sz.get("track_policy", default_policy) == "trim":
+            if sz["label"] not in lead_zones:
+                lead_zones.append(sz["label"])
+            lead_cut += 1
+        else:
+            break
+
+    # Trailing points inside any trim-policy zone's strip_radius_m
+    trail_cut = n
+    trail_zones = []
+    while trail_cut > lead_cut:
+        sz = pt_strip[trail_cut - 1][0]
+        if sz is not None and sz.get("track_policy", default_policy) == "trim":
+            if sz["label"] not in trail_zones:
+                trail_zones.append(sz["label"])
+            trail_cut -= 1
+        else:
+            break
+
+    events: List[Dict] = []
+    pub_pts = pts[lead_cut:trail_cut]
+
+    if lead_cut > 0 or trail_cut < n:
+        zones_joined = ", ".join(dict.fromkeys(lead_zones + trail_zones))
+        if not pub_pts:
+            events.append(
+                {
+                    "action": "trimmed",
+                    "details": f"Entire track ({n} pts) inside {zones_joined}; omitted from map and GPX download",
+                }
+            )
+            return [], events
+        parts = []
+        if lead_cut > 0:
+            parts.append(f"{lead_cut} start pt{'s' if lead_cut != 1 else ''}")
+        if trail_cut < n:
+            tc = n - trail_cut
+            parts.append(f"{tc} end pt{'s' if tc != 1 else ''}")
+        events.append(
+            {
+                "action": "trimmed",
+                "details": f"Trimmed {' and '.join(parts)} inside {zones_joined}",
+            }
+        )
+
+    # Check warnings on untrimmed endpoints and interior pass-throughs
+    warn_parts: List[str] = []
+
+    if lead_cut == 0:
+        sz, sd, wz, wd = pt_strip[0]
+        if sz is not None:
+            warn_parts.append(f"Starts inside {sz['label']} ({int(round(sd))} m)")
+        elif wz is not None:
+            warn_parts.append(f"Starts within warning zone of {wz['label']} ({int(round(wd))} m)")
+
+    if trail_cut == n:
+        sz, sd, wz, wd = pt_strip[n - 1]
+        if sz is not None:
+            warn_parts.append(f"Ends inside {sz['label']} ({int(round(sd))} m)")
+        elif wz is not None:
+            warn_parts.append(f"Ends within warning zone of {wz['label']} ({int(round(wd))} m)")
+
+    # Interior pass-throughs (points strictly between untrimmed start/end, or any remaining point in pub_pts
+    # not already reported as an endpoint warning)
+    interior_start = lead_cut + (1 if lead_cut == 0 else 0)
+    interior_end = trail_cut - (1 if trail_cut == n else 0)
+    interior_hits: Dict[str, List[float]] = {}
+    for idx in range(interior_start, interior_end):
+        sz, sd, _wz, _wd = pt_strip[idx]
+        if sz is not None:
+            interior_hits.setdefault(sz["label"], []).append(sd)
+    for zlabel, dists in interior_hits.items():
+        warn_parts.append(
+            f"Passes through {zlabel} ({len(dists)} pt{'s' if len(dists) != 1 else ''}, min {int(round(min(dists)))} m)"
+        )
+
+    if warn_parts:
+        events.append({"action": "warn", "details": "; ".join(warn_parts)})
+
+    return pub_pts, events
+
+
 def read_front_matter(md_path: Path) -> Tuple[Dict, str]:
     text = md_path.read_text(encoding="utf-8")
     if not text.startswith("---\n"):
@@ -412,6 +534,8 @@ def make_bucket() -> Dict:
         "distance_km": 0.0,
         "ascent_m": 0,
         "duration_min": 0,
+        "moving_duration_min": 0,
+        "elapsed_duration_min": 0,
         "days": set(),
         "walks": 0,
         "writeups": 0,
@@ -421,12 +545,22 @@ def make_bucket() -> Dict:
 
 def add_to_bucket(b: Dict, post: Dict):
     b["posts"] += 1
-    has_walk_stats = post["distance_mi"] > 0 or post["ascent_m"] > 0 or post["duration_min"] > 0 or post["leg_count"] > 0 or bool(post["start"] and post["end"])
+    has_walk_stats = (
+        post["distance_mi"] > 0
+        or post["ascent_m"] > 0
+        or post["duration_min"] > 0
+        or post.get("moving_duration_min", 0) > 0
+        or post.get("elapsed_duration_min", 0) > 0
+        or post["leg_count"] > 0
+        or bool(post["start"] and post["end"])
+    )
     if has_walk_stats:
         b["distance_mi"] += post["distance_mi"]
         b["distance_km"] += post["distance_km"]
         b["ascent_m"] += post["ascent_m"]
         b["duration_min"] += post["duration_min"]
+        b["moving_duration_min"] += post.get("moving_duration_min", 0)
+        b["elapsed_duration_min"] += post.get("elapsed_duration_min", 0)
         if post["date_ymd"]:
             b["days"].add(post["date_ymd"])
         b["walks"] += max(1, post["leg_count"])
@@ -442,6 +576,10 @@ def finalize_bucket(b: Dict) -> Dict:
         "ascent_ft": int(round(b["ascent_m"] * 3.28084)),
         "duration_min": b["duration_min"],
         "duration_human": format_duration_human(b["duration_min"]),
+        "moving_duration_min": b["moving_duration_min"],
+        "moving_duration_human": format_duration_human(b["moving_duration_min"]),
+        "elapsed_duration_min": b["elapsed_duration_min"],
+        "elapsed_duration_human": format_duration_human(b["elapsed_duration_min"]),
         "days": len(b["days"]),
         "walks": b["walks"],
         "writeups": b["writeups"],
@@ -545,6 +683,9 @@ def main():
         exclusions_raw.get("default_strip_radius_m", exclusions_raw.get("default_radius_m", 250))
     )
     default_warn_radius_m = float(exclusions_raw.get("default_warn_radius_m", 1000))
+    default_track_policy = str(exclusions_raw.get("track_policy") or "trim").strip().lower()
+    if default_track_policy not in ("trim", "warn"):
+        default_track_policy = "trim"
     excl_dirty = False
     exclusion_zones: List[Dict] = []
     for z in exclusions_raw.get("zones") or []:
@@ -562,6 +703,9 @@ def main():
         if z.get("lat") is not None and z.get("lon") is not None:
             strip_r = float(z.get("strip_radius_m", z.get("radius_m", default_strip_radius_m)))
             warn_r = float(z.get("warn_radius_m", default_warn_radius_m))
+            z_policy = str(z.get("track_policy") or default_track_policy).strip().lower()
+            if z_policy not in ("trim", "warn"):
+                z_policy = default_track_policy
             exclusion_zones.append(
                 {
                     "label": str(z.get("label") or pc or "Exclusion zone"),
@@ -570,6 +714,7 @@ def main():
                     "lon": float(z["lon"]),
                     "strip_radius_m": strip_r,
                     "warn_radius_m": max(warn_r, strip_r),
+                    "track_policy": z_policy,
                 }
             )
     if excl_dirty and exclusions_path.exists():
@@ -585,6 +730,8 @@ def main():
     strip_location_posts: List[str] = []
     stripped_images_detail: List[Dict] = []
     location_warnings: List[Dict] = []
+    track_privacy_events: List[Dict] = []
+    missing_subtitle_posts: List[Dict] = []
     all_photo_markers: List[Dict] = []
     near_miss_report = []
     discrepancies = []
@@ -617,8 +764,15 @@ def main():
             d_mi, d_km = 0.0, 0.0
 
         ascent_m = int(round(float(fm.get("ascent_m") or 0)))
-        dur_min = duration_to_minutes(fm.get("duration"))
-        leg_count = len(fm.get("walk_legs") or [])
+        walk_legs = fm.get("walk_legs") or []
+        leg_count = len(walk_legs)
+        moving_min = duration_to_minutes(fm.get("moving_duration"))
+        elapsed_min = duration_to_minutes(fm.get("elapsed_duration"))
+        if moving_min == 0 and walk_legs:
+            moving_min = sum(duration_to_minutes(leg.get("moving_duration")) for leg in walk_legs if isinstance(leg, dict))
+        if elapsed_min == 0 and walk_legs:
+            elapsed_min = sum(duration_to_minutes(leg.get("elapsed_duration")) for leg in walk_legs if isinstance(leg, dict))
+        dur_min = duration_to_minutes(fm.get("duration")) or elapsed_min or moving_min
 
         # Auto-parse start/end from title if omitted
         title = str(fm.get("title", ""))
@@ -638,6 +792,7 @@ def main():
         )
         gpx_rel = None
         gpx_data = None
+        pub_gpx_data = None
         clean_gpx_name = None
         hills = [int(h) for h in (fm.get("hills") or [])]
 
@@ -661,15 +816,34 @@ def main():
                 if nears:
                     near_miss_report.append({"url": url, "title": title, "near_misses": nears})
 
-            if gpx_data["coords"]:
+            pub_gpx_data = gpx_data
+            if not strip_loc and exclusion_zones and gpx_data["points"]:
+                pub_pts, t_events = process_track_exclusions(
+                    gpx_data["points"], exclusion_zones, default_track_policy
+                )
+                for ev in t_events:
+                    track_privacy_events.append(
+                        {
+                            "date": date_ymd,
+                            "post_title": title,
+                            "post_url": url,
+                            "file": gpx_rel,
+                            "action": ev["action"],
+                            "details": ev["details"],
+                        }
+                    )
+                if len(pub_pts) != len(gpx_data["points"]):
+                    pub_gpx_data = _summarize_track_points(pub_pts)
+
+            if not strip_loc and pub_gpx_data and pub_gpx_data["coords"]:
                 route_key = f"{year}-{month}-{day}-{slug}"
                 clean_gpx_name = f"{route_key}.gpx"
-                write_clean_gpx(gen_static / "routes" / clean_gpx_name, title, gpx_data["points"])
+                write_clean_gpx(gen_static / "routes" / clean_gpx_name, title, pub_gpx_data["points"])
                 all_route_features.append(
                     {
                         "type": "Feature",
                         "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
-                        "geometry": {"type": "LineString", "coordinates": gpx_data["coords"]},
+                        "geometry": {"type": "LineString", "coordinates": pub_gpx_data["coords"]},
                     }
                 )
 
@@ -780,6 +954,46 @@ def main():
             if w not in post_walks:
                 post_walks.append(w)
 
+        is_walk_post = (
+            d_mi > 0
+            or ascent_m > 0
+            or dur_min > 0
+            or moving_min > 0
+            or elapsed_min > 0
+            or leg_count > 0
+            or bool(start and end)
+            or bool(post_walks)
+        )
+        if is_walk_post and not unpublished:
+            if walk_legs:
+                missing_leg_n = sum(
+                    1
+                    for leg in walk_legs
+                    if isinstance(leg, dict) and not str(leg.get("subtitle") or "").strip()
+                )
+                if missing_leg_n > 0:
+                    missing_subtitle_posts.append(
+                        {
+                            "title": title,
+                            "url": url,
+                            "date": date_ymd,
+                            "rel_path": rel_path,
+                            "categories": post_cats,
+                            "note": f"{missing_leg_n} of {leg_count} walk_legs missing subtitle",
+                        }
+                    )
+            elif not str(fm.get("subtitle") or "").strip():
+                missing_subtitle_posts.append(
+                    {
+                        "title": title,
+                        "url": url,
+                        "date": date_ymd,
+                        "rel_path": rel_path,
+                        "categories": post_cats,
+                        "note": "Missing front-matter subtitle",
+                    }
+                )
+
         posts.append(
             {
                 "rel_path": rel_path,
@@ -803,14 +1017,16 @@ def main():
                 "distance_km": round(d_km, 2),
                 "ascent_m": ascent_m,
                 "descent_m": gpx_data["descent_m"] if gpx_data else 0,
-                "elevation": gpx_data["elevation"] if gpx_data else None,
+                "elevation": pub_gpx_data["elevation"] if (not strip_loc and pub_gpx_data) else None,
                 "duration_min": dur_min,
                 "duration": fm.get("duration") or "",
+                "moving_duration_min": moving_min,
+                "elapsed_duration_min": elapsed_min,
                 "subtitle": fm.get("subtitle") or "",
                 "leg_count": leg_count,
                 "hills": hills,
                 "gpx": gpx_rel,
-                "coords": gpx_data["coords"] if gpx_data else None,
+                "coords": pub_gpx_data["coords"] if (not strip_loc and pub_gpx_data) else None,
                 "photos": photo_markers,
             }
         )
@@ -1411,12 +1627,17 @@ def main():
     (gen_data / "routes.json").write_text(json.dumps(routes_index, indent=2, ensure_ascii=False), encoding="utf-8")
     stripped_images_detail.sort(key=lambda x: (x["date"], x["post_url"], x["file"]), reverse=True)
     location_warnings.sort(key=lambda x: (x["distance_m"], x["date"], x["post_url"], x["file"]))
+    track_privacy_events.sort(
+        key=lambda x: (0 if x["action"] == "warn" else 1, x["date"], x["post_url"], x["file"]),
+        reverse=False,
+    )
     zones_summary = [
         {
             "label": z["label"],
             "postcode": z["postcode"],
             "strip_radius_m": int(round(z["strip_radius_m"])),
             "warn_radius_m": int(round(z["warn_radius_m"])),
+            "track_policy": z["track_policy"],
         }
         for z in exclusion_zones
     ]
@@ -1427,6 +1648,7 @@ def main():
                 "images": sorted(set(strip_location_images)),
                 "details": stripped_images_detail,
                 "warnings": location_warnings,
+                "tracks": track_privacy_events,
                 "zones": zones_summary,
                 "photo_map_count": len(all_photo_markers),
             },
@@ -1764,6 +1986,7 @@ def main():
             for p in reversed(posts)
             if p["unpublished"]
         ]
+        missing_subtitle_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
 
         (gen_data / "maintenance.json").write_text(
             json.dumps(
@@ -1774,6 +1997,7 @@ def main():
                     "data_updates": data_updates,
                     "data": data_items,
                     "unpublished_posts": unpublished_posts,
+                    "missing_subtitle_posts": missing_subtitle_posts,
                 },
                 indent=2,
                 ensure_ascii=False,
