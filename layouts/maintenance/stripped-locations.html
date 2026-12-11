@@ -1,24 +1,58 @@
 {{ define "main" }}
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
   {{ $items := $sl.details | default slice }}
+  {{ $warnings := $sl.warnings | default slice }}
   {{ $zones := $sl.zones | default slice }}
   <div class="panel">
     <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
     <p style="color:var(--text-muted);font-size:0.9rem;">
       Photographs whose EXIF/XMP GPS metadata is omitted from post maps and stripped from published image files
       by <code>tools/postbuild.py</code> — either because they fall within a configured exclusion zone
-      (<code>data/location_exclusions.yaml</code>) or because their post/category sets <code>strip_location: true</code>.
+      (<code>data/location_exclusions.yaml</code>) or because their post front matter sets <code>strip_location: true</code>.
       This report is only built on staging.
     </p>
     {{ if $zones }}
     <p style="font-size:0.9rem;">
       <strong>Active exclusion zones:</strong>
       {{- range $i, $z := $zones -}}
-        {{- if $i }}, {{ end -}}
-        {{ $z.label }}{{ with $z.postcode }} ({{ . }}){{ end }} — {{ partial "num.html" $z.radius_m }} m
+        {{- if $i }}; {{ end -}}
+        {{ $z.label }}{{ with $z.postcode }} ({{ . }}){{ end }} — strip &le; {{ partial "num.html" $z.strip_radius_m }} m, warn &le; {{ partial "num.html" $z.warn_radius_m }} m
       {{- end -}}
     </p>
     {{ end }}
+
+    {{ if $warnings }}
+    <h2>Nearby Warnings ({{ partial "num.html" (len $warnings) }})</h2>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      These photographs are outside the strip radius but within the warning distance of an exclusion zone.
+      Their GPS metadata is <strong>not</strong> currently stripped — review them and either widen
+      <code>strip_radius_m</code> or set <code>strip_location: true</code> in the post's front matter if needed.
+    </p>
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Image</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num">Distance</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Zone</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $warnings }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .post_url | relURL }}">{{ .post_title }}</a></td>
+          <td><a href="{{ .image_url | relURL }}">{{ .file }}</a></td>
+          <td data-sort="{{ .distance_m }}" style="white-space:nowrap;">{{ partial "num.html" .distance_m }} m</td>
+          <td>{{ .zone }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ end }}
+
+    <h2>Stripped Images ({{ partial "num.html" (len $items) }})</h2>
     {{ if $items }}
     <table class="data-table" data-sortable>
       <thead>

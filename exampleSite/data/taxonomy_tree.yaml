@@ -1,6 +1,5 @@
 categories:
 - name: Garden
-  strip_location: true
 - name: Walks
   children:
   - name: Example Coast Path

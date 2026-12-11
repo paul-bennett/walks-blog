@@ -489,37 +489,32 @@ def main():
         if old_f.is_file() and old_f.suffix in (".json", ".gpx"):
             old_f.unlink()
 
-    # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`),
-    # completed walks (`completed: true`), or location-stripped (`strip_location: true`).
+    # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`)
+    # or completed walks (`completed: true`).
     tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
     completed_slugs = set()
-    strip_location_slugs = set()
 
     def _collect_walk_flags(
         nodes,
         inherited_chained: bool = False,
         inherited_completed: bool = False,
-        inherited_strip: bool = False,
     ):
         for n in nodes or []:
             val_chained = n["chained"] if "chained" in n else inherited_chained
             val_completed = n["completed"] if "completed" in n else inherited_completed
-            val_strip = n["strip_location"] if "strip_location" in n else inherited_strip
-            slug = slugify(n["name"])
-            if val_strip:
-                strip_location_slugs.add(slug)
             children = n.get("children") or []
             if children:
-                _collect_walk_flags(children, val_chained, val_completed, val_strip)
+                _collect_walk_flags(children, val_chained, val_completed)
             else:
+                slug = slugify(n["name"])
                 if val_chained:
                     chained_slugs.add(slug)
                 if val_completed:
                     completed_slugs.add(slug)
 
-    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False, False)
+    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False)
 
     theme_root = Path(__file__).resolve().parent.parent
     hugo_cfg_path = root / "hugo.toml"
@@ -546,7 +541,10 @@ def main():
     exclusions_raw = (
         yaml.safe_load(exclusions_path.read_text(encoding="utf-8")) if exclusions_path.exists() else {}
     ) or {}
-    default_excl_radius_m = float(exclusions_raw.get("default_radius_m", 250))
+    default_strip_radius_m = float(
+        exclusions_raw.get("default_strip_radius_m", exclusions_raw.get("default_radius_m", 250))
+    )
+    default_warn_radius_m = float(exclusions_raw.get("default_warn_radius_m", 1000))
     excl_dirty = False
     exclusion_zones: List[Dict] = []
     for z in exclusions_raw.get("zones") or []:
@@ -562,13 +560,16 @@ def main():
             else:
                 print(f"Warning: could not resolve exclusion postcode {pc!r}")
         if z.get("lat") is not None and z.get("lon") is not None:
+            strip_r = float(z.get("strip_radius_m", z.get("radius_m", default_strip_radius_m)))
+            warn_r = float(z.get("warn_radius_m", default_warn_radius_m))
             exclusion_zones.append(
                 {
                     "label": str(z.get("label") or pc or "Exclusion zone"),
                     "postcode": pc,
                     "lat": float(z["lat"]),
                     "lon": float(z["lon"]),
-                    "radius_m": float(z.get("radius_m", default_excl_radius_m)),
+                    "strip_radius_m": strip_r,
+                    "warn_radius_m": max(warn_r, strip_r),
                 }
             )
     if excl_dirty and exclusions_path.exists():
@@ -583,6 +584,7 @@ def main():
     strip_location_images: List[str] = []
     strip_location_posts: List[str] = []
     stripped_images_detail: List[Dict] = []
+    location_warnings: List[Dict] = []
     near_miss_report = []
     discrepancies = []
 
@@ -626,10 +628,7 @@ def main():
             start, end = parts[0].strip(), parts[1].strip()
 
         post_cats = fm.get("categories") or []
-        if "strip_location" in fm:
-            strip_loc = bool(fm.get("strip_location"))
-        else:
-            strip_loc = any(slugify(c) in strip_location_slugs for c in post_cats)
+        strip_loc = bool(fm.get("strip_location", False))
 
         # Check for GPX or Garmin FIT track in page bundle
         track_files = sorted(
@@ -681,13 +680,6 @@ def main():
         photo_markers: List[Dict] = []
         if strip_loc:
             strip_location_posts.append(url)
-            if "strip_location" in fm:
-                strip_reason = "Front matter: strip_location"
-                reason_type = "frontmatter"
-            else:
-                matched_cats = [c for c in post_cats if slugify(c) in strip_location_slugs]
-                strip_reason = "Category: " + ", ".join(matched_cats) if matched_cats else "Category: strip_location"
-                reason_type = "category"
             for img_f in bundle_imgs:
                 img_url = f"{url}{img_f.name}"
                 strip_location_images.append(img_url)
@@ -698,8 +690,8 @@ def main():
                         "post_url": url,
                         "file": img_f.name,
                         "image_url": img_url,
-                        "reason": strip_reason,
-                        "reason_type": reason_type,
+                        "reason": "Front matter: strip_location",
+                        "reason_type": "frontmatter",
                     }
                 )
         elif bundle_imgs:
@@ -710,16 +702,21 @@ def main():
                 gps = extract_jpeg_gps(img_f)
                 if not gps:
                     continue
-                matched_zone = None
-                matched_dist = None
+                matched_strip_zone = None
+                matched_strip_dist = None
+                matched_warn_zone = None
+                matched_warn_dist = None
                 for z in exclusion_zones:
                     dist = haversine_m(gps[0], gps[1], z["lat"], z["lon"])
-                    if dist <= z["radius_m"] and (matched_dist is None or dist < matched_dist):
-                        matched_zone = z
-                        matched_dist = dist
+                    if dist <= z["strip_radius_m"] and (matched_strip_dist is None or dist < matched_strip_dist):
+                        matched_strip_zone = z
+                        matched_strip_dist = dist
+                    elif dist <= z["warn_radius_m"] and (matched_warn_dist is None or dist < matched_warn_dist):
+                        matched_warn_zone = z
+                        matched_warn_dist = dist
                 img_url = f"{url}{img_f.name}"
-                if matched_zone is not None:
-                    dist_m = int(round(matched_dist))
+                if matched_strip_zone is not None:
+                    dist_m = int(round(matched_strip_dist))
                     strip_location_images.append(img_url)
                     stripped_images_detail.append(
                         {
@@ -728,13 +725,27 @@ def main():
                             "post_url": url,
                             "file": img_f.name,
                             "image_url": img_url,
-                            "reason": f"Zone: {matched_zone['label']} ({dist_m} m)",
+                            "reason": f"Zone: {matched_strip_zone['label']} ({dist_m} m)",
                             "reason_type": "zone",
-                            "zone": matched_zone["label"],
+                            "zone": matched_strip_zone["label"],
                             "distance_m": dist_m,
                         }
                     )
                 else:
+                    if matched_warn_zone is not None:
+                        warn_dist_m = int(round(matched_warn_dist))
+                        location_warnings.append(
+                            {
+                                "date": date_ymd,
+                                "post_title": title,
+                                "post_url": url,
+                                "file": img_f.name,
+                                "image_url": img_url,
+                                "zone": matched_warn_zone["label"],
+                                "distance_m": warn_dist_m,
+                                "reason": f"Near {matched_warn_zone['label']} ({warn_dist_m} m)",
+                            }
+                        )
                     photo_markers.append(
                         {
                             "lat": gps[0],
@@ -1381,8 +1392,14 @@ def main():
     )
     (gen_data / "routes.json").write_text(json.dumps(routes_index, indent=2, ensure_ascii=False), encoding="utf-8")
     stripped_images_detail.sort(key=lambda x: (x["date"], x["post_url"], x["file"]), reverse=True)
+    location_warnings.sort(key=lambda x: (x["distance_m"], x["date"], x["post_url"], x["file"]))
     zones_summary = [
-        {"label": z["label"], "postcode": z["postcode"], "radius_m": int(round(z["radius_m"]))}
+        {
+            "label": z["label"],
+            "postcode": z["postcode"],
+            "strip_radius_m": int(round(z["strip_radius_m"])),
+            "warn_radius_m": int(round(z["warn_radius_m"])),
+        }
         for z in exclusion_zones
     ]
     (gen_data / "strip_location.json").write_text(
@@ -1391,6 +1408,7 @@ def main():
                 "posts": sorted(strip_location_posts),
                 "images": sorted(set(strip_location_images)),
                 "details": stripped_images_detail,
+                "warnings": location_warnings,
                 "zones": zones_summary,
             },
             indent=2,
