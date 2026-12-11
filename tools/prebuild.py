@@ -585,6 +585,7 @@ def main():
     strip_location_posts: List[str] = []
     stripped_images_detail: List[Dict] = []
     location_warnings: List[Dict] = []
+    all_photo_markers: List[Dict] = []
     near_miss_report = []
     discrepancies = []
 
@@ -732,8 +733,10 @@ def main():
                         }
                     )
                 else:
+                    warn_text = None
                     if matched_warn_zone is not None:
                         warn_dist_m = int(round(matched_warn_dist))
+                        warn_text = f"Near {matched_warn_zone['label']} ({warn_dist_m} m)"
                         location_warnings.append(
                             {
                                 "date": date_ymd,
@@ -743,18 +746,33 @@ def main():
                                 "image_url": img_url,
                                 "zone": matched_warn_zone["label"],
                                 "distance_m": warn_dist_m,
-                                "reason": f"Near {matched_warn_zone['label']} ({warn_dist_m} m)",
+                                "reason": warn_text,
                             }
                         )
+                    cap = captions.get(img_f.name.lower(), img_f.stem)
                     photo_markers.append(
                         {
                             "lat": gps[0],
                             "lon": gps[1],
                             "file": img_f.name,
                             "url": img_url,
-                            "caption": captions.get(img_f.name.lower(), img_f.stem),
+                            "caption": cap,
                         }
                     )
+                    if not unpublished:
+                        entry = {
+                            "lat": gps[0],
+                            "lon": gps[1],
+                            "file": img_f.name,
+                            "url": img_url,
+                            "caption": cap,
+                            "post_url": url,
+                            "post_title": title,
+                            "date": date_ymd,
+                        }
+                        if warn_text:
+                            entry["warning"] = warn_text
+                        all_photo_markers.append(entry)
 
         # Any category marked `chained: true` in taxonomy_tree.yaml (plus any legacy `walks:`) gets linear stage chaining
         post_walks = [c for c in post_cats if slugify(c) in chained_slugs]
@@ -1410,12 +1428,36 @@ def main():
                 "details": stripped_images_detail,
                 "warnings": location_warnings,
                 "zones": zones_summary,
+                "photo_map_count": len(all_photo_markers),
             },
             indent=2,
             ensure_ascii=False,
         ),
         encoding="utf-8",
     )
+    all_photos_path = gen_static / "all_photos.json"
+    if args.staging:
+        all_photos_zones = [
+            {
+                "label": z["label"],
+                "postcode": z["postcode"],
+                "lat": z["lat"],
+                "lon": z["lon"],
+                "strip_radius_m": int(round(z["strip_radius_m"])),
+                "warn_radius_m": int(round(z["warn_radius_m"])),
+            }
+            for z in exclusion_zones
+        ]
+        all_photos_path.write_text(
+            json.dumps(
+                {"photos": all_photo_markers, "zones": all_photos_zones},
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    elif all_photos_path.exists():
+        all_photos_path.unlink()
     (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")
     (gen_data / "places.json").write_text(json.dumps({"places": places_index}, indent=2, ensure_ascii=False), encoding="utf-8")
     dobih_ver_file = root / "data" / "dobih" / "VERSION"

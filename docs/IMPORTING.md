@@ -142,9 +142,15 @@ Run `tools/postbuild.py <public_dir>` immediately after `hugo`:
 - Losslessly and deterministically removes the TIFF `GPSInfo` IFD (`0x8825`, zeroing GPS data bytes in place without recompressing pixels) and `exif:GPS*` XMP tags from JPEGs, and drops `eXIf`/GPS XMP chunks from PNGs.
 - Only modifies files inside `<public_dir>` — original source photos in `content/posts/` are never mutated.
 
-### Staging Maintenance report (`/maintenance/stripped-locations/`)
+### Staging Maintenance report (`/maintenance/photo-map/`)
 
-On staging builds (`params.staging = true`), a **Stripped locations (N)** link appears in the Maintenance sidebar (with a warning badge when any photos fall inside `warn_radius_m`). The report lists active zone radii, **Nearby Warnings**, and **Stripped Images** with post links and reasons. Neither this page nor `data/location_exclusions.yaml` is ever built on the live site.
+On staging builds (`params.staging = true`), a **Photo map (N)** link appears in the Maintenance sidebar (with a warning badge when any photos fall inside `warn_radius_m`). The page combines:
+- A clustered Leaflet map of all non-stripped geotagged photographs (with clickable thumbnail popups linking to each post, amber markers for nearby-warning photos, red circles for exclusion zones, and dashed amber circles for warning zones).
+- The **Exclusion Zones** list (label, postcode, strip radius, warning radius).
+- **Nearby Warnings** (photos between `strip_radius_m` and `warn_radius_m`).
+- **Stripped Images** (all stripped photos with post links and reasons).
+
+Neither this page, nor `static/generated/all_photos.json`, nor `data/location_exclusions.yaml` is ever built on the live site.
 
 ---
 

@@ -1,23 +1,52 @@
 {{ define "main" }}
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
+  {{ $photoCount := $sl.photo_map_count | default 0 }}
   {{ $items := $sl.details | default slice }}
   {{ $warnings := $sl.warnings | default slice }}
   {{ $zones := $sl.zones | default slice }}
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" integrity="sha384-wgw+aLYNQ7dlhK47ZPK7FRACiq7ROZwgFNg0m04avm4CaXS+Z9Y7nMu8yNjBKYC+" crossorigin="">
+  <script defer src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" integrity="sha384-eXVCORTRlv4FUUgS/xmOyr66XBVraen8ATNLMESp92FKXLAMiKkerixTiBvXriZr" crossorigin=""></script>
+
   <div class="panel">
-    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <h1 class="post-title">{{ .Title }}</h1>
     <p style="color:var(--text-muted);font-size:0.9rem;">
-      Photographs whose EXIF/XMP GPS metadata is omitted from post maps and stripped from published image files
-      by <code>tools/postbuild.py</code> — either because they fall within a configured exclusion zone
-      (<code>data/location_exclusions.yaml</code>) or because their post front matter sets <code>strip_location: true</code>.
-      This report is only built on staging.
+      Clustered map of all <strong>{{ partial "num.html" $photoCount }}</strong> non-stripped geotagged photographs
+      together with configured exclusion zones (red circles) and warning zones (dashed amber circles).
+      Click a cluster to zoom or spiderfy, and click any camera marker for a thumbnail and post link.
+      This page is only built on staging.
     </p>
+    {{ if or (gt $photoCount 0) (gt (len $zones) 0) }}
+    <div class="walk-map" style="height:600px;" data-photo-map="{{ partial "rel-root.html" . }}generated/all_photos.json" data-root="{{ partial "rel-root.html" . }}"></div>
+    {{ else }}
+    <p>No geotagged photographs or exclusion zones found.</p>
+    {{ end }}
+
+    <h2>Exclusion Zones ({{ partial "num.html" (len $zones) }})</h2>
     {{ if $zones }}
-    <p style="font-size:0.9rem;">
-      <strong>Active exclusion zones:</strong>
-      {{- range $i, $z := $zones -}}
-        {{- if $i }}; {{ end -}}
-        {{ $z.label }}{{ with $z.postcode }} ({{ . }}){{ end }} — strip &le; {{ partial "num.html" $z.strip_radius_m }} m, warn &le; {{ partial "num.html" $z.warn_radius_m }} m
-      {{- end -}}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Label</th>
+          <th>Postcode</th>
+          <th>Strip Radius</th>
+          <th>Warning Radius</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $zones }}
+        <tr>
+          <td>{{ .label }}</td>
+          <td>{{ if .postcode }}<code>{{ .postcode }}</code>{{ else }}—{{ end }}</td>
+          <td style="white-space:nowrap;">{{ partial "num.html" .strip_radius_m }} m</td>
+          <td style="white-space:nowrap;">{{ partial "num.html" .warn_radius_m }} m</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      No geographic exclusion zones configured in <code>data/location_exclusions.yaml</code>.
     </p>
     {{ end }}
 
@@ -53,6 +82,11 @@
     {{ end }}
 
     <h2>Stripped Images ({{ partial "num.html" (len $items) }})</h2>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Photographs whose EXIF/XMP GPS metadata is omitted from post maps and stripped from published image files
+      by <code>tools/postbuild.py</code> (either within a zone's <code>strip_radius_m</code> or via
+      <code>strip_location: true</code> in post front matter).
+    </p>
     {{ if $items }}
     <table class="data-table" data-sortable>
       <thead>

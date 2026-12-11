@@ -184,6 +184,100 @@
         .catch(() => {});
     });
 
+    document.querySelectorAll(".walk-map[data-photo-map]").forEach(function (el) {
+      const { defaultLayer, layers } = initBaseLayers();
+      const map = L.map(el, { layers: [defaultLayer] }).setView([54.5, -2.5], 6);
+      L.control.layers(layers).addTo(map);
+      const root = el.dataset.root || "";
+
+      fetch(el.dataset.photoMap)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data) return;
+          const photos = Array.isArray(data) ? data : (data.photos || []);
+          const zones = Array.isArray(data) ? [] : (data.zones || []);
+          const allBounds = L.latLngBounds([]);
+
+          // Draw exclusion (strip) and warning zone circles
+          zones.forEach(function (z) {
+            if (z.lat == null || z.lon == null) return;
+            const pc = z.postcode ? ` (${escapeHtml(z.postcode)})` : "";
+            const label = escapeHtml(z.label || "Exclusion zone") + pc;
+            if (z.warn_radius_m && z.warn_radius_m > (z.strip_radius_m || 0)) {
+              const warnCircle = L.circle([z.lat, z.lon], {
+                radius: z.warn_radius_m,
+                color: "#d97706",
+                fillColor: "#d97706",
+                fillOpacity: 0.08,
+                weight: 1.5,
+                dashArray: "6 4",
+              })
+                .bindPopup(`<strong>Warning zone:</strong> ${label}<br>Radius: ${Number(z.warn_radius_m).toLocaleString("en-GB")} m`)
+                .addTo(map);
+              allBounds.extend(warnCircle.getBounds());
+            }
+            if (z.strip_radius_m) {
+              const stripCircle = L.circle([z.lat, z.lon], {
+                radius: z.strip_radius_m,
+                color: "#dc2626",
+                fillColor: "#dc2626",
+                fillOpacity: 0.16,
+                weight: 2,
+              })
+                .bindPopup(`<strong>Exclusion zone:</strong> ${label}<br>Strip radius: ${Number(z.strip_radius_m).toLocaleString("en-GB")} m`)
+                .addTo(map);
+              allBounds.extend(stripCircle.getBounds());
+            }
+          });
+
+          if (photos.length) {
+            const group =
+              typeof L.markerClusterGroup === "function"
+                ? L.markerClusterGroup({ maxClusterRadius: 45, spiderfyOnMaxZoom: true, showCoverageOnHover: false })
+                : L.featureGroup();
+
+            photos.forEach(function (ph) {
+              if (ph.lat == null || ph.lon == null) return;
+              const cls = ph.warning ? "map-photo-marker map-photo-marker-warn" : "map-photo-marker";
+              const icon = L.divIcon({
+                className: cls,
+                html: "<span>&#128247;</span>",
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+              });
+              const imgUrl = resolveRootUrl(root, ph.url);
+              const postUrl = resolveRootUrl(root, ph.post_url);
+              const cap = escapeHtml(ph.caption || ph.file || "Photo");
+              const postLink = postUrl
+                ? `<a href="${postUrl}">${escapeHtml(ph.post_title || ph.post_url)}</a>`
+                : escapeHtml(ph.post_title || "");
+              const dateStr = ph.date ? ` &middot; ${escapeHtml(ph.date)}` : "";
+              const warnHtml = ph.warning ? `<div class="map-photo-warn">${escapeHtml(ph.warning)}</div>` : "";
+              const popupHtml =
+                `<div class="map-photo-popup">` +
+                `<a href="${imgUrl}" target="_blank" rel="noopener"><img src="${imgUrl}" alt="${cap}" loading="lazy"></a>` +
+                `<div class="map-photo-caption">${cap}</div>` +
+                `<div class="map-photo-meta">${postLink}${dateStr}</div>` +
+                warnHtml +
+                `</div>`;
+              const marker = L.marker([ph.lat, ph.lon], { icon, title: ph.caption || ph.file || "Photo" }).bindPopup(
+                popupHtml,
+                { maxWidth: 250 }
+              );
+              group.addLayer(marker);
+              allBounds.extend([ph.lat, ph.lon]);
+            });
+
+            map.addLayer(group);
+          }
+
+          if (allBounds.isValid()) {
+            map.fitBounds(allBounds, { padding: [24, 24], maxZoom: 14 });
+          }
+        })
+        .catch(() => {});
+    });
+
     document.querySelectorAll(".walk-map[data-points]").forEach(function (el) {
       const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([55.5, -4.0], 6);
