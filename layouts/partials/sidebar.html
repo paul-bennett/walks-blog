@@ -10,6 +10,7 @@
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
   {{ $strippedCount := len ($sl.details | default slice) }}
   {{ $locWarnCount := len ($sl.warnings | default slice) }}
+  {{ $photoMapCount := $sl.photo_map_count | default 0 }}
   <div class="sidebar-widget sidebar-maintenance">
     <h3>Maintenance</h3>
     <ul>
@@ -42,8 +43,8 @@
         <span class="tree-count">({{ partial "num.html" $uncatCount }})</span>
       </li>
       <li>
-        <a href="{{ "/maintenance/stripped-locations/" | relURL }}">Stripped locations</a>
-        <span class="tree-count">({{ partial "num.html" $strippedCount }})</span>
+        <a href="{{ "/maintenance/photo-map/" | relURL }}">Photo map</a>
+        <span class="tree-count">({{ partial "num.html" $photoMapCount }})</span>
         {{ if gt $locWarnCount 0 }}
           <span class="badge badge-warn" title="Photos within warning distance of an exclusion zone">{{ $locWarnCount }}</span>
         {{ end }}

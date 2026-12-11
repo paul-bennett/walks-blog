@@ -688,6 +688,9 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   background: #2563eb;
   font-size: 12px;
 }
+.map-photo-marker-warn {
+  background: #d97706;
+}
 .map-place-start {
   background: #2e7d32;
   font-size: 11px;
@@ -711,6 +714,17 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
 .map-photo-caption {
   font-size: 0.8rem;
   line-height: 1.3;
+}
+.map-photo-meta {
+  font-size: 0.76rem;
+  margin-top: 0.25rem;
+  color: #555;
+}
+.map-photo-warn {
+  font-size: 0.74rem;
+  margin-top: 0.25rem;
+  color: #b45309;
+  font-weight: 600;
 }
 
 
