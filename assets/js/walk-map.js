@@ -233,7 +233,24 @@
           if (photos.length) {
             const group =
               typeof L.markerClusterGroup === "function"
-                ? L.markerClusterGroup({ maxClusterRadius: 45, spiderfyOnMaxZoom: true, showCoverageOnHover: false })
+                ? L.markerClusterGroup({
+                    maxClusterRadius: 45,
+                    spiderfyOnMaxZoom: true,
+                    showCoverageOnHover: false,
+                    iconCreateFunction: function (cluster) {
+                      const count = cluster.getChildCount();
+                      const hasWarn = cluster.getAllChildMarkers().some(function (m) {
+                        return Boolean(m.options && m.options.isWarning);
+                      });
+                      const size = count >= 100 ? 36 : count >= 10 ? 32 : 28;
+                      const cls = hasWarn ? "map-photo-cluster map-photo-cluster-warn" : "map-photo-cluster";
+                      return L.divIcon({
+                        html: `<span>${count}</span>`,
+                        className: cls,
+                        iconSize: [size, size],
+                      });
+                    },
+                  })
                 : L.featureGroup();
 
             photos.forEach(function (ph) {
@@ -260,10 +277,11 @@
                 `<div class="map-photo-meta">${postLink}${dateStr}</div>` +
                 warnHtml +
                 `</div>`;
-              const marker = L.marker([ph.lat, ph.lon], { icon, title: ph.caption || ph.file || "Photo" }).bindPopup(
-                popupHtml,
-                { maxWidth: 250 }
-              );
+              const marker = L.marker([ph.lat, ph.lon], {
+                icon,
+                title: ph.caption || ph.file || "Photo",
+                isWarning: Boolean(ph.warning),
+              }).bindPopup(popupHtml, { maxWidth: 250 });
               group.addLayer(marker);
               allBounds.extend([ph.lat, ph.lon]);
             });
