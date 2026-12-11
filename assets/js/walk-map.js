@@ -123,6 +123,11 @@
 
           const props = gj.properties || {};
 
+          const cameraSvg =
+            '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M9 4 7.17 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.17L15 4H9zm3 13a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-2.2a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z"/>' +
+            "</svg>";
+
           // Plot start/end place markers linking to /places/<slug>/
           if (Array.isArray(props.places)) {
             props.places.forEach(function (pl) {
@@ -131,7 +136,7 @@
               const isBoth = pl.role === "start_end";
               const label = isBoth ? "S/E" : isStart ? "S" : "E";
               const roleText = isBoth ? "Start / End" : isStart ? "Start" : "End";
-              const cls = isBoth ? "map-place-start" : isStart ? "map-place-start" : "map-place-end";
+              const cls = isBoth ? "map-place-start map-place-both" : isStart ? "map-place-start" : "map-place-end";
               const icon = L.divIcon({
                 className: `map-place-marker ${cls}`,
                 html: `<span>${label}</span>`,
@@ -155,7 +160,7 @@
               if (ph.lat == null || ph.lon == null) return;
               const icon = L.divIcon({
                 className: "map-photo-marker",
-                html: "<span>&#128247;</span>",
+                html: cameraSvg,
                 iconSize: [24, 24],
                 iconAnchor: [12, 12],
               });
@@ -183,6 +188,11 @@
         })
         .catch(() => {});
     });
+
+    const photoMapCameraSvg =
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M9 4 7.17 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.17L15 4H9zm3 13a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-2.2a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z"/>' +
+      "</svg>";
 
     document.querySelectorAll(".walk-map[data-photo-map]").forEach(function (el) {
       const { defaultLayer, layers } = initBaseLayers();
@@ -248,6 +258,7 @@
                         html: `<span>${count}</span>`,
                         className: cls,
                         iconSize: [size, size],
+                        iconAnchor: [size / 2, size / 2],
                       });
                     },
                   })
@@ -258,7 +269,7 @@
               const cls = ph.warning ? "map-photo-marker map-photo-marker-warn" : "map-photo-marker";
               const icon = L.divIcon({
                 className: cls,
-                html: "<span>&#128247;</span>",
+                html: photoMapCameraSvg,
                 iconSize: [24, 24],
                 iconAnchor: [12, 12],
               });
