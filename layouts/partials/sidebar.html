@@ -7,6 +7,7 @@
   {{ $uncatCount := partialCached "uncat-count.html" . }}
   {{ $igCount := 0 }}
   {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
+  {{ $strippedCount := len ((hugo.Data.generated.strip_location | default dict).details | default slice) }}
   <div class="sidebar-widget sidebar-maintenance">
     <h3>Maintenance</h3>
     <ul>
@@ -37,6 +38,10 @@
       <li>
         <a href="{{ "/maintenance/uncategorised/" | relURL }}">Uncategorised</a>
         <span class="tree-count">({{ partial "num.html" $uncatCount }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/stripped-locations/" | relURL }}">Stripped locations</a>
+        <span class="tree-count">({{ partial "num.html" $strippedCount }})</span>
       </li>
       <li>
         <a href="{{ "/tags/imported-from-instagram/" | relURL }}">Imported From Instagram</a>

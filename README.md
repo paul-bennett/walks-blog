@@ -95,6 +95,7 @@ Write your walk report here and embed photos from the same folder:
 ```
 
 - **Chained walks & categories:** Edit `data/taxonomy_tree.yaml` to define your category tree. Set `chained: true` on linear walks, `completed: true` on finished trails, and `strip_location: true` on any privacy-sensitive category (e.g. `Garden`) or individual post front matter.
+- **Geographic exclusion zones (optional):** Create `data/location_exclusions.yaml` with `default_radius_m: 250` and a `zones:` list (`label`, `postcode` and/or `lat`/`lon`, optional `radius_m`). Run `python3 themes/walks-blog/tools/prebuild.py --lookup-exclusions` once to resolve UK postcodes via `postcodes.io` and cache their coordinates. Any geotagged photo inside a zone is automatically omitted from post maps, stripped of EXIF/XMP GPS by `postbuild.py`, and listed on staging at `/maintenance/stripped-locations/`.
 - **Place coordinates:** Run `python3 themes/walks-blog/tools/prebuild.py --lookup-gazetteer` to populate `data/gazetteer.yaml` automatically (set `OS_API_KEY` to use Ordnance Survey Names API first, otherwise OpenStreetMap Nominatim is used).
 - **UK hill-bagging (optional):** Fetch the latest DoBIH database into `data/dobih/` with:
   ```bash

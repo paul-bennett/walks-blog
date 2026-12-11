@@ -300,6 +300,25 @@ def lookup_place_online(name: str, os_api_key: str) -> Optional[Dict]:
     return None
 
 
+def lookup_uk_postcode(postcode: str) -> Optional[Tuple[float, float]]:
+    """Resolve a UK postcode centroid (lat, lon) via api.postcodes.io (no API key needed)."""
+    pc = re.sub(r"\s+", "", (postcode or "").strip().upper())
+    if not pc:
+        return None
+    try:
+        url = f"https://api.postcodes.io/postcodes/{urllib.parse.quote(pc)}"
+        req = urllib.request.Request(url, headers={"User-Agent": "walks-blog-builder/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            res = data.get("result") or {}
+            lat, lon = res.get("latitude"), res.get("longitude")
+            if lat is not None and lon is not None:
+                return round(float(lat), 6), round(float(lon), 6)
+    except Exception:
+        pass
+    return None
+
+
 def load_dobih(csv_path: Path) -> Tuple[Dict[int, Dict], Dict[str, List[int]]]:
     """Load DoBIH or hill-bagging.co.uk CSV if present. Returns (hills_by_id, ids_by_classification)."""
     if not csv_path.exists():
@@ -434,6 +453,7 @@ def main():
     ap = argparse.ArgumentParser(description="Pre-build data generator for Hugo walking blog.")
     ap.add_argument("--root", default=".", help="Hugo site root")
     ap.add_argument("--lookup-gazetteer", action="store_true", help="Look up unknown place names online (OS Names / Nominatim)")
+    ap.add_argument("--lookup-exclusions", action="store_true", help="Resolve UK postcodes in data/location_exclusions.yaml via postcodes.io")
     ap.add_argument("--staging", action="store_true", help="Include draft posts in generated data")
     args = ap.parse_args()
 
@@ -521,12 +541,48 @@ def main():
         yaml.safe_load(extra_ascents_path.read_text(encoding="utf-8")) if extra_ascents_path.exists() else {"ascents": []}
     ) or {"ascents": []}
 
+    # Load geographic location exclusion zones (data/location_exclusions.yaml, private in site repo)
+    exclusions_path = root / "data" / "location_exclusions.yaml"
+    exclusions_raw = (
+        yaml.safe_load(exclusions_path.read_text(encoding="utf-8")) if exclusions_path.exists() else {}
+    ) or {}
+    default_excl_radius_m = float(exclusions_raw.get("default_radius_m", 250))
+    excl_dirty = False
+    exclusion_zones: List[Dict] = []
+    for z in exclusions_raw.get("zones") or []:
+        if not isinstance(z, dict):
+            continue
+        pc = str(z.get("postcode") or "").strip()
+        if args.lookup_exclusions and pc and (z.get("lat") is None or z.get("lon") is None):
+            resolved = lookup_uk_postcode(pc)
+            if resolved:
+                z["lat"], z["lon"] = resolved
+                excl_dirty = True
+                print(f"Resolved exclusion postcode {pc} -> ({z['lat']}, {z['lon']})")
+            else:
+                print(f"Warning: could not resolve exclusion postcode {pc!r}")
+        if z.get("lat") is not None and z.get("lon") is not None:
+            exclusion_zones.append(
+                {
+                    "label": str(z.get("label") or pc or "Exclusion zone"),
+                    "postcode": pc,
+                    "lat": float(z["lat"]),
+                    "lon": float(z["lon"]),
+                    "radius_m": float(z.get("radius_m", default_excl_radius_m)),
+                }
+            )
+    if excl_dirty and exclusions_path.exists():
+        exclusions_path.write_text(
+            yaml.safe_dump(exclusions_raw, sort_keys=False, allow_unicode=True), encoding="utf-8"
+        )
+
     # Scan all posts
     posts = []
     all_route_features = []
     routes_index: Dict[str, Dict] = {}
     strip_location_images: List[str] = []
     strip_location_posts: List[str] = []
+    stripped_images_detail: List[Dict] = []
     near_miss_report = []
     discrepancies = []
 
@@ -617,7 +673,7 @@ def main():
                     }
                 )
 
-        # Scan bundle images for EXIF GPS markers (or record for EXIF stripping if strip_location)
+        # Scan bundle images for EXIF GPS markers (or record for EXIF stripping if strip_location / in exclusion zone)
         bundle_imgs = sorted(
             [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() in _IMG_EXTS],
             key=lambda f: f.name.lower(),
@@ -625,21 +681,66 @@ def main():
         photo_markers: List[Dict] = []
         if strip_loc:
             strip_location_posts.append(url)
+            if "strip_location" in fm:
+                strip_reason = "Front matter: strip_location"
+                reason_type = "frontmatter"
+            else:
+                matched_cats = [c for c in post_cats if slugify(c) in strip_location_slugs]
+                strip_reason = "Category: " + ", ".join(matched_cats) if matched_cats else "Category: strip_location"
+                reason_type = "category"
             for img_f in bundle_imgs:
-                strip_location_images.append(f"{url}{img_f.name}")
+                img_url = f"{url}{img_f.name}"
+                strip_location_images.append(img_url)
+                stripped_images_detail.append(
+                    {
+                        "date": date_ymd,
+                        "post_title": title,
+                        "post_url": url,
+                        "file": img_f.name,
+                        "image_url": img_url,
+                        "reason": strip_reason,
+                        "reason_type": reason_type,
+                    }
+                )
         elif bundle_imgs:
             captions = extract_md_image_captions(body)
             for img_f in bundle_imgs:
                 if img_f.suffix.lower() not in (".jpg", ".jpeg"):
                     continue
                 gps = extract_jpeg_gps(img_f)
-                if gps:
+                if not gps:
+                    continue
+                matched_zone = None
+                matched_dist = None
+                for z in exclusion_zones:
+                    dist = haversine_m(gps[0], gps[1], z["lat"], z["lon"])
+                    if dist <= z["radius_m"] and (matched_dist is None or dist < matched_dist):
+                        matched_zone = z
+                        matched_dist = dist
+                img_url = f"{url}{img_f.name}"
+                if matched_zone is not None:
+                    dist_m = int(round(matched_dist))
+                    strip_location_images.append(img_url)
+                    stripped_images_detail.append(
+                        {
+                            "date": date_ymd,
+                            "post_title": title,
+                            "post_url": url,
+                            "file": img_f.name,
+                            "image_url": img_url,
+                            "reason": f"Zone: {matched_zone['label']} ({dist_m} m)",
+                            "reason_type": "zone",
+                            "zone": matched_zone["label"],
+                            "distance_m": dist_m,
+                        }
+                    )
+                else:
                     photo_markers.append(
                         {
                             "lat": gps[0],
                             "lon": gps[1],
                             "file": img_f.name,
-                            "url": f"{url}{img_f.name}",
+                            "url": img_url,
                             "caption": captions.get(img_f.name.lower(), img_f.stem),
                         }
                     )
@@ -1279,8 +1380,22 @@ def main():
         encoding="utf-8",
     )
     (gen_data / "routes.json").write_text(json.dumps(routes_index, indent=2, ensure_ascii=False), encoding="utf-8")
+    stripped_images_detail.sort(key=lambda x: (x["date"], x["post_url"], x["file"]), reverse=True)
+    zones_summary = [
+        {"label": z["label"], "postcode": z["postcode"], "radius_m": int(round(z["radius_m"]))}
+        for z in exclusion_zones
+    ]
     (gen_data / "strip_location.json").write_text(
-        json.dumps({"posts": sorted(strip_location_posts), "images": sorted(strip_location_images)}, indent=2, ensure_ascii=False),
+        json.dumps(
+            {
+                "posts": sorted(strip_location_posts),
+                "images": sorted(set(strip_location_images)),
+                "details": stripped_images_detail,
+                "zones": zones_summary,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
     (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")

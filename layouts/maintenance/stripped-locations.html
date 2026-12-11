@@ -1,0 +1,47 @@
+{{ define "main" }}
+  {{ $sl := hugo.Data.generated.strip_location | default dict }}
+  {{ $items := $sl.details | default slice }}
+  {{ $zones := $sl.zones | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Photographs whose EXIF/XMP GPS metadata is omitted from post maps and stripped from published image files
+      by <code>tools/postbuild.py</code> — either because they fall within a configured exclusion zone
+      (<code>data/location_exclusions.yaml</code>) or because their post/category sets <code>strip_location: true</code>.
+      This report is only built on staging.
+    </p>
+    {{ if $zones }}
+    <p style="font-size:0.9rem;">
+      <strong>Active exclusion zones:</strong>
+      {{- range $i, $z := $zones -}}
+        {{- if $i }}, {{ end -}}
+        {{ $z.label }}{{ with $z.postcode }} ({{ . }}){{ end }} — {{ partial "num.html" $z.radius_m }} m
+      {{- end -}}
+    </p>
+    {{ end }}
+    {{ if $items }}
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Image</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .post_url | relURL }}">{{ .post_title }}</a></td>
+          <td><a href="{{ .image_url | relURL }}">{{ .file }}</a></td>
+          <td>{{ .reason }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>No photographs currently have location metadata stripped.</p>
+    {{ end }}
+  </div>
+{{ end }}
