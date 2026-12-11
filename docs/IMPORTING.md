@@ -98,7 +98,57 @@ OS_API_KEY=... .venv/bin/python3 tools/prebuild.py --lookup-gazetteer
 
 ---
 
-## 5. Movable Type migration (`tools/mt2hugo/convert.py`)
+## 5. Photo EXIF GPS markers & location privacy (`tools/prebuild.py`, `tools/postbuild.py`)
+
+`tools/prebuild.py` automatically extracts EXIF GPS coordinates from bundle `.jpg`/`.jpeg` photos and plots them as clickable thumbnail markers on each post's Leaflet map (with start/end place markers derived from the GPX/FIT track when present, or from `data/gazetteer.yaml` otherwise).
+
+To prevent home or private locations from leaking onto maps or in downloadable photographs, two mechanisms are supported:
+
+### Geographic exclusion zones (`data/location_exclusions.yaml`)
+
+Keep a private `data/location_exclusions.yaml` in your site repository (never published to the built site):
+
+```yaml
+default_strip_radius_m: 250
+default_warn_radius_m: 1000
+zones:
+  - label: "Home"
+    postcode: "AB12 3CD"   # optional UK postcode; resolved once via --lookup-exclusions
+    strip_radius_m: 250    # optional; defaults to default_strip_radius_m
+    warn_radius_m: 1000    # optional; defaults to default_warn_radius_m
+    lat: 56.123456         # populated by --lookup-exclusions or entered directly
+    lon: -4.123456
+```
+
+- **Resolving UK postcodes:** Run `--lookup-exclusions` once locally to resolve any zone with a UK `postcode` and missing `lat`/`lon` via [postcodes.io](https://postcodes.io/) and cache the coordinates back into `data/location_exclusions.yaml` (so normal local and CI builds make zero network calls):
+  ```bash
+  .venv/bin/python3 themes/walks-blog/tools/prebuild.py --lookup-exclusions
+  ```
+- **Strip radius (`strip_radius_m`, default `250 m`):** Any geotagged photo within `strip_radius_m` of a zone is omitted from the post's Leaflet map (`static/generated/routes/*.json`) and added to `data/generated/strip_location.json`.
+- **Warning radius (`warn_radius_m`, default `1000 m`):** Photos outside `strip_radius_m` but within `warn_radius_m` are **not** stripped, but are flagged under **Nearby Warnings** on the staging Maintenance report so you can review them and either widen `strip_radius_m` or mark the post `strip_location: true`.
+
+### Per-post override (`strip_location: true`)
+
+For one-off posts outside any geographic exclusion zone, set `strip_location: true` in the post's front matter. All images in that post's bundle are omitted from maps and queued for EXIF GPS stripping.
+
+### Lossless EXIF/XMP GPS stripping (`tools/postbuild.py`)
+
+Run `tools/postbuild.py <public_dir>` immediately after `hugo`:
+
+```bash
+.venv/bin/python3 themes/walks-blog/tools/postbuild.py public
+```
+
+- Losslessly and deterministically removes the TIFF `GPSInfo` IFD (`0x8825`, zeroing GPS data bytes in place without recompressing pixels) and `exif:GPS*` XMP tags from JPEGs, and drops `eXIf`/GPS XMP chunks from PNGs.
+- Only modifies files inside `<public_dir>` — original source photos in `content/posts/` are never mutated.
+
+### Staging Maintenance report (`/maintenance/stripped-locations/`)
+
+On staging builds (`params.staging = true`), a **Stripped locations (N)** link appears in the Maintenance sidebar (with a warning badge when any photos fall inside `warn_radius_m`). The report lists active zone radii, **Nearby Warnings**, and **Stripped Images** with post links and reasons. Neither this page nor `data/location_exclusions.yaml` is ever built on the live site.
+
+---
+
+## 6. Movable Type migration (`tools/mt2hugo/convert.py`)
 
 Used for the initial migration from MT 4.25 SQLite (`mt.db`) and the published site folder:
 
@@ -114,16 +164,21 @@ Used for the initial migration from MT 4.25 SQLite (`mt.db`) and the published s
 
 ---
 
-## 6. Local build & preview
+## 7. Local build & preview
 
 Always run `prebuild.py` before `hugo` (since `data/generated/` is gitignored and generated at build time):
 
 ```bash
 # Live preview (published posts only)
-.venv/bin/python3 tools/prebuild.py
+.venv/bin/python3 themes/walks-blog/tools/prebuild.py
 hugo server
 
-# Staging preview (includes drafts and future-dated posts)
-.venv/bin/python3 tools/prebuild.py --staging
-hugo server -D
+# Staging preview (includes drafts, future-dated posts, and Maintenance pages)
+.venv/bin/python3 themes/walks-blog/tools/prebuild.py --staging
+hugo server --config hugo.toml,config/staging/hugo.toml
+
+# Full production build including lossless EXIF GPS stripping
+.venv/bin/python3 themes/walks-blog/tools/prebuild.py
+hugo --minify --gc --destination public
+.venv/bin/python3 themes/walks-blog/tools/postbuild.py public
 ```

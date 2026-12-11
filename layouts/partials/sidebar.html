@@ -7,6 +7,9 @@
   {{ $uncatCount := partialCached "uncat-count.html" . }}
   {{ $igCount := 0 }}
   {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
+  {{ $sl := hugo.Data.generated.strip_location | default dict }}
+  {{ $strippedCount := len ($sl.details | default slice) }}
+  {{ $locWarnCount := len ($sl.warnings | default slice) }}
   <div class="sidebar-widget sidebar-maintenance">
     <h3>Maintenance</h3>
     <ul>
@@ -37,6 +40,13 @@
       <li>
         <a href="{{ "/maintenance/uncategorised/" | relURL }}">Uncategorised</a>
         <span class="tree-count">({{ partial "num.html" $uncatCount }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/stripped-locations/" | relURL }}">Stripped locations</a>
+        <span class="tree-count">({{ partial "num.html" $strippedCount }})</span>
+        {{ if gt $locWarnCount 0 }}
+          <span class="badge badge-warn" title="Photos within warning distance of an exclusion zone">{{ $locWarnCount }}</span>
+        {{ end }}
       </li>
       <li>
         <a href="{{ "/tags/imported-from-instagram/" | relURL }}">Imported From Instagram</a>
