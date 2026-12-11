@@ -673,6 +673,7 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
 
 /* Post map photo & start/end place markers */
 .map-photo-marker,
+.map-photo-cluster,
 .map-place-marker {
   display: flex;
   align-items: center;
@@ -684,11 +685,13 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   font-weight: 700;
   line-height: 1;
 }
-.map-photo-marker {
+.map-photo-marker,
+.map-photo-cluster {
   background: #2563eb;
   font-size: 12px;
 }
-.map-photo-marker-warn {
+.map-photo-marker-warn,
+.map-photo-cluster-warn {
   background: #d97706;
 }
 .map-place-start {
