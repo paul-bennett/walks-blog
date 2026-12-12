@@ -671,13 +671,15 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   font-size: 0.85rem;
 }
 
-/* Post map photo & start/end place markers */
+/* Post map photo, hill & start/end place markers */
 .leaflet-marker-icon.map-photo-marker,
 .leaflet-marker-icon.map-photo-cluster,
 .leaflet-marker-icon.map-place-marker,
+.leaflet-marker-icon.map-hill-marker,
 .map-photo-marker,
 .map-photo-cluster,
-.map-place-marker {
+.map-place-marker,
+.map-hill-marker {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -700,6 +702,15 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   display: block;
   width: 13px;
   height: 13px;
+  fill: currentColor;
+}
+.map-hill-marker {
+  background: #7c3aed;
+}
+.map-hill-marker > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
   fill: currentColor;
 }
 .map-photo-marker,

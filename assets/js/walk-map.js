@@ -128,6 +128,11 @@
             '<path d="M9 4 7.17 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.17L15 4H9zm3 13a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-2.2a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z"/>' +
             "</svg>";
 
+          const hillSvg =
+            '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M12 4 3 19h18L12 4zm0 4.2 3.3 5.5-1.9-1.1-1.4 1.5-1.4-1.5-1.9 1.1L12 8.2z"/>' +
+            "</svg>";
+
           // Plot start/end place markers linking to /places/<slug>/
           if (Array.isArray(props.places)) {
             props.places.forEach(function (pl) {
@@ -151,6 +156,30 @@
                 .bindPopup(popupHtml)
                 .addTo(map);
               allBounds.extend([pl.lat, pl.lon]);
+            });
+          }
+
+          // Plot visited hill summit markers linking to /hills/<slug>/
+          if (Array.isArray(props.hills)) {
+            props.hills.forEach(function (h) {
+              if (h.lat == null || h.lon == null) return;
+              const icon = L.divIcon({
+                className: "map-hill-marker",
+                html: hillSvg,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+              });
+              const href = resolveRootUrl(root, h.url);
+              const nameHtml = href ? `<a href="${href}">${escapeHtml(h.name)}</a>` : escapeHtml(h.name);
+              const heightParts = [];
+              if (h.metres) heightParts.push(`${Math.round(h.metres).toLocaleString("en-GB")} m`);
+              if (h.feet) heightParts.push(`(${Math.round(h.feet).toLocaleString("en-GB")} ft)`);
+              const heightHtml = heightParts.length ? `<br>${heightParts.join(" ")}` : "";
+              const titleText = h.metres ? `${h.name} (${Math.round(h.metres)} m)` : h.name;
+              L.marker([h.lat, h.lon], { icon, title: titleText })
+                .bindPopup(`<strong>${nameHtml}</strong>${heightHtml}`)
+                .addTo(map);
+              allBounds.extend([h.lat, h.lon]);
             });
           }
 
