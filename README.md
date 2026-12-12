@@ -146,6 +146,24 @@ git submodule update --init --recursive
 
 ---
 
+## Pulling Content and Theme Changes Together
+
+A plain `git pull` updates your site repository's commits, but leaves the `themes/walks-blog` submodule at its previous checkout even if the pinned theme commit has moved. To pull both your blog content and the updated `walks-blog` theme in one step:
+
+```bash
+git pull --recurse-submodules
+```
+
+To make this the default behaviour so a plain `git pull` (as well as `git checkout` / `git switch`) always keeps `themes/walks-blog` in sync automatically, run once inside your site repository:
+
+```bash
+git config submodule.recurse true
+```
+
+*(Pass `--global` instead if you want this enabled across all your git repositories. Note that `git pull --recurse-submodules` checks out the theme commit already pinned by your site repository; to bump that pointer to a newer commit on `walks-blog`, see below.)*
+
+---
+
 ## Updating the Theme Submodule
 
 A git submodule in your site repo is pinned to a specific commit SHA of `walks-blog` rather than tracking `main` automatically. This means updates pushed to `walks-blog` will never unexpectedly break your live site — your site only adopts a new version of the theme when you explicitly bump the pointer.
