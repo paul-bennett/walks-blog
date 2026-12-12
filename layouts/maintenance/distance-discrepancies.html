@@ -1,0 +1,46 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $items := $m.distance_discrepancies | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Walk posts whose front-matter distance differs from the GPX/FIT track distance by more than
+      <strong>0.5&nbsp;mi</strong> and more than <strong>20%</strong>. Add
+      <code>maintenance_ignore: [distance-discrepancy]</code> in front matter to dismiss a known discrepancy
+      (for example, a partial GPS recording). This page is only built on staging.
+    </p>
+    {{ if $items }}
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num">Front matter</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num">Track</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num">Difference</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Track file(s)</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .post_url | relURL }}">{{ .post_title }}</a></td>
+          <td data-sort="{{ .front_matter_mi }}" style="white-space:nowrap;">{{ printf "%.2f" .front_matter_mi }}&nbsp;mi</td>
+          <td data-sort="{{ .track_mi }}" style="white-space:nowrap;">{{ printf "%.2f" .track_mi }}&nbsp;mi</td>
+          <td data-sort="{{ .abs_diff_mi }}" style="white-space:nowrap;">
+            {{ if gt .diff_mi 0.0 }}+{{ end }}{{ printf "%.2f" .diff_mi }}&nbsp;mi
+            <span style="color:var(--text-muted);font-size:0.85em;">({{ printf "%.0f" .pct_diff }}%)</span>
+          </td>
+          <td><code>{{ .track_files }}</code></td>
+          <td><code>content/{{ .rel_path }}/index.md</code></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>No distance discrepancies found.</p>
+    {{ end }}
+  </div>
+{{ end }}

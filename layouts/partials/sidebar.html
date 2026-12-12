@@ -5,6 +5,7 @@
   {{ $future := where $allPosts ".Date" "gt" now }}
   {{ $unpub := $m.unpublished_posts | default slice }}
   {{ $missingSub := $m.missing_subtitle_posts | default slice }}
+  {{ $distDisc := $m.distance_discrepancies | default slice }}
   {{ $nearMisses := $m.dobih_near_misses | default slice }}
   {{ $uncatCount := partialCached "uncat-count.html" . }}
   {{ $igCount := 0 }}
@@ -44,6 +45,10 @@
       <li>
         <a href="{{ "/maintenance/missing-subtitles/" | relURL }}">Missing subtitles</a>
         <span class="tree-count">({{ partial "num.html" (len $missingSub) }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/distance-discrepancies/" | relURL }}">Distance discrepancies</a>
+        <span class="tree-count">({{ partial "num.html" (len $distDisc) }})</span>
       </li>
       <li>
         <a href="{{ "/maintenance/near-misses/" | relURL }}">DoBIH near misses</a>

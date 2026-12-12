@@ -5,7 +5,9 @@
     <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
     <p style="color:var(--text-muted);font-size:0.9rem;">
       Walk posts that are missing a <code>subtitle</code> in front matter (or have one or more
-      <code>walk_legs</code> entries missing a <code>subtitle</code>). This page is only built on staging.
+      <code>walk_legs</code> entries missing a <code>subtitle</code>). Add
+      <code>maintenance_ignore: [missing-subtitle]</code> in front matter to dismiss a post.
+      This page is only built on staging.
     </p>
     {{ if $items }}
     <table class="data-table" data-sortable>

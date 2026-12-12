@@ -1,7 +1,7 @@
-{{- /* Cached helper returning the number of posts without any categories. */ -}}
+{{- /* Cached helper returning the number of posts without any categories (excluding maintenance_ignore: [uncategorised]). */ -}}
 {{- $n := 0 -}}
 {{- range (where site.RegularPages "Section" "posts") -}}
-  {{- if eq (len (.Params.categories | default slice)) 0 -}}
+  {{- if and (eq (len (.Params.categories | default slice)) 0) (not (partial "maint-ignored.html" (dict "page" . "check" "uncategorised"))) -}}
     {{- $n = add $n 1 -}}
   {{- end -}}
 {{- end -}}
