@@ -1889,7 +1889,10 @@ def main():
             return tuple(int(x) for x in re.findall(r"\d+", v))
 
         deploy_yml = (root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8") if (root / ".github" / "workflows" / "deploy.yml").exists() else ""
-        baseof_html = (root / "layouts" / "_default" / "baseof.html").read_text(encoding="utf-8") if (root / "layouts" / "_default" / "baseof.html").exists() else ""
+        baseof_path = root / "layouts" / "_default" / "baseof.html"
+        if not baseof_path.exists():
+            baseof_path = theme_root / "layouts" / "_default" / "baseof.html"
+        baseof_html = baseof_path.read_text(encoding="utf-8") if baseof_path.exists() else ""
 
         m_hugo = re.search(r'hugo-version:\s*"([^"]+)"', deploy_yml)
         cur_hugo = m_hugo.group(1) if m_hugo else ""
