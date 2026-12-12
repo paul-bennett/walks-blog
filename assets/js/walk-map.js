@@ -434,6 +434,49 @@
         return `${sample.xVal.toFixed(2)} ${activeXMode}`;
       }
 
+      function layoutNonOverlappingCenters(targets, boxW, gap, minCenter, maxCenter) {
+        const n = targets.length;
+        if (!n) return [];
+        const step = boxW + gap;
+        const blocks = [];
+        for (let i = 0; i < n; i++) {
+          blocks.push({ start: i, end: i, sum: targets[i] - i * step, count: 1 });
+          while (blocks.length >= 2) {
+            const b = blocks[blocks.length - 1];
+            const a = blocks[blocks.length - 2];
+            if (a.sum / a.count > b.sum / b.count) {
+              a.end = b.end;
+              a.sum += b.sum;
+              a.count += b.count;
+              blocks.pop();
+            } else {
+              break;
+            }
+          }
+        }
+        const centers = new Array(n);
+        for (let bi = 0; bi < blocks.length; bi++) {
+          const blk = blocks[bi];
+          const meanU = blk.sum / blk.count;
+          for (let i = blk.start; i <= blk.end; i++) {
+            centers[i] = meanU + i * step;
+          }
+        }
+        if (centers[0] < minCenter) {
+          const shift = minCenter - centers[0];
+          for (let i = 0; i < n; i++) centers[i] += shift;
+        }
+        if (centers[n - 1] > maxCenter) {
+          const shift = centers[n - 1] - maxCenter;
+          for (let i = 0; i < n; i++) centers[i] -= shift;
+        }
+        for (let i = 0; i < n; i++) {
+          const lo = i === 0 ? minCenter : centers[i - 1] + step;
+          if (centers[i] < lo) centers[i] = lo;
+        }
+        return centers;
+      }
+
       function showSamples(samples, mapPointSample) {
         if (!samples || !samples.length) {
           hideHover();
@@ -444,6 +487,17 @@
         const py = yForEleM(primary.eleM);
         const eleStr = `${Math.round(primary.eleM * yFactor).toLocaleString("en-GB")} ${yUnit}`;
         const primaryXStr = formatXBadge(primary);
+
+        const xBoxW = isTimeMode ? 44 : 54;
+        const xGap = 4;
+        const targets = samples.map((s) => xForVal(s.xVal));
+        const boxCenters = layoutNonOverlappingCenters(
+          targets,
+          xBoxW,
+          xGap,
+          padL + xBoxW / 2,
+          padL + plotW - xBoxW / 2
+        );
 
         hoverG.style.display = "";
         hline.setAttribute("y1", py.toFixed(1));
@@ -460,35 +514,28 @@
         ylabel.setAttribute("y", (yBoxTop + 8.5).toFixed(1));
         ylabel.textContent = eleStr;
 
-        const xBoxW = isTimeMode ? 44 : 54;
+        const xBoxLeft = boxCenters[0] - xBoxW / 2;
         xbox.setAttribute("width", String(xBoxW));
-        const xBoxLeft = Math.max(padL, Math.min(padL + plotW - xBoxW, px - xBoxW / 2));
         xbox.setAttribute("x", xBoxLeft.toFixed(1));
-        xlabel.setAttribute("x", (xBoxLeft + xBoxW / 2).toFixed(1));
+        xlabel.setAttribute("x", boxCenters[0].toFixed(1));
         xlabel.textContent = primaryXStr;
 
-        const placedBoxes = [[xBoxLeft, xBoxLeft + xBoxW]];
         const extraSvg = [];
         const xLabels = [primaryXStr];
         for (let i = 1; i < samples.length; i++) {
           const s = samples[i];
-          const sx = xForVal(s.xVal);
+          const sx = targets[i];
           const sy = yForEleM(s.eleM);
           const sXStr = formatXBadge(s);
+          const sCenter = boxCenters[i];
+          const sBoxLeft = sCenter - xBoxW / 2;
           xLabels.push(sXStr);
           extraSvg.push(
             `<line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
-            `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#a78bfa" stroke="#ffffff" stroke-width="1.8"/>`
+            `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#a78bfa" stroke="#ffffff" stroke-width="1.8"/>`,
+            `<rect x="${sBoxLeft.toFixed(1)}" y="${baseY + 2}" width="${xBoxW}" height="17" rx="3" fill="#a78bfa"/>`,
+            `<text x="${sCenter.toFixed(1)}" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700">${sXStr}</text>`
           );
-          const sBoxLeft = Math.max(padL, Math.min(padL + plotW - xBoxW, sx - xBoxW / 2));
-          const collides = placedBoxes.some(([l, r]) => sBoxLeft < r + 2 && sBoxLeft + xBoxW > l - 2);
-          if (!collides) {
-            placedBoxes.push([sBoxLeft, sBoxLeft + xBoxW]);
-            extraSvg.push(
-              `<rect x="${sBoxLeft.toFixed(1)}" y="${baseY + 2}" width="${xBoxW}" height="17" rx="3" fill="#a78bfa"/>`,
-              `<text x="${(sBoxLeft + xBoxW / 2).toFixed(1)}" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700">${sXStr}</text>`
-            );
-          }
         }
         hoverExtra.innerHTML = extraSvg.join("");
 
