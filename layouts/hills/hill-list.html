@@ -18,7 +18,7 @@
         {{ $u := cond .bagged (printf "%shills/%s/" $root .slug) (printf "https://www.hill-bagging.co.uk/mountaindetails.php?rf=%d" (int .id)) }}
         {{ $pts = $pts | append (dict "name" .name "lat" .lat "lon" .lon "metres" .metres "bagged" .bagged "url" $u) }}
       {{ end }}
-      <div class="walk-map" data-points='{{ $pts | jsonify }}'></div>
+      <div class="walk-map" data-point-style="hill" data-points='{{ $pts | jsonify }}'></div>
 
       {{ $baggedMap := hugo.Data.generated.hills.bagged | default dict }}
       <table class="data-table" data-sortable>

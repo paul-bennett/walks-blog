@@ -1597,19 +1597,44 @@
         .catch(() => {});
     });
 
+    const hillPointSvg =
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M12 4 3 19h18L12 4zm0 4.2 3.3 5.5-1.9-1.1-1.4 1.5-1.4-1.5-1.9 1.1L12 8.2z"/>' +
+      "</svg>";
+
     document.querySelectorAll(".walk-map[data-points]").forEach(function (el) {
       const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([55.5, -4.0], 6);
       L.control.layers(layers).addTo(map);
+      const isHillMap = el.dataset.pointStyle === "hill";
       try {
         const pts = JSON.parse(el.dataset.points || "[]");
         const bounds = [];
         pts.forEach((p) => {
           if (p.lat == null || p.lon == null) return;
           bounds.push([p.lat, p.lon]);
-          const color = p.bagged ? "#6db87a" : "#cc9933";
-          const m = L.circleMarker([p.lat, p.lon], { radius: 5, color, fillColor: color, fillOpacity: 0.85 }).addTo(map);
-          const link = p.url ? `<a href="${p.url}">${p.name}</a>` : p.name;
+          let m;
+          if (isHillMap) {
+            const cls = p.bagged
+              ? "map-hill-marker map-hill-marker-bagged"
+              : "map-hill-marker map-hill-marker-unbagged";
+            const icon = L.divIcon({
+              className: cls,
+              html: hillPointSvg,
+              iconSize: [24, 24],
+              iconAnchor: [12, 12],
+            });
+            const titleText = p.metres ? `${p.name} (${Math.round(p.metres)} m)` : p.name;
+            m = L.marker([p.lat, p.lon], {
+              icon,
+              title: titleText,
+              zIndexOffset: p.bagged ? 100 : 0,
+            }).addTo(map);
+          } else {
+            const color = p.bagged ? "#6db87a" : "#cc9933";
+            m = L.circleMarker([p.lat, p.lon], { radius: 5, color, fillColor: color, fillOpacity: 0.85 }).addTo(map);
+          }
+          const link = p.url ? `<a href="${p.url}">${escapeHtml(p.name)}</a>` : escapeHtml(p.name);
           m.bindPopup(`${link}${p.metres ? " (" + Number(p.metres).toLocaleString("en-GB") + " m)" : ""}`);
         });
         if (bounds.length) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 12 });
