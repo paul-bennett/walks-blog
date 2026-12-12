@@ -815,6 +815,12 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
 .map-hill-marker {
   background: #7c3aed;
 }
+.map-hill-marker-bagged {
+  background: #2e7d32;
+}
+.map-hill-marker-unbagged {
+  background: #b91c1c;
+}
 .map-hill-marker > svg {
   display: block;
   width: 14px;

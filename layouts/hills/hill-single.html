@@ -13,7 +13,7 @@
 
     {{ if and $h.lat $h.lon }}
       {{ $pts := slice (dict "name" $h.name "lat" $h.lat "lon" $h.lon "metres" $h.metres "bagged" true) }}
-      <div class="walk-map" data-points='{{ $pts | jsonify }}'></div>
+      <div class="walk-map" data-point-style="hill" data-points='{{ $pts | jsonify }}'></div>
     {{ end }}
 
     <h2>Ascents ({{ partial "num.html" (len $h.ascents) }})</h2>
