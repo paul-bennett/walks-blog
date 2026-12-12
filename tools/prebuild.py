@@ -118,7 +118,7 @@ def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tu
     return [pts[0], pts[-1]]
 
 
-def _summarize_track_points(pts: List[Tuple[float, float, Optional[float], Optional[str]]]) -> Dict:
+def _summarize_track_points(pts: List[Tuple]) -> Dict:
     if not pts:
         return {"points": [], "coords": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
 
@@ -128,7 +128,9 @@ def _summarize_track_points(pts: List[Tuple[float, float, Optional[float], Optio
     profile = []
     step = max(1, len(pts) // 160)
     last_ele = pts[0][2]
-    for i, (lat, lon, ele, _ts) in enumerate(pts):
+    for i, pt in enumerate(pts):
+        lat, lon, ele, _ts = pt[0], pt[1], pt[2], pt[3]
+        temp_c = pt[4] if len(pt) > 4 else None
         if i > 0:
             dist_m += haversine_m(pts[i - 1][0], pts[i - 1][1], lat, lon)
             if ele is not None and last_ele is not None:
@@ -144,15 +146,20 @@ def _summarize_track_points(pts: List[Tuple[float, float, Optional[float], Optio
         if i % step == 0 or i == len(pts) - 1:
             if ele is not None:
                 entry = [round(dist_m / 1000.0, 2), round(ele, 1), round(lat, 5), round(lon, 5)]
+                epoch_s = None
                 if _ts:
                     try:
                         epoch_s = int(datetime.fromisoformat(_ts.replace("Z", "+00:00")).timestamp())
-                        entry.append(epoch_s)
                     except ValueError:
-                        pass
+                        epoch_s = None
+                if temp_c is not None:
+                    entry.append(epoch_s)
+                    entry.append(round(float(temp_c), 1))
+                elif epoch_s is not None:
+                    entry.append(epoch_s)
                 profile.append(entry)
 
-    coords = simplify_dp([(lon, lat) for lat, lon, _, _ in pts])
+    coords = simplify_dp([(pt[1], pt[0]) for pt in pts])
     return {
         "points": pts,
         "coords": [[round(x, 5), round(y, 5)] for x, y in coords],
@@ -183,13 +190,14 @@ def _norm_track_time(val) -> Optional[str]:
 def parse_gpx(path: Path) -> Dict:
     tree = ET.parse(path)
     root = tree.getroot()
-    pts = []  # (lat, lon, ele_or_none, time_iso_or_none)
+    pts = []  # (lat, lon, ele_or_none, time_iso_or_none, temp_c_or_none)
     for el in root.iter():
         if el.tag.endswith("trkpt"):
             lat = float(el.attrib["lat"])
             lon = float(el.attrib["lon"])
             ele = None
             ts = None
+            temp_c = None
             for child in el:
                 if child.tag.endswith("ele") and child.text:
                     try:
@@ -198,7 +206,16 @@ def parse_gpx(path: Path) -> Dict:
                         pass
                 elif child.tag.endswith("time") and child.text:
                     ts = _norm_track_time(child.text)
-            pts.append((lat, lon, ele, ts))
+                elif child.tag.endswith("extensions"):
+                    for ext in child.iter():
+                        tag_l = ext.tag.lower()
+                        if (tag_l.endswith("}atemp") or tag_l == "atemp" or tag_l.endswith("}temp") or tag_l == "temp") and ext.text:
+                            try:
+                                temp_c = float(ext.text.strip())
+                                break
+                            except ValueError:
+                                pass
+            pts.append((lat, lon, ele, ts, temp_c))
     return _summarize_track_points(pts)
 
 
@@ -210,7 +227,7 @@ def parse_fit(path: Path) -> Dict:
         return _summarize_track_points([])
 
     semicircle_to_deg = 180.0 / (2 ** 31)
-    pts = []  # (lat, lon, ele_or_none, time_iso_or_none)
+    pts = []  # (lat, lon, ele_or_none, time_iso_or_none, temp_c_or_none)
     with fitdecode.FitReader(str(path)) as fit:
         for frame in fit:
             if not isinstance(frame, fitdecode.FitDataMessage) or frame.name != "record":
@@ -226,7 +243,9 @@ def parse_fit(path: Path) -> Dict:
                 ele = frame.get_value("altitude", fallback=None)
             ele = float(ele) if ele is not None else None
             ts = _norm_track_time(frame.get_value("timestamp", fallback=None))
-            pts.append((lat, lon, ele, ts))
+            temp_raw = frame.get_value("temperature", fallback=None)
+            temp_c = float(temp_raw) if temp_raw is not None else None
+            pts.append((lat, lon, ele, ts, temp_c))
     return _summarize_track_points(pts)
 
 
@@ -236,7 +255,7 @@ def parse_track(path: Path) -> Dict:
     return parse_gpx(path)
 
 
-def write_clean_gpx(out_path: Path, name: str, pts: List[Tuple[float, float, Optional[float], Optional[str]]]) -> None:
+def write_clean_gpx(out_path: Path, name: str, pts: List[Tuple]) -> None:
     """Write a sanitized GPX 1.1 file containing only lat/lon, altitude, and UTC time (no heart rate or extensions)."""
     from xml.sax.saxutils import escape
 
@@ -247,7 +266,7 @@ def write_clean_gpx(out_path: Path, name: str, pts: List[Tuple[float, float, Opt
         f"    <name>{escape(name or 'Track')}</name>",
         "    <trkseg>",
     ]
-    for lat, lon, ele, ts in pts:
+    for lat, lon, ele, ts, *_ in pts:
         parts = [f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}">']
         if ele is not None:
             parts.append(f"<ele>{ele:.1f}</ele>")
@@ -260,10 +279,10 @@ def write_clean_gpx(out_path: Path, name: str, pts: List[Tuple[float, float, Opt
 
 
 def process_track_exclusions(
-    pts: List[Tuple[float, float, Optional[float], Optional[str]]],
+    pts: List[Tuple],
     exclusion_zones: List[Dict],
     default_policy: str = "trim",
-) -> Tuple[List[Tuple[float, float, Optional[float], Optional[str]]], List[Dict]]:
+) -> Tuple[List[Tuple], List[Dict]]:
     """Apply geographic exclusion zones to GPX/FIT track points.
 
     Returns (published_pts, events), where each event is a dict with keys:
@@ -290,7 +309,7 @@ def process_track_exclusions(
         return strip_z, strip_d, warn_z, warn_d
 
     pt_strip = []
-    for lat, lon, _ele, _ts in pts:
+    for lat, lon, *_ in pts:
         sz, sd, wz, wd = _match_point(lat, lon)
         pt_strip.append((sz, sd, wz, wd))
 

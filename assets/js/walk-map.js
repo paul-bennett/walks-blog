@@ -171,11 +171,25 @@
     const t0 = hasTime ? timedPts[0][4] : 0;
     const tEnd = hasTime ? timedPts[timedPts.length - 1][4] : 0;
 
+    // Check if temperature records (°C at index 5) are present
+    const tempPtsAll = pts.filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]));
+    const hasTemp = tempPtsAll.length >= 2;
+    let minTempC = Infinity, maxTempC = -Infinity;
+    if (hasTemp) {
+      tempPtsAll.forEach((p) => {
+        if (p[5] < minTempC) minTempC = p[5];
+        if (p[5] > maxTempC) maxTempC = p[5];
+      });
+    }
+
     let yUnit = "m";
+    let tUnit = "C";
     let xMode = "mi";
     try {
       const savedY = window.localStorage && window.localStorage.getItem("walks-blog-elev-yunit");
       if (savedY === "m" || savedY === "ft") yUnit = savedY;
+      const savedT = window.localStorage && window.localStorage.getItem("walks-blog-elev-tunit");
+      if (savedT === "C" || savedT === "F") tUnit = savedT;
       const savedX = window.localStorage && window.localStorage.getItem("walks-blog-elev-xmode");
       if (savedX === "mi" || savedX === "km" || savedX === "elapsed" || savedX === "wall") {
         xMode = savedX;
@@ -186,7 +200,7 @@
     } catch (_) {}
 
     const W = 640, H = 205;
-    const padL = 72, padR = 18, padT = 14, padB = 42;
+    const padL = 72, padR = hasTemp ? 68 : 18, padT = 14, padB = 42;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const baseY = padT + plotH;
@@ -245,6 +259,17 @@
       const yMin = yAxis.min;
       const ySpan = Math.max(10, yAxis.max - yMin);
 
+      const convTemp = (c) => (tUnit === "F" ? c * 1.8 + 32 : c);
+      const tAxis = hasTemp
+        ? niceTicks(
+            convTemp(minTempC),
+            Math.max(convTemp(minTempC) + (tUnit === "F" ? 5 : 2), convTemp(maxTempC)),
+            4
+          )
+        : null;
+      const tMin = tAxis ? tAxis.min : 0;
+      const tSpan = tAxis ? Math.max(1, tAxis.max - tMin) : 1;
+
       const distFactor = activeXMode === "mi" ? 1 / KM_PER_MILE : 1;
       let xMin, xMax, xTicks, xTickFmt, xAxisLabel;
       if (activeXMode === "elapsed") {
@@ -280,13 +305,24 @@
 
       const xForVal = (xv) => padL + ((xv - xMin) / xSpan) * plotW;
       const yForEleM = (eleM) => baseY - ((eleM * yFactor - yMin) / ySpan) * plotH;
+      const yForTempC = (tempC) => baseY - ((convTemp(tempC) - tMin) / tSpan) * plotH;
 
       function interpolateBetween(a, b, t) {
         const xa = xValOf(a), xb = xValOf(b);
         const xVal = xa + (xb - xa) * t;
         const eleM = a[1] + (b[1] - a[1]) * t;
         const dKm = a[0] + (b[0] - a[0]) * t;
-        const epoch = hasTime && a.length >= 5 && b.length >= 5 ? a[4] + (b[4] - a[4]) * t : null;
+        const epoch = hasTime && a.length >= 5 && b.length >= 5 && a[4] != null && b[4] != null
+          ? a[4] + (b[4] - a[4]) * t
+          : null;
+        let tempC = null;
+        if (hasTemp) {
+          const ta = a.length >= 6 && typeof a[5] === "number" ? a[5] : null;
+          const tb = b.length >= 6 && typeof b[5] === "number" ? b[5] : null;
+          if (ta != null && tb != null) tempC = ta + (tb - ta) * t;
+          else if (ta != null) tempC = ta;
+          else if (tb != null) tempC = tb;
+        }
         let lat = null, lon = null;
         if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
           lat = a[2] + (b[2] - a[2]) * t;
@@ -295,7 +331,7 @@
           const ll = lookupLatLngByFraction(lineLookup, dKm / maxDistKm);
           if (ll) { lat = ll[0]; lon = ll[1]; }
         }
-        return { xVal, dKm, eleM, epoch, lat, lon };
+        return { xVal, dKm, eleM, epoch, tempC, lat, lon };
       }
 
       function sampleAtX(xv) {
@@ -316,6 +352,17 @@
       const coords = activePts.map((p) => `${xForVal(xValOf(p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
       const area = `${padL},${baseY} ` + coords.join(" ") + ` ${(padL + plotW).toFixed(1)},${baseY}`;
 
+      const tempPolylineSvg = hasTemp
+        ? (() => {
+            const tCoords = activePts
+              .filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]))
+              .map((p) => `${xForVal(xValOf(p)).toFixed(1)},${yForTempC(p[5]).toFixed(1)}`);
+            return tCoords.length >= 2
+              ? `<polyline points="${tCoords.join(" ")}" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-opacity="0.85" stroke-linejoin="round"/>`
+              : "";
+          })()
+        : "";
+
       const yGridSvg = yAxis.ticks
         .map((v) => {
           const y = (baseY - ((v - yMin) / ySpan) * plotH).toFixed(1);
@@ -326,6 +373,21 @@
           );
         })
         .join("");
+
+      const rightX = padL + plotW;
+      const tGridSvg = hasTemp
+        ? `<line x1="${rightX}" y1="${padT}" x2="${rightX}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+          tAxis.ticks
+            .map((v) => {
+              const y = (baseY - ((v - tMin) / tSpan) * plotH).toFixed(1);
+              return (
+                `<line x1="${rightX}" y1="${y}" x2="${rightX + 4}" y2="${y}" stroke="#a78bfa" stroke-width="1"/>` +
+                `<text x="${rightX + 7}" y="${y}" text-anchor="start" dominant-baseline="middle" fill="#c4b5fd" font-size="10.5">${Math.round(v)}</text>`
+              );
+            })
+            .join("") +
+          `<text x="${W - 12}" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#c4b5fd" font-size="11" transform="rotate(90 ${W - 12} ${(padT + plotH / 2).toFixed(1)})">Temp (°${tUnit})</text>`
+        : "";
 
       const xGridSvg = xTicks
         .map((v) => {
@@ -338,9 +400,12 @@
         .join("");
 
       const yAxisLabel = yUnit === "ft" ? "Height (ft)" : "Height (m)";
+      const tempSummary = hasTemp
+        ? ` · ${convTemp(minTempC).toFixed(1)}–${convTemp(maxTempC).toFixed(1)} °${tUnit}`
+        : "";
       const defaultSummary =
-        `Elevation profile: ${Math.round(minE * yFactor).toLocaleString("en-GB")} ${yUnit} – ` +
-        `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}`;
+        `Elevation: ${Math.round(minE * yFactor).toLocaleString("en-GB")}–` +
+        `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}${tempSummary}`;
 
       const xButtons = [
         `<button type="button" class="elevation-unit-btn${activeXMode === "mi" ? " active" : ""}" data-xmode="mi">mi</button>`,
@@ -353,8 +418,17 @@
         );
       }
 
+      const tempButtonsHtml = hasTemp
+        ? `<span class="elevation-units" role="group" aria-label="Temperature units">` +
+            `<button type="button" class="elevation-unit-btn${tUnit === "C" ? " active" : ""}" data-tunit="C">°C</button>` +
+            `<button type="button" class="elevation-unit-btn${tUnit === "F" ? " active" : ""}" data-tunit="F">°F</button>` +
+          `</span>`
+        : "";
+
       const yBoxX = 21;
       const yBoxW = padL - 23;
+      const tBoxX = rightX + 3;
+      const tBoxW = padR - 23;
 
       container.innerHTML =
         `<div class="elevation-header">` +
@@ -364,6 +438,7 @@
               `<button type="button" class="elevation-unit-btn${yUnit === "m" ? " active" : ""}" data-yunit="m">m</button>` +
               `<button type="button" class="elevation-unit-btn${yUnit === "ft" ? " active" : ""}" data-yunit="ft">ft</button>` +
             `</span>` +
+            tempButtonsHtml +
             `<span class="elevation-units" role="group" aria-label="Horizontal axis">` +
               xButtons.join("") +
             `</span>` +
@@ -371,12 +446,14 @@
         `</div>` +
         `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
           yGridSvg +
+          tGridSvg +
           xGridSvg +
           `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
           `<line x1="${padL}" y1="${baseY}" x2="${padL + plotW}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
           `<text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#a6a6a6" font-size="11" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">${yAxisLabel}</text>` +
           `<text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#a6a6a6" font-size="11">${xAxisLabel}</text>` +
           `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
+          tempPolylineSvg +
           `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>` +
           `<g class="elev-hover-extra" style="pointer-events:none;"></g>` +
           `<g class="elev-hover" style="display:none;pointer-events:none;">` +
@@ -387,6 +464,12 @@
             `<text class="elev-ylabel" x="${yBoxX + yBoxW / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>` +
             `<rect class="elev-xbox" x="0" y="${baseY + 2}" width="54" height="17" rx="3" fill="#cc9933"/>` +
             `<text class="elev-xlabel" x="0" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700"></text>` +
+            (hasTemp
+              ? `<line class="elev-thline" x1="0" y1="0" x2="${rightX}" y2="0" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>` +
+                `<circle class="elev-tdot" cx="0" cy="0" r="3.8" fill="#a78bfa" stroke="#ffffff" stroke-width="1.5"/>` +
+                `<rect class="elev-tbox" x="${tBoxX}" y="0" width="${tBoxW}" height="17" rx="3" fill="#a78bfa"/>` +
+                `<text class="elev-tlabel" x="${tBoxX + tBoxW / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>`
+              : "") +
           `</g>` +
           `<rect class="elev-hit" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;"/>` +
         `</svg>`;
@@ -398,6 +481,18 @@
           yUnit = next;
           try {
             if (window.localStorage) window.localStorage.setItem("walks-blog-elev-yunit", yUnit);
+          } catch (_) {}
+          draw();
+        });
+      });
+
+      container.querySelectorAll(".elevation-unit-btn[data-tunit]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.tunit;
+          if (next === tUnit) return;
+          tUnit = next;
+          try {
+            if (window.localStorage) window.localStorage.setItem("walks-blog-elev-tunit", tUnit);
           } catch (_) {}
           draw();
         });
@@ -427,6 +522,10 @@
       const ylabel = container.querySelector(".elev-ylabel");
       const xbox = container.querySelector(".elev-xbox");
       const xlabel = container.querySelector(".elev-xlabel");
+      const thline = container.querySelector(".elev-thline");
+      const tdot = container.querySelector(".elev-tdot");
+      const tbox = container.querySelector(".elev-tbox");
+      const tlabel = container.querySelector(".elev-tlabel");
 
       function formatXBadge(sample) {
         if (activeXMode === "elapsed") return formatElapsed(sample.xVal);
@@ -554,6 +653,35 @@
         xlabel.setAttribute("x", boxCenters[0].toFixed(1));
         xlabel.textContent = xLabels[0];
 
+        let tempReadout = "";
+        if (hasTemp && thline && tdot && tbox && tlabel) {
+          if (primary.tempC != null) {
+            const ty = yForTempC(primary.tempC);
+            const tVal = convTemp(primary.tempC);
+            const tStr = `${tVal.toFixed(1)}°${tUnit}`;
+            const tStartX = primarySpan ? xForVal(primary.xEnd) : px;
+            thline.style.display = "";
+            tdot.style.display = primarySpan ? "none" : "";
+            tbox.style.display = "";
+            tlabel.style.display = "";
+            thline.setAttribute("x1", tStartX.toFixed(1));
+            thline.setAttribute("y1", ty.toFixed(1));
+            thline.setAttribute("y2", ty.toFixed(1));
+            tdot.setAttribute("cx", px.toFixed(1));
+            tdot.setAttribute("cy", ty.toFixed(1));
+            const tBoxTop = Math.max(2, Math.min(baseY - 17, ty - 8.5));
+            tbox.setAttribute("y", tBoxTop.toFixed(1));
+            tlabel.setAttribute("y", (tBoxTop + 8.5).toFixed(1));
+            tlabel.textContent = tStr;
+            tempReadout = ` &middot; ${tVal.toFixed(1)} °${tUnit}`;
+          } else {
+            thline.style.display = "none";
+            tdot.style.display = "none";
+            tbox.style.display = "none";
+            tlabel.style.display = "none";
+          }
+        }
+
         for (let i = 1; i < samples.length; i++) {
           const s = samples[i];
           const sx = targets[i];
@@ -592,7 +720,7 @@
         } else {
           headerXStr = xLabels.join(" &amp; ");
         }
-        titleEl.innerHTML = `<span class="elevation-readout">${headerXStr} &middot; ${eleStr}</span>`;
+        titleEl.innerHTML = `<span class="elevation-readout">${headerXStr} &middot; ${eleStr}${tempReadout}</span>`;
         const mp = mapPointSample || primary;
         updateMapMarker(mp.lat, mp.lon);
       }
