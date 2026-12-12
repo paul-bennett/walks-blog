@@ -197,6 +197,12 @@ blockquote {
   color: var(--text);
   font-weight: 600;
 }
+.elevation-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
 .elevation-units {
   display: inline-flex;
   border: 1px solid var(--border);
@@ -212,6 +218,9 @@ blockquote {
   font-weight: 600;
   cursor: pointer;
 }
+.elevation-unit-btn + .elevation-unit-btn {
+  border-left: 1px solid var(--border);
+}
 .elevation-unit-btn.active {
   background: var(--brand);
   color: #1a1a1a;
@@ -221,6 +230,15 @@ blockquote {
   height: auto;
   display: block;
   touch-action: pan-y;
+}
+.leaflet-marker-icon.map-elev-hover-dot,
+.map-elev-hover-dot {
+  border-radius: 50%;
+  background: #cc9933;
+  border: 2.5px solid #fff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.7);
+  box-sizing: border-box;
+  pointer-events: none;
 }
 
 /* Hills & badges */
