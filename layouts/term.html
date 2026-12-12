@@ -22,7 +22,7 @@
       </div>
 
       {{ if $walkData.has_map }}
-        <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/walks/{{ $slug }}.geojson"></div>
+        <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/walks/{{ $slug }}.geojson" data-track-style="solid"></div>
       {{ end }}
 
       {{ if $walkData.stages }}

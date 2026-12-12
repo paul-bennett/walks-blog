@@ -1286,9 +1286,12 @@
           const allBounds = L.latLngBounds([]);
 
           let trackLines = [];
+          const useChevrons = el.dataset.trackStyle !== "solid" && gj.type !== "FeatureCollection";
           if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
             const layer = L.geoJSON(gj, {
-              style: { color: "#7c3aed", weight: 2, opacity: 0.28 },
+              style: useChevrons
+                ? { color: "#7c3aed", weight: 2, opacity: 0.28 }
+                : { color: "#7c3aed", weight: 3, opacity: 0.85 },
               onEachFeature: function (feature, lyr) {
                 const p = feature.properties || {};
                 if (p.title) {
@@ -1298,7 +1301,7 @@
               },
             }).addTo(map);
             trackLines = extractGeoJsonLines(gj);
-            if (trackLines.length) {
+            if (useChevrons && trackLines.length) {
               new ChevronTrackLayer(trackLines, { step: 9, color: "#7c3aed" }).addTo(map);
             }
             if (layer.getBounds().isValid()) {
