@@ -189,7 +189,7 @@
       const savedY = window.localStorage && window.localStorage.getItem("walks-blog-elev-yunit");
       if (savedY === "m" || savedY === "ft") yUnit = savedY;
       const savedT = window.localStorage && window.localStorage.getItem("walks-blog-elev-tunit");
-      if (savedT === "C" || savedT === "F") tUnit = savedT;
+      if (savedT === "C" || savedT === "F" || savedT === "off") tUnit = savedT;
       const savedX = window.localStorage && window.localStorage.getItem("walks-blog-elev-xmode");
       if (savedX === "mi" || savedX === "km" || savedX === "elapsed" || savedX === "wall") {
         xMode = savedX;
@@ -200,8 +200,7 @@
     } catch (_) {}
 
     const W = 640, H = 205;
-    const padL = 72, padR = hasTemp ? 68 : 18, padT = 14, padB = 42;
-    const plotW = W - padL - padR;
+    const padL = 72, padT = 14, padB = 42;
     const plotH = H - padT - padB;
     const baseY = padT + plotH;
 
@@ -246,6 +245,10 @@
     }
 
     function draw() {
+      const showTemp = hasTemp && tUnit !== "off";
+      const padR = showTemp ? 68 : 18;
+      const plotW = W - padL - padR;
+
       const activeXMode = !hasTime && (xMode === "elapsed" || xMode === "wall") ? "mi" : xMode;
       const isTimeMode = activeXMode === "elapsed" || activeXMode === "wall";
       const activePts = isTimeMode ? timedPts : pts;
@@ -260,7 +263,7 @@
       const ySpan = Math.max(10, yAxis.max - yMin);
 
       const convTemp = (c) => (tUnit === "F" ? c * 1.8 + 32 : c);
-      const tAxis = hasTemp
+      const tAxis = showTemp
         ? niceTicks(
             convTemp(minTempC),
             Math.max(convTemp(minTempC) + (tUnit === "F" ? 5 : 2), convTemp(maxTempC)),
@@ -316,7 +319,7 @@
           ? a[4] + (b[4] - a[4]) * t
           : null;
         let tempC = null;
-        if (hasTemp) {
+        if (showTemp) {
           const ta = a.length >= 6 && typeof a[5] === "number" ? a[5] : null;
           const tb = b.length >= 6 && typeof b[5] === "number" ? b[5] : null;
           if (ta != null && tb != null) tempC = ta + (tb - ta) * t;
@@ -352,7 +355,7 @@
       const coords = activePts.map((p) => `${xForVal(xValOf(p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
       const area = `${padL},${baseY} ` + coords.join(" ") + ` ${(padL + plotW).toFixed(1)},${baseY}`;
 
-      const tempPolylineSvg = hasTemp
+      const tempPolylineSvg = showTemp
         ? (() => {
             const tCoords = activePts
               .filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]))
@@ -375,7 +378,7 @@
         .join("");
 
       const rightX = padL + plotW;
-      const tGridSvg = hasTemp
+      const tGridSvg = showTemp
         ? `<line x1="${rightX}" y1="${padT}" x2="${rightX}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
           tAxis.ticks
             .map((v) => {
@@ -400,29 +403,30 @@
         .join("");
 
       const yAxisLabel = yUnit === "ft" ? "Height (ft)" : "Height (m)";
-      const tempSummary = hasTemp
+      const tempSummary = showTemp
         ? ` · ${convTemp(minTempC).toFixed(1)}–${convTemp(maxTempC).toFixed(1)} °${tUnit}`
         : "";
       const defaultSummary =
         `Elevation: ${Math.round(minE * yFactor).toLocaleString("en-GB")}–` +
         `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}${tempSummary}`;
 
-      const xButtons = [
-        `<button type="button" class="elevation-unit-btn${activeXMode === "mi" ? " active" : ""}" data-xmode="mi">mi</button>`,
-        `<button type="button" class="elevation-unit-btn${activeXMode === "km" ? " active" : ""}" data-xmode="km">km</button>`,
+      const xOptions = [
+        `<option value="mi"${activeXMode === "mi" ? " selected" : ""}>mi</option>`,
+        `<option value="km"${activeXMode === "km" ? " selected" : ""}>km</option>`,
       ];
       if (hasTime) {
-        xButtons.push(
-          `<button type="button" class="elevation-unit-btn${activeXMode === "elapsed" ? " active" : ""}" data-xmode="elapsed">Elapsed</button>`,
-          `<button type="button" class="elevation-unit-btn${activeXMode === "wall" ? " active" : ""}" data-xmode="wall">Time</button>`
+        xOptions.push(
+          `<option value="elapsed"${activeXMode === "elapsed" ? " selected" : ""}>Elapsed</option>`,
+          `<option value="wall"${activeXMode === "wall" ? " selected" : ""}>Time</option>`
         );
       }
 
-      const tempButtonsHtml = hasTemp
-        ? `<span class="elevation-units" role="group" aria-label="Temperature units">` +
-            `<button type="button" class="elevation-unit-btn${tUnit === "C" ? " active" : ""}" data-tunit="C">°C</button>` +
-            `<button type="button" class="elevation-unit-btn${tUnit === "F" ? " active" : ""}" data-tunit="F">°F</button>` +
-          `</span>`
+      const tempSelectHtml = hasTemp
+        ? `<select class="elevation-select${showTemp ? " elevation-select-temp" : ""}" data-select="tunit" aria-label="Temperature" title="Temperature">` +
+            `<option value="C"${tUnit === "C" ? " selected" : ""}>C</option>` +
+            `<option value="F"${tUnit === "F" ? " selected" : ""}>F</option>` +
+            `<option value="off"${tUnit === "off" ? " selected" : ""}>Off</option>` +
+          `</select>`
         : "";
 
       const yBoxX = 21;
@@ -434,14 +438,14 @@
         `<div class="elevation-header">` +
           `<span class="elevation-title">${defaultSummary}</span>` +
           `<div class="elevation-controls">` +
-            `<span class="elevation-units" role="group" aria-label="Height units">` +
-              `<button type="button" class="elevation-unit-btn${yUnit === "m" ? " active" : ""}" data-yunit="m">m</button>` +
-              `<button type="button" class="elevation-unit-btn${yUnit === "ft" ? " active" : ""}" data-yunit="ft">ft</button>` +
-            `</span>` +
-            tempButtonsHtml +
-            `<span class="elevation-units" role="group" aria-label="Horizontal axis">` +
-              xButtons.join("") +
-            `</span>` +
+            `<select class="elevation-select" data-select="yunit" aria-label="Height units" title="Height units">` +
+              `<option value="m"${yUnit === "m" ? " selected" : ""}>m</option>` +
+              `<option value="ft"${yUnit === "ft" ? " selected" : ""}>ft</option>` +
+            `</select>` +
+            tempSelectHtml +
+            `<select class="elevation-select" data-select="xmode" aria-label="Horizontal axis" title="Horizontal axis">` +
+              xOptions.join("") +
+            `</select>` +
           `</div>` +
         `</div>` +
         `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
@@ -464,7 +468,7 @@
             `<text class="elev-ylabel" x="${yBoxX + yBoxW / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>` +
             `<rect class="elev-xbox" x="0" y="${baseY + 2}" width="54" height="17" rx="3" fill="#cc9933"/>` +
             `<text class="elev-xlabel" x="0" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700"></text>` +
-            (hasTemp
+            (showTemp
               ? `<line class="elev-thline" x1="0" y1="0" x2="${rightX}" y2="0" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>` +
                 `<circle class="elev-tdot" cx="0" cy="0" r="3.8" fill="#a78bfa" stroke="#ffffff" stroke-width="1.5"/>` +
                 `<rect class="elev-tbox" x="${tBoxX}" y="0" width="${tBoxW}" height="17" rx="3" fill="#a78bfa"/>` +
@@ -474,41 +478,38 @@
           `<rect class="elev-hit" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;"/>` +
         `</svg>`;
 
-      container.querySelectorAll(".elevation-unit-btn[data-yunit]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const next = btn.dataset.yunit;
-          if (next === yUnit) return;
-          yUnit = next;
+      const ySel = container.querySelector('select[data-select="yunit"]');
+      if (ySel) {
+        ySel.addEventListener("change", () => {
+          yUnit = ySel.value;
           try {
             if (window.localStorage) window.localStorage.setItem("walks-blog-elev-yunit", yUnit);
           } catch (_) {}
           draw();
         });
-      });
+      }
 
-      container.querySelectorAll(".elevation-unit-btn[data-tunit]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const next = btn.dataset.tunit;
-          if (next === tUnit) return;
-          tUnit = next;
+      const tSel = container.querySelector('select[data-select="tunit"]');
+      if (tSel) {
+        tSel.addEventListener("change", () => {
+          tUnit = tSel.value;
           try {
             if (window.localStorage) window.localStorage.setItem("walks-blog-elev-tunit", tUnit);
           } catch (_) {}
           draw();
         });
-      });
+      }
 
-      container.querySelectorAll(".elevation-unit-btn[data-xmode]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const next = btn.dataset.xmode;
-          if (next === activeXMode) return;
-          xMode = next;
+      const xSel = container.querySelector('select[data-select="xmode"]');
+      if (xSel) {
+        xSel.addEventListener("change", () => {
+          xMode = xSel.value;
           try {
             if (window.localStorage) window.localStorage.setItem("walks-blog-elev-xmode", xMode);
           } catch (_) {}
           draw();
         });
-      });
+      }
 
       const svg = container.querySelector("svg");
       const hit = container.querySelector(".elev-hit");
@@ -654,7 +655,7 @@
         xlabel.textContent = xLabels[0];
 
         let tempReadout = "";
-        if (hasTemp && thline && tdot && tbox && tlabel) {
+        if (showTemp && thline && tdot && tbox && tlabel) {
           if (primary.tempC != null) {
             const ty = yForTempC(primary.tempC);
             const tVal = convTemp(primary.tempC);
