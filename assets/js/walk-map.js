@@ -219,6 +219,18 @@
       }
     }
 
+    let onMapHover = null;
+    let onMapLeave = null;
+
+    if (map && typeof L !== "undefined") {
+      map.on("mousemove", function (e) {
+        if (onMapHover && e && e.containerPoint) onMapHover(e.containerPoint);
+      });
+      map.on("mouseout", function () {
+        if (onMapLeave) onMapLeave();
+      });
+    }
+
     function draw() {
       const activeXMode = !hasTime && (xMode === "elapsed" || xMode === "wall") ? "mi" : xMode;
       const isTimeMode = activeXMode === "elapsed" || activeXMode === "wall";
@@ -269,6 +281,23 @@
       const xForVal = (xv) => padL + ((xv - xMin) / xSpan) * plotW;
       const yForEleM = (eleM) => baseY - ((eleM * yFactor - yMin) / ySpan) * plotH;
 
+      function interpolateBetween(a, b, t) {
+        const xa = xValOf(a), xb = xValOf(b);
+        const xVal = xa + (xb - xa) * t;
+        const eleM = a[1] + (b[1] - a[1]) * t;
+        const dKm = a[0] + (b[0] - a[0]) * t;
+        const epoch = hasTime && a.length >= 5 && b.length >= 5 ? a[4] + (b[4] - a[4]) * t : null;
+        let lat = null, lon = null;
+        if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
+          lat = a[2] + (b[2] - a[2]) * t;
+          lon = a[3] + (b[3] - a[3]) * t;
+        } else if (lineLookup) {
+          const ll = lookupLatLngByFraction(lineLookup, dKm / maxDistKm);
+          if (ll) { lat = ll[0]; lon = ll[1]; }
+        }
+        return { xVal, dKm, eleM, epoch, lat, lon };
+      }
+
       function sampleAtX(xv) {
         const clamped = Math.max(xMin, Math.min(xMax, xv));
         let lo = 0, hi = activePts.length - 1;
@@ -281,18 +310,7 @@
         const xa = xValOf(a), xb = xValOf(b);
         const seg = xb - xa;
         const t = seg > 0 ? (clamped - xa) / seg : 0;
-        const eleM = a[1] + (b[1] - a[1]) * t;
-        const dKm = a[0] + (b[0] - a[0]) * t;
-        const epoch = hasTime && a.length >= 5 && b.length >= 5 ? a[4] + (b[4] - a[4]) * t : null;
-        let lat = null, lon = null;
-        if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
-          lat = a[2] + (b[2] - a[2]) * t;
-          lon = a[3] + (b[3] - a[3]) * t;
-        } else if (lineLookup) {
-          const ll = lookupLatLngByFraction(lineLookup, dKm / maxDistKm);
-          if (ll) { lat = ll[0]; lon = ll[1]; }
-        }
-        return { xVal: clamped, dKm, eleM, epoch, lat, lon };
+        return interpolateBetween(a, b, t);
       }
 
       const coords = activePts.map((p) => `${xForVal(xValOf(p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
@@ -360,6 +378,7 @@
           `<text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#a6a6a6" font-size="11">${xAxisLabel}</text>` +
           `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
           `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>` +
+          `<g class="elev-hover-extra" style="pointer-events:none;"></g>` +
           `<g class="elev-hover" style="display:none;pointer-events:none;">` +
             `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
             `<line class="elev-vline" x1="0" y1="0" x2="0" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
@@ -399,6 +418,7 @@
       const svg = container.querySelector("svg");
       const hit = container.querySelector(".elev-hit");
       const titleEl = container.querySelector(".elevation-title");
+      const hoverExtra = container.querySelector(".elev-hover-extra");
       const hoverG = container.querySelector(".elev-hover");
       const hline = container.querySelector(".elev-hline");
       const vline = container.querySelector(".elev-vline");
@@ -408,27 +428,22 @@
       const xbox = container.querySelector(".elev-xbox");
       const xlabel = container.querySelector(".elev-xlabel");
 
-      function showAtClientX(clientX) {
-        const rect = svg.getBoundingClientRect();
-        if (!rect.width) return;
-        const svgX = ((clientX - rect.left) / rect.width) * W;
-        const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
-        const sample = sampleAtX(xMin + frac * xSpan);
-        const px = xForVal(sample.xVal);
-        const py = yForEleM(sample.eleM);
-        const eleStr = `${Math.round(sample.eleM * yFactor).toLocaleString("en-GB")} ${yUnit}`;
+      function formatXBadge(sample) {
+        if (activeXMode === "elapsed") return formatElapsed(sample.xVal);
+        if (activeXMode === "wall") return formatWallTime(sample.xVal);
+        return `${sample.xVal.toFixed(2)} ${activeXMode}`;
+      }
 
-        let xBadgeStr, headerXStr;
-        if (activeXMode === "elapsed") {
-          xBadgeStr = formatElapsed(sample.xVal);
-          headerXStr = `${xBadgeStr} (${(sample.dKm / KM_PER_MILE).toFixed(2)} mi)`;
-        } else if (activeXMode === "wall") {
-          xBadgeStr = formatWallTime(sample.xVal);
-          headerXStr = `${xBadgeStr} (${(sample.dKm / KM_PER_MILE).toFixed(2)} mi)`;
-        } else {
-          xBadgeStr = `${sample.xVal.toFixed(2)} ${activeXMode}`;
-          headerXStr = xBadgeStr;
+      function showSamples(samples, mapPointSample) {
+        if (!samples || !samples.length) {
+          hideHover();
+          return;
         }
+        const primary = samples[0];
+        const px = xForVal(primary.xVal);
+        const py = yForEleM(primary.eleM);
+        const eleStr = `${Math.round(primary.eleM * yFactor).toLocaleString("en-GB")} ${yUnit}`;
+        const primaryXStr = formatXBadge(primary);
 
         hoverG.style.display = "";
         hline.setAttribute("y1", py.toFixed(1));
@@ -450,17 +465,145 @@
         const xBoxLeft = Math.max(padL, Math.min(padL + plotW - xBoxW, px - xBoxW / 2));
         xbox.setAttribute("x", xBoxLeft.toFixed(1));
         xlabel.setAttribute("x", (xBoxLeft + xBoxW / 2).toFixed(1));
-        xlabel.textContent = xBadgeStr;
+        xlabel.textContent = primaryXStr;
 
+        const placedBoxes = [[xBoxLeft, xBoxLeft + xBoxW]];
+        const extraSvg = [];
+        const xLabels = [primaryXStr];
+        for (let i = 1; i < samples.length; i++) {
+          const s = samples[i];
+          const sx = xForVal(s.xVal);
+          const sy = yForEleM(s.eleM);
+          const sXStr = formatXBadge(s);
+          xLabels.push(sXStr);
+          extraSvg.push(
+            `<line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+            `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#a78bfa" stroke="#ffffff" stroke-width="1.8"/>`
+          );
+          const sBoxLeft = Math.max(padL, Math.min(padL + plotW - xBoxW, sx - xBoxW / 2));
+          const collides = placedBoxes.some(([l, r]) => sBoxLeft < r + 2 && sBoxLeft + xBoxW > l - 2);
+          if (!collides) {
+            placedBoxes.push([sBoxLeft, sBoxLeft + xBoxW]);
+            extraSvg.push(
+              `<rect x="${sBoxLeft.toFixed(1)}" y="${baseY + 2}" width="${xBoxW}" height="17" rx="3" fill="#a78bfa"/>`,
+              `<text x="${(sBoxLeft + xBoxW / 2).toFixed(1)}" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700">${sXStr}</text>`
+            );
+          }
+        }
+        hoverExtra.innerHTML = extraSvg.join("");
+
+        let headerXStr;
+        if (samples.length === 1) {
+          headerXStr = isTimeMode
+            ? `${primaryXStr} (${(primary.dKm / KM_PER_MILE).toFixed(2)} mi)`
+            : primaryXStr;
+        } else {
+          headerXStr = xLabels.join(" &amp; ");
+        }
         titleEl.innerHTML = `<span class="elevation-readout">${headerXStr} &middot; ${eleStr}</span>`;
-        updateMapMarker(sample.lat, sample.lon);
+        const mp = mapPointSample || primary;
+        updateMapMarker(mp.lat, mp.lon);
+      }
+
+      function showAtClientX(clientX) {
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width) return;
+        const svgX = ((clientX - rect.left) / rect.width) * W;
+        const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+        const sample = sampleAtX(xMin + frac * xSpan);
+        showSamples([sample], sample);
       }
 
       function hideHover() {
         hoverG.style.display = "none";
+        hoverExtra.innerHTML = "";
         titleEl.textContent = defaultSummary;
         updateMapMarker(null, null);
       }
+
+      // Map -> elevation profile hover: find all distinct passes near the cursor (handles there-and-back walks)
+      const hasGeo = activePts.some((p) => p.length >= 4 && p[2] != null && p[3] != null);
+      onMapHover = function (cursorPt) {
+        if (!hasGeo || !map) return;
+        const ENTER_PX = 20;
+        const EXIT_PX = 34;
+        const MIN_SEP_X = xSpan * 0.025;
+        const cx = cursorPt.x, cy = cursorPt.y;
+
+        const passes = [];
+        let inPass = false;
+        let bestInPass = null;
+
+        let prevPt = null;
+        let prevIdx = -1;
+        for (let i = 0; i < activePts.length; i++) {
+          const p = activePts[i];
+          if (p.length < 4 || p[2] == null || p[3] == null) {
+            prevPt = null;
+            continue;
+          }
+          const curPt = map.latLngToContainerPoint([p[2], p[3]]);
+          if (prevPt !== null) {
+            const dx = curPt.x - prevPt.x;
+            const dy = curPt.y - prevPt.y;
+            const len2 = dx * dx + dy * dy;
+            let t = 0;
+            if (len2 > 1e-6) {
+              t = Math.max(0, Math.min(1, ((cx - prevPt.x) * dx + (cy - prevPt.y) * dy) / len2));
+            }
+            const projX = prevPt.x + t * dx;
+            const projY = prevPt.y + t * dy;
+            const distPx = Math.hypot(cx - projX, cy - projY);
+
+            if (distPx <= ENTER_PX) {
+              if (!inPass) {
+                inPass = true;
+                bestInPass = { distPx, a: activePts[prevIdx], b: p, t };
+              } else if (distPx < bestInPass.distPx) {
+                bestInPass = { distPx, a: activePts[prevIdx], b: p, t };
+              }
+            } else if (inPass && distPx > EXIT_PX) {
+              passes.push(bestInPass);
+              inPass = false;
+              bestInPass = null;
+            }
+          }
+          prevPt = curPt;
+          prevIdx = i;
+        }
+        if (inPass && bestInPass) passes.push(bestInPass);
+
+        if (!passes.length) {
+          hideHover();
+          return;
+        }
+
+        // Convert to samples and merge any passes that are too close along the X axis (e.g. tight hairpins)
+        const rawSamples = passes.map((ps) => ({
+          distPx: ps.distPx,
+          sample: interpolateBetween(ps.a, ps.b, ps.t),
+        }));
+        const merged = [rawSamples[0]];
+        for (let i = 1; i < rawSamples.length; i++) {
+          const prev = merged[merged.length - 1];
+          const cur = rawSamples[i];
+          if (Math.abs(cur.sample.xVal - prev.sample.xVal) < MIN_SEP_X) {
+            if (cur.distPx < prev.distPx) merged[merged.length - 1] = cur;
+          } else {
+            merged.push(cur);
+          }
+        }
+
+        let closest = merged[0];
+        for (let i = 1; i < merged.length; i++) {
+          if (merged[i].distPx < closest.distPx) closest = merged[i];
+        }
+        showSamples(
+          merged.map((m) => m.sample),
+          closest.sample
+        );
+      };
+      onMapLeave = hideHover;
 
       hit.addEventListener("pointermove", (e) => showAtClientX(e.clientX));
       hit.addEventListener("pointerdown", (e) => showAtClientX(e.clientX));
