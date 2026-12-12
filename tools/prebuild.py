@@ -791,6 +791,11 @@ def main():
     ap.add_argument("--lookup-gazetteer", action="store_true", help="Look up unknown place names online (OS Names / Nominatim)")
     ap.add_argument("--lookup-exclusions", action="store_true", help="Resolve UK postcodes in data/location_exclusions.yaml via postcodes.io")
     ap.add_argument("--staging", action="store_true", help="Include draft posts in generated data")
+    ap.add_argument(
+        "--rebuild-routes",
+        action="store_true",
+        help="Force re-parsing all GPX/FIT tracks and rebuilding cached route files",
+    )
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -819,11 +824,6 @@ def main():
             return ps, gaz_places[ps].get("name", name)
         ps = slugify(np)
         return ps, name
-
-    # Clear stale generated route files so posts newly marked strip_location don't leave old JSON behind
-    for old_f in (gen_static / "routes").iterdir():
-        if old_f.is_file() and old_f.suffix in (".json", ".gpx"):
-            old_f.unlink()
 
     # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`)
     # or completed walks (`completed: true`).
@@ -920,6 +920,26 @@ def main():
             yaml.safe_dump(exclusions_raw, sort_keys=False, allow_unicode=True), encoding="utf-8"
         )
 
+    # Load track cache (non-public metadata stored in data/generated/track_cache.json;
+    # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
+    ROUTE_CACHE_VERSION = 1
+    global_track_input_mtime = 0.0
+    for dep in (dobih_csv, exclusions_path):
+        if dep.exists():
+            global_track_input_mtime = max(global_track_input_mtime, dep.stat().st_mtime)
+    track_cache_path = gen_data / "track_cache.json"
+    track_cache: Dict[str, Dict] = {}
+    if not args.rebuild_routes and track_cache_path.exists():
+        try:
+            loaded_tc = json.loads(track_cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_tc, dict) and loaded_tc.get("version") == ROUTE_CACHE_VERSION:
+                track_cache = loaded_tc.get("routes") or {}
+        except Exception:
+            track_cache = {}
+    new_track_cache: Dict[str, Dict] = {}
+    routes_cached = 0
+    routes_rebuilt = 0
+
     # Scan all posts
     posts = []
     all_route_features = []
@@ -1001,10 +1021,183 @@ def main():
         hills = [int(h) for h in (fm.get("hills") or [])]
 
         if track_files:
-            gpx_rel = track_files[0].name if len(track_files) == 1 else ", ".join(f.name for f in track_files)
-            parsed_tracks = [(tf.name, parse_track(tf)["points"]) for tf in track_files]
-            raw_segments = combine_or_group_tracks(parsed_tracks)
-            gpx_data = _summarize_track_segments(raw_segments)
+            route_key = f"{year}-{month}-{day}-{slug}"
+            tf_names = [tf.name for tf in track_files]
+            gpx_rel = tf_names[0] if len(tf_names) == 1 else ", ".join(tf_names)
+            route_json_path = gen_static / "routes" / f"{route_key}.json"
+            clean_gpx_path = gen_static / "routes" / f"{route_key}.gpx"
+            max_input_mtime = max([global_track_input_mtime] + [tf.stat().st_mtime for tf in track_files])
+
+            used_cache = False
+            if not args.rebuild_routes and not strip_loc:
+                cached_meta = track_cache.get(route_key)
+                if isinstance(cached_meta, dict) and cached_meta.get("track_files") == tf_names:
+                    if cached_meta.get("trimmed_all"):
+                        if track_cache_path.exists() and track_cache_path.stat().st_mtime >= max_input_mtime:
+                            gpx_data = {
+                                "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
+                                "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
+                                "descent_m": int(cached_meta.get("raw_descent_m") or 0),
+                            }
+                            pub_gpx_data = {
+                                "coords": [],
+                                "coord_segments": [],
+                                "elevation": [],
+                                "elevation_segments": None,
+                                "elevation_gaps": [],
+                            }
+                            used_cache = True
+                    elif route_json_path.exists() and clean_gpx_path.exists():
+                        out_mtime = min(route_json_path.stat().st_mtime, clean_gpx_path.stat().st_mtime)
+                        if out_mtime >= max_input_mtime:
+                            try:
+                                cached_rj = json.loads(route_json_path.read_text(encoding="utf-8"))
+                                geom = cached_rj.get("geometry") or {}
+                                gtype = geom.get("type")
+                                gcoords = geom.get("coordinates") or []
+                                if gtype == "LineString" and gcoords:
+                                    c_segs = [gcoords]
+                                elif gtype == "MultiLineString" and gcoords:
+                                    c_segs = gcoords
+                                else:
+                                    c_segs = []
+                                if c_segs:
+                                    cprops = cached_rj.get("properties") or {}
+                                    gpx_data = {
+                                        "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
+                                        "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
+                                        "descent_m": int(cached_meta.get("raw_descent_m") or 0),
+                                    }
+                                    pub_gpx_data = {
+                                        "coords": c_segs[0] if len(c_segs) == 1 else [c for cs in c_segs for c in cs],
+                                        "coord_segments": c_segs,
+                                        "elevation": cprops.get("elevation") or [],
+                                        "elevation_segments": cprops.get("elevation_segments"),
+                                        "elevation_gaps": cprops.get("elevation_gaps") or [],
+                                    }
+                                    used_cache = True
+                            except Exception:
+                                used_cache = False
+
+            if used_cache:
+                routes_cached += 1
+                cached_meta = track_cache[route_key]
+                new_track_cache[route_key] = cached_meta
+                if dobih_hills and not fm.get("hills_reviewed"):
+                    matched = [int(h) for h in (cached_meta.get("matched_hills") or [])]
+                    hills = sorted(set(hills) | set(matched))
+                    nears = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
+                    if nears and not should_ignore_maintenance(fm, "near-misses"):
+                        near_miss_report.append(
+                            {
+                                "date": date_ymd,
+                                "url": url,
+                                "title": title,
+                                "rel_path": rel_path,
+                                "near_misses": nears,
+                            }
+                        )
+                ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
+                for ev in cached_meta.get("privacy_events") or []:
+                    if ev.get("action") == "warn" and ignore_loc_warn:
+                        continue
+                    track_privacy_events.append(
+                        {
+                            "date": date_ymd,
+                            "post_title": title,
+                            "post_url": url,
+                            "file": gpx_rel,
+                            "action": ev["action"],
+                            "details": ev["details"],
+                        }
+                    )
+                if pub_gpx_data["coord_segments"]:
+                    clean_gpx_name = f"{route_key}.gpx"
+                    all_route_features.append(
+                        {
+                            "type": "Feature",
+                            "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
+                            "geometry": track_geometry(pub_gpx_data["coord_segments"]),
+                        }
+                    )
+            else:
+                routes_rebuilt += 1
+                parsed_tracks = [(tf.name, parse_track(tf)["points"]) for tf in track_files]
+                raw_segments = combine_or_group_tracks(parsed_tracks)
+                gpx_data = _summarize_track_segments(raw_segments)
+
+                matched_hills: List[int] = []
+                raw_nears: List[Dict] = []
+                if dobih_hills:
+                    matched_hills, raw_nears = match_gpx_to_hills(gpx_data["points"], dobih_hills)
+                    if not fm.get("hills_reviewed"):
+                        hills = sorted(set(hills) | set(matched_hills))
+                        nears = [nm for nm in raw_nears if nm["id"] not in hills]
+                        if nears and not should_ignore_maintenance(fm, "near-misses"):
+                            near_miss_report.append(
+                                {
+                                    "date": date_ymd,
+                                    "url": url,
+                                    "title": title,
+                                    "rel_path": rel_path,
+                                    "near_misses": nears,
+                                }
+                            )
+
+                pub_gpx_data = gpx_data
+                raw_privacy_events: List[Dict] = []
+                if not strip_loc and exclusion_zones and gpx_data["segments"]:
+                    pub_segments: List[List[Tuple]] = []
+                    any_trimmed = False
+                    ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
+                    for seg_pts in gpx_data["segments"]:
+                        pub_pts, t_events = process_track_exclusions(
+                            seg_pts, exclusion_zones, default_track_policy
+                        )
+                        for ev in t_events:
+                            raw_privacy_events.append({"action": ev["action"], "details": ev["details"]})
+                            if ev["action"] == "warn" and ignore_loc_warn:
+                                continue
+                            track_privacy_events.append(
+                                {
+                                    "date": date_ymd,
+                                    "post_title": title,
+                                    "post_url": url,
+                                    "file": gpx_rel,
+                                    "action": ev["action"],
+                                    "details": ev["details"],
+                                }
+                            )
+                        if len(pub_pts) != len(seg_pts):
+                            any_trimmed = True
+                        if pub_pts:
+                            pub_segments.append(pub_pts)
+                    if any_trimmed:
+                        pub_gpx_data = _summarize_track_segments(pub_segments)
+
+                if not strip_loc:
+                    new_track_cache[route_key] = {
+                        "track_files": tf_names,
+                        "raw_distance_km": gpx_data["distance_km"],
+                        "raw_ascent_m": gpx_data["ascent_m"],
+                        "raw_descent_m": gpx_data["descent_m"],
+                        "matched_hills": matched_hills,
+                        "near_misses": raw_nears,
+                        "privacy_events": raw_privacy_events,
+                        "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
+                    }
+
+                if not strip_loc and pub_gpx_data and pub_gpx_data["coord_segments"]:
+                    clean_gpx_name = f"{route_key}.gpx"
+                    write_clean_gpx(clean_gpx_path, title, pub_gpx_data["segments"])
+                    all_route_features.append(
+                        {
+                            "type": "Feature",
+                            "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
+                            "geometry": track_geometry(pub_gpx_data["coord_segments"]),
+                        }
+                    )
+
             if d_mi == 0 and gpx_data["distance_km"] > 0:
                 d_km = gpx_data["distance_km"]
                 d_mi = d_km / KM_PER_MILE
@@ -1029,62 +1222,6 @@ def main():
                     )
             if ascent_m == 0 and gpx_data["ascent_m"] > 0:
                 ascent_m = gpx_data["ascent_m"]
-
-            if dobih_hills and not fm.get("hills_reviewed"):
-                matched, nears = match_gpx_to_hills(gpx_data["points"], dobih_hills)
-                hills = sorted(set(hills) | set(matched))
-                nears = [nm for nm in nears if nm["id"] not in hills]
-                if nears and not should_ignore_maintenance(fm, "near-misses"):
-                    near_miss_report.append(
-                        {
-                            "date": date_ymd,
-                            "url": url,
-                            "title": title,
-                            "rel_path": rel_path,
-                            "near_misses": nears,
-                        }
-                    )
-
-            pub_gpx_data = gpx_data
-            if not strip_loc and exclusion_zones and gpx_data["segments"]:
-                pub_segments: List[List[Tuple]] = []
-                any_trimmed = False
-                ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
-                for seg_pts in gpx_data["segments"]:
-                    pub_pts, t_events = process_track_exclusions(
-                        seg_pts, exclusion_zones, default_track_policy
-                    )
-                    for ev in t_events:
-                        if ev["action"] == "warn" and ignore_loc_warn:
-                            continue
-                        track_privacy_events.append(
-                            {
-                                "date": date_ymd,
-                                "post_title": title,
-                                "post_url": url,
-                                "file": gpx_rel,
-                                "action": ev["action"],
-                                "details": ev["details"],
-                            }
-                        )
-                    if len(pub_pts) != len(seg_pts):
-                        any_trimmed = True
-                    if pub_pts:
-                        pub_segments.append(pub_pts)
-                if any_trimmed:
-                    pub_gpx_data = _summarize_track_segments(pub_segments)
-
-            if not strip_loc and pub_gpx_data and pub_gpx_data["coord_segments"]:
-                route_key = f"{year}-{month}-{day}-{slug}"
-                clean_gpx_name = f"{route_key}.gpx"
-                write_clean_gpx(gen_static / "routes" / clean_gpx_name, title, pub_gpx_data["segments"])
-                all_route_features.append(
-                    {
-                        "type": "Feature",
-                        "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
-                        "geometry": track_geometry(pub_gpx_data["coord_segments"]),
-                    }
-                )
 
         # Scan bundle images for EXIF GPS markers (or record for EXIF stripping if strip_location / in exclusion zone)
         bundle_imgs = sorted(
@@ -1316,6 +1453,7 @@ def main():
         gaz_path.write_text(yaml.safe_dump({"places": gaz_places}, sort_keys=True, allow_unicode=True), encoding="utf-8")
 
     # 1b. Emit per-post map JSON (track + photo EXIF GPS markers + start/end place markers)
+    active_route_files = set()
     for p in posts:
         place_markers: List[Dict] = []
         if not p["strip_location"]:
@@ -1471,9 +1609,24 @@ def main():
                 "properties": props,
                 "geometry": track_geometry(p["coord_segments"]) if has_track else None,
             }
-            (gen_static / "routes" / f"{rkey}.json").write_text(
-                json.dumps(route_json, separators=(",", ":")), encoding="utf-8"
-            )
+            active_route_files.add(f"{rkey}.json")
+            if p["clean_gpx_name"]:
+                active_route_files.add(p["clean_gpx_name"])
+            out_rj_path = gen_static / "routes" / f"{rkey}.json"
+            new_rj_text = json.dumps(route_json, separators=(",", ":"))
+            if args.rebuild_routes or not out_rj_path.exists() or out_rj_path.read_text(encoding="utf-8") != new_rj_text:
+                out_rj_path.write_text(new_rj_text, encoding="utf-8")
+
+    # Remove stale route files (e.g. deleted posts or posts newly marked strip_location)
+    for old_f in (gen_static / "routes").iterdir():
+        if old_f.is_file() and old_f.suffix in (".json", ".gpx") and old_f.name not in active_route_files:
+            old_f.unlink()
+
+    # Persist non-public track cache metadata
+    track_cache_path.write_text(
+        json.dumps({"version": ROUTE_CACHE_VERSION, "routes": new_track_cache}, separators=(",", ":"), ensure_ascii=False),
+        encoding="utf-8",
+    )
 
     # 2. Walk chaining + per-walk stats + walk GeoJSON
     walks_data: Dict[str, Dict] = {}
@@ -2308,7 +2461,8 @@ def main():
 
     print(
         f"Prebuild complete: {len(posts)} posts, {len(walks_data)} walks, "
-        f"{len(places_index)} places, {len(all_route_features)} GPX routes, "
+        f"{len(places_index)} places, {len(all_route_features)} GPX routes "
+        f"({routes_cached} cached, {routes_rebuilt} rebuilt), "
         f"{len(ascents_by_hill)} bagged hills."
     )
     if discrepancies:
