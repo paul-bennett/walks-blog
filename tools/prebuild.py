@@ -1166,16 +1166,36 @@ def main():
                             }
                         )
 
+        hill_markers: List[Dict] = []
+        if not p["strip_location"] and p["hills"]:
+            for hid in p["hills"]:
+                h = dobih_hills.get(hid)
+                if h and h.get("lat") is not None and h.get("lon") is not None:
+                    hill_markers.append(
+                        {
+                            "id": hid,
+                            "name": h["name"],
+                            "slug": h["slug"],
+                            "url": f"/hills/{h['slug']}/",
+                            "metres": h["metres"],
+                            "feet": h["feet"],
+                            "lat": round(float(h["lat"]), 6),
+                            "lon": round(float(h["lon"]), 6),
+                        }
+                    )
+
         has_track = bool(p["coords"])
         has_photos = bool(p["photos"])
         has_places = bool(place_markers)
-        if has_track or has_photos or has_places:
+        has_hills = bool(hill_markers)
+        if has_track or has_photos or has_places or has_hills:
             rkey = p["route_key"]
             routes_index[p["url"]] = {
                 "route_key": rkey,
                 "download_name": p["clean_gpx_name"],
                 "photo_count": len(p["photos"]),
                 "place_count": len(place_markers),
+                "hill_count": len(hill_markers),
             }
             props: Dict = {
                 "title": p["title"],
@@ -1197,6 +1217,8 @@ def main():
                 props["photos"] = p["photos"]
             if has_places:
                 props["places"] = place_markers
+            if has_hills:
+                props["hills"] = hill_markers
             route_json = {
                 "type": "Feature",
                 "properties": props,
