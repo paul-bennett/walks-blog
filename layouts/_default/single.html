@@ -36,18 +36,18 @@
       {{ end }}
     {{ end }}
 
+    {{ if .HasShortcode "walk-summary" }}
+      {{ partial "walk-nav.html" . }}
+    {{ end }}
+
+    {{ partial "post-hills.html" . }}
+
     {{ with (.GetTerms "tags") }}
     <div class="post-tags">
       <span class="post-tags-label">Tags:</span>
       {{ range . }}<a class="badge" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
     </div>
     {{ end }}
-
-    {{ if .HasShortcode "walk-summary" }}
-      {{ partial "walk-nav.html" . }}
-    {{ end }}
-
-    {{ partial "post-hills.html" . }}
   </article>
 
   {{ partial "giscus.html" . }}
