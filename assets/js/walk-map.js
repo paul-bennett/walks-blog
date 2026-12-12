@@ -565,20 +565,20 @@
             const sx1 = xForVal(s.xStart);
             const sx2 = xForVal(s.xEnd);
             extraSvg.push(
-              `<rect x="${sx1.toFixed(1)}" y="${sy.toFixed(1)}" width="${(sx2 - sx1).toFixed(1)}" height="${Math.max(0, baseY - sy).toFixed(1)}" fill="rgba(167,139,250,0.24)"/>`,
-              `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx1.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
-              `<line x1="${sx2.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+              `<rect x="${sx1.toFixed(1)}" y="${sy.toFixed(1)}" width="${(sx2 - sx1).toFixed(1)}" height="${Math.max(0, baseY - sy).toFixed(1)}" fill="rgba(204,153,51,0.26)"/>`,
+              `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx1.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+              `<line x1="${sx2.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
               `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${sy.toFixed(1)}" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>`,
-              `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${sy.toFixed(1)}" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>`
+              `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${sy.toFixed(1)}" stroke="#cc9933" stroke-width="1.5" stroke-linecap="round"/>`
             );
           } else {
             extraSvg.push(
-              `<line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
-              `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#a78bfa" stroke="#ffffff" stroke-width="1.8"/>`
+              `<line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+              `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#cc9933" stroke="#ffffff" stroke-width="1.8"/>`
             );
           }
           extraSvg.push(
-            `<rect x="${sBoxLeft.toFixed(1)}" y="${baseY + 2}" width="${xBoxW}" height="17" rx="3" fill="#a78bfa"/>`,
+            `<rect x="${sBoxLeft.toFixed(1)}" y="${baseY + 2}" width="${xBoxW}" height="17" rx="3" fill="#cc9933"/>`,
             `<text x="${sCenter.toFixed(1)}" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700">${sXStr}</text>`
           );
         }
