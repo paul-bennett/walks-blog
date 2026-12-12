@@ -94,6 +94,7 @@ MAINTENANCE_IGNORE_ALIASES = {
     "distance-discrepancy": {"distance-discrepancy", "distance-discrepancies", "distance"},
     "near-misses": {"near-misses", "near-miss", "dobih-near-misses", "hills"},
     "missing-subtitle": {"missing-subtitle", "missing-subtitles", "subtitle", "subtitles"},
+    "missing-track": {"missing-track", "missing-tracks", "no-track", "no-tracks"},
     "uncategorised": {"uncategorised", "uncategorized"},
     "location-warning": {"location-warning", "location-warnings"},
 }
@@ -973,6 +974,7 @@ def main():
     location_warnings: List[Dict] = []
     track_privacy_events: List[Dict] = []
     missing_subtitle_posts: List[Dict] = []
+    missing_track_posts: List[Dict] = []
     all_photo_markers: List[Dict] = []
     near_miss_report = []
     discrepancies = []
@@ -1406,6 +1408,17 @@ def main():
                         "note": "Missing front-matter subtitle",
                     }
                 )
+        if is_walk_post and not unpublished and not track_files and not should_ignore_maintenance(fm, "missing-track"):
+            missing_track_posts.append(
+                {
+                    "title": title,
+                    "url": url,
+                    "date": date_ymd,
+                    "rel_path": rel_path,
+                    "categories": post_cats,
+                    "distance_mi": round(d_mi, 2),
+                }
+            )
 
         posts.append(
             {
@@ -2466,6 +2479,7 @@ def main():
             if p["unpublished"]
         ]
         missing_subtitle_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
+        missing_track_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         distance_discrepancies.sort(key=lambda x: (x["date"], x["abs_diff_mi"]), reverse=True)
 
         dobih_near_misses = []
@@ -2504,6 +2518,7 @@ def main():
                     "data": data_items,
                     "unpublished_posts": unpublished_posts,
                     "missing_subtitle_posts": missing_subtitle_posts,
+                    "missing_track_posts": missing_track_posts,
                     "distance_discrepancies": distance_discrepancies,
                     "dobih_near_misses": dobih_near_misses,
                 },

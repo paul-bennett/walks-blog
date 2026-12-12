@@ -1,0 +1,38 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $items := $m.missing_track_posts | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Walk posts that do not have any <code>.gpx</code> or <code>.fit</code> track file in their page bundle.
+      Add <code>maintenance_ignore: [missing-track]</code> in front matter to dismiss a post.
+      This page is only built on staging.
+    </p>
+    {{ if $items }}
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Title</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Categories</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num">Distance</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .url | relURL }}">{{ .title }}</a></td>
+          <td>{{ delimit (.categories | default slice) ", " }}</td>
+          <td data-sort="{{ .distance_mi }}" style="white-space:nowrap;">{{ if gt .distance_mi 0.0 }}{{ printf "%.2f" .distance_mi }}&nbsp;mi{{ else }}—{{ end }}</td>
+          <td><code>content/{{ .rel_path }}/index.md</code></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>All walk posts have GPX or FIT tracks.</p>
+    {{ end }}
+  </div>
+{{ end }}
