@@ -53,25 +53,280 @@
     return { defaultLayer: osm, layers };
   }
 
-  function renderElevation(container, pts) {
+  const KM_PER_MILE = 1.609344;
+
+  function niceTicks(minVal, maxVal, targetCount) {
+    const span = Math.max(1e-6, maxVal - minVal);
+    const rawStep = span / Math.max(1, targetCount);
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / mag;
+    let step;
+    if (norm <= 1.2) step = 1 * mag;
+    else if (norm <= 2.5) step = 2 * mag;
+    else if (norm <= 5.5) step = 5 * mag;
+    else step = 10 * mag;
+    const start = Math.floor(minVal / step) * step;
+    const end = Math.ceil(maxVal / step) * step;
+    const ticks = [];
+    for (let v = start; v <= end + step * 0.001; v += step) {
+      ticks.push(Number(v.toFixed(6)));
+    }
+    return { ticks, min: start, max: end, step };
+  }
+
+  function formatDistTick(v, step) {
+    if (step >= 1) return String(Math.round(v));
+    if (step >= 0.1) return v.toFixed(1);
+    return v.toFixed(2);
+  }
+
+  function buildLineDistanceLookup(trackLines) {
+    if (!trackLines || !trackLines.length) return null;
+    const pts = [];
+    let total = 0;
+    for (let li = 0; li < trackLines.length; li++) {
+      const line = trackLines[li];
+      for (let i = 0; i < line.length; i++) {
+        const ll = line[i];
+        if (pts.length > 0 && i > 0) {
+          total += pts[pts.length - 1].ll.distanceTo(ll);
+        }
+        pts.push({ ll, dist: total });
+      }
+    }
+    return pts.length >= 2 && total > 0 ? { pts, total } : null;
+  }
+
+  function lookupLatLngByFraction(lookup, frac) {
+    if (!lookup) return null;
+    const target = Math.max(0, Math.min(1, frac)) * lookup.total;
+    const arr = lookup.pts;
+    let lo = 0, hi = arr.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid].dist <= target) lo = mid;
+      else hi = mid;
+    }
+    const a = arr[lo], b = arr[hi];
+    const seg = b.dist - a.dist;
+    const t = seg > 0 ? (target - a.dist) / seg : 0;
+    return [
+      a.ll.lat + (b.ll.lat - a.ll.lat) * t,
+      a.ll.lng + (b.ll.lng - a.ll.lng) * t,
+    ];
+  }
+
+  function renderElevation(container, pts, map, trackLines) {
     if (!container || !pts || pts.length < 2) return;
-    const maxDist = pts[pts.length - 1][0] || 1;
+    const maxDistKm = pts[pts.length - 1][0] || 0.01;
     let minE = Infinity, maxE = -Infinity;
     pts.forEach((p) => { if (p[1] < minE) minE = p[1]; if (p[1] > maxE) maxE = p[1]; });
-    const span = Math.max(10, maxE - minE);
-    const W = 600, H = 120, pad = 10;
-    const coords = pts.map(([d, e]) => {
-      const x = pad + (d / maxDist) * (W - 2 * pad);
-      const y = H - pad - ((e - minE) / span) * (H - 2 * pad);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
-    const area = `${pad},${H - pad} ` + coords.join(" ") + ` ${W - pad},${H - pad}`;
-    container.innerHTML =
-      `<div style="font-size:0.82rem;color:#a6a6a6;margin-bottom:4px;">Elevation profile: ${Math.round(minE).toLocaleString("en-GB")} m – ${Math.round(maxE).toLocaleString("en-GB")} m</div>` +
-      `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` +
-      `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
-      `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2"/>` +
-      `</svg>`;
+    const yAxis = niceTicks(Math.max(0, minE), Math.max(minE + 10, maxE), 4);
+    const yMin = yAxis.min;
+    const ySpan = Math.max(10, yAxis.max - yMin);
+
+    let unit = "mi";
+    try {
+      const saved = window.localStorage && window.localStorage.getItem("walks-blog-elev-unit");
+      if (saved === "km" || saved === "mi") unit = saved;
+    } catch (_) {}
+
+    const W = 640, H = 205;
+    const padL = 68, padR = 18, padT = 14, padB = 42;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const baseY = padT + plotH;
+
+    const lineLookup = buildLineDistanceLookup(trackLines);
+    let hoverMapMarker = null;
+
+    function updateMapMarker(lat, lon) {
+      if (!map || typeof L === "undefined") return;
+      if (lat == null || lon == null) {
+        if (hoverMapMarker) {
+          map.removeLayer(hoverMapMarker);
+          hoverMapMarker = null;
+        }
+        return;
+      }
+      if (!hoverMapMarker) {
+        hoverMapMarker = L.circleMarker([lat, lon], {
+          radius: 7,
+          color: "#ffffff",
+          weight: 2.5,
+          fillColor: "#cc9933",
+          fillOpacity: 1,
+          interactive: false,
+        }).addTo(map);
+      } else {
+        hoverMapMarker.setLatLng([lat, lon]);
+      }
+    }
+
+    function sampleAtKm(dKm) {
+      const clamped = Math.max(0, Math.min(maxDistKm, dKm));
+      let lo = 0, hi = pts.length - 1;
+      while (lo < hi - 1) {
+        const mid = (lo + hi) >> 1;
+        if (pts[mid][0] <= clamped) lo = mid;
+        else hi = mid;
+      }
+      const a = pts[lo], b = pts[hi];
+      const seg = b[0] - a[0];
+      const t = seg > 0 ? (clamped - a[0]) / seg : 0;
+      const ele = a[1] + (b[1] - a[1]) * t;
+      let lat = null, lon = null;
+      if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
+        lat = a[2] + (b[2] - a[2]) * t;
+        lon = a[3] + (b[3] - a[3]) * t;
+      } else if (lineLookup) {
+        const ll = lookupLatLngByFraction(lineLookup, clamped / maxDistKm);
+        if (ll) { lat = ll[0]; lon = ll[1]; }
+      }
+      return { dKm: clamped, ele, lat, lon };
+    }
+
+    const defaultSummary = `Elevation profile: ${Math.round(minE).toLocaleString("en-GB")} m – ${Math.round(maxE).toLocaleString("en-GB")} m`;
+
+    function draw() {
+      const distFactor = unit === "mi" ? 1 / KM_PER_MILE : 1;
+      const maxDistDisp = maxDistKm * distFactor;
+      const xAxis = niceTicks(0, maxDistDisp, 5);
+      const xTicks = xAxis.ticks.filter((v) => v >= 0 && v <= maxDistDisp + 1e-6);
+      if (!xTicks.length || xTicks[0] > 0) xTicks.unshift(0);
+
+      const xForKm = (dKm) => padL + (dKm / maxDistKm) * plotW;
+      const yForEle = (e) => baseY - ((e - yMin) / ySpan) * plotH;
+
+      const coords = pts.map((p) => `${xForKm(p[0]).toFixed(1)},${yForEle(p[1]).toFixed(1)}`);
+      const area = `${padL},${baseY} ` + coords.join(" ") + ` ${(padL + plotW).toFixed(1)},${baseY}`;
+
+      const yGridSvg = yAxis.ticks
+        .map((v) => {
+          const y = yForEle(v).toFixed(1);
+          return (
+            `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>` +
+            `<line x1="${padL - 4}" y1="${y}" x2="${padL}" y2="${y}" stroke="#666" stroke-width="1"/>` +
+            `<text x="${padL - 7}" y="${y}" text-anchor="end" dominant-baseline="middle" fill="#a6a6a6" font-size="10.5">${Math.round(v).toLocaleString("en-GB")}</text>`
+          );
+        })
+        .join("");
+
+      const xGridSvg = xTicks
+        .map((v) => {
+          const x = (padL + (v / maxDistDisp) * plotW).toFixed(1);
+          return (
+            `<line x1="${x}" y1="${baseY}" x2="${x}" y2="${baseY + 4}" stroke="#666" stroke-width="1"/>` +
+            `<text x="${x}" y="${baseY + 15}" text-anchor="middle" fill="#a6a6a6" font-size="10.5">${formatDistTick(v, xAxis.step)}</text>`
+          );
+        })
+        .join("");
+
+      const unitLabel = unit === "mi" ? "Distance (mi)" : "Distance (km)";
+
+      container.innerHTML =
+        `<div class="elevation-header">` +
+          `<span class="elevation-title">${defaultSummary}</span>` +
+          `<span class="elevation-units" role="group" aria-label="Distance units">` +
+            `<button type="button" class="elevation-unit-btn${unit === "mi" ? " active" : ""}" data-unit="mi">mi</button>` +
+            `<button type="button" class="elevation-unit-btn${unit === "km" ? " active" : ""}" data-unit="km">km</button>` +
+          `</span>` +
+        `</div>` +
+        `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
+          yGridSvg +
+          xGridSvg +
+          `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+          `<line x1="${padL}" y1="${baseY}" x2="${padL + plotW}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+          `<text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#a6a6a6" font-size="11" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">Height (m)</text>` +
+          `<text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#a6a6a6" font-size="11">${unitLabel}</text>` +
+          `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
+          `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>` +
+          `<g class="elev-hover" style="display:none;pointer-events:none;">` +
+            `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
+            `<line class="elev-vline" x1="0" y1="0" x2="0" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
+            `<circle class="elev-dot" cx="0" cy="0" r="4.5" fill="#cc9933" stroke="#ffffff" stroke-width="1.8"/>` +
+            `<rect class="elev-ybox" x="21" y="0" width="${padL - 23}" height="17" rx="3" fill="#cc9933"/>` +
+            `<text class="elev-ylabel" x="${21 + (padL - 23) / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>` +
+            `<rect class="elev-xbox" x="0" y="${baseY + 2}" width="54" height="17" rx="3" fill="#cc9933"/>` +
+            `<text class="elev-xlabel" x="0" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700"></text>` +
+          `</g>` +
+          `<rect class="elev-hit" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;"/>` +
+        `</svg>`;
+
+      container.querySelectorAll(".elevation-unit-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.unit;
+          if (next === unit) return;
+          unit = next;
+          try {
+            if (window.localStorage) window.localStorage.setItem("walks-blog-elev-unit", unit);
+          } catch (_) {}
+          draw();
+        });
+      });
+
+      const svg = container.querySelector("svg");
+      const hit = container.querySelector(".elev-hit");
+      const titleEl = container.querySelector(".elevation-title");
+      const hoverG = container.querySelector(".elev-hover");
+      const hline = container.querySelector(".elev-hline");
+      const vline = container.querySelector(".elev-vline");
+      const dot = container.querySelector(".elev-dot");
+      const ybox = container.querySelector(".elev-ybox");
+      const ylabel = container.querySelector(".elev-ylabel");
+      const xbox = container.querySelector(".elev-xbox");
+      const xlabel = container.querySelector(".elev-xlabel");
+
+      function showAtClientX(clientX) {
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width) return;
+        const svgX = ((clientX - rect.left) / rect.width) * W;
+        const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+        const sample = sampleAtKm(frac * maxDistKm);
+        const px = xForKm(sample.dKm);
+        const py = yForEle(sample.ele);
+        const distDisp = sample.dKm * distFactor;
+        const distStr = `${distDisp.toFixed(2)} ${unit}`;
+        const eleStr = `${Math.round(sample.ele).toLocaleString("en-GB")} m`;
+
+        hoverG.style.display = "";
+        hline.setAttribute("y1", py.toFixed(1));
+        hline.setAttribute("x2", px.toFixed(1));
+        hline.setAttribute("y2", py.toFixed(1));
+        vline.setAttribute("x1", px.toFixed(1));
+        vline.setAttribute("y1", py.toFixed(1));
+        vline.setAttribute("x2", px.toFixed(1));
+        dot.setAttribute("cx", px.toFixed(1));
+        dot.setAttribute("cy", py.toFixed(1));
+
+        const yBoxTop = Math.max(2, Math.min(baseY - 17, py - 8.5));
+        ybox.setAttribute("y", yBoxTop.toFixed(1));
+        ylabel.setAttribute("y", (yBoxTop + 8.5).toFixed(1));
+        ylabel.textContent = eleStr;
+
+        const xBoxW = 54;
+        const xBoxLeft = Math.max(padL, Math.min(padL + plotW - xBoxW, px - xBoxW / 2));
+        xbox.setAttribute("x", xBoxLeft.toFixed(1));
+        xlabel.setAttribute("x", (xBoxLeft + xBoxW / 2).toFixed(1));
+        xlabel.textContent = distStr;
+
+        titleEl.innerHTML = `<span class="elevation-readout">${distStr} &middot; ${eleStr}</span>`;
+        updateMapMarker(sample.lat, sample.lon);
+      }
+
+      function hideHover() {
+        hoverG.style.display = "none";
+        titleEl.textContent = defaultSummary;
+        updateMapMarker(null, null);
+      }
+
+      hit.addEventListener("pointermove", (e) => showAtClientX(e.clientX));
+      hit.addEventListener("pointerdown", (e) => showAtClientX(e.clientX));
+      hit.addEventListener("pointerleave", hideHover);
+      hit.addEventListener("pointercancel", hideHover);
+    }
+
+    draw();
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -239,6 +494,7 @@
           if (!gj) return;
           const allBounds = L.latLngBounds([]);
 
+          let trackLines = [];
           if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
             const layer = L.geoJSON(gj, {
               style: { color: "#7c3aed", weight: 2, opacity: 0.28 },
@@ -250,7 +506,7 @@
                 }
               },
             }).addTo(map);
-            const trackLines = extractGeoJsonLines(gj);
+            trackLines = extractGeoJsonLines(gj);
             if (trackLines.length) {
               new ChevronTrackLayer(trackLines, { step: 9, color: "#7c3aed" }).addTo(map);
             }
@@ -350,7 +606,7 @@
           }
           if (props.elevation && el.dataset.elevationId) {
             const chartEl = document.getElementById(el.dataset.elevationId);
-            renderElevation(chartEl, props.elevation);
+            renderElevation(chartEl, props.elevation, map, trackLines);
           }
         })
         .catch(() => {});

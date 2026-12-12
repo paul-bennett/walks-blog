@@ -143,7 +143,7 @@ def _summarize_track_points(pts: List[Tuple[float, float, Optional[float], Optio
                 last_ele = ele
         if i % step == 0 or i == len(pts) - 1:
             if ele is not None:
-                profile.append([round(dist_m / 1000.0, 2), round(ele, 1)])
+                profile.append([round(dist_m / 1000.0, 2), round(ele, 1), round(lat, 5), round(lon, 5)])
 
     coords = simplify_dp([(lon, lat) for lat, lon, _, _ in pts])
     return {
