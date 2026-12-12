@@ -93,6 +93,140 @@
         .replace(/"/g, "&quot;");
     }
 
+    function extractGeoJsonLines(gj) {
+      const lines = [];
+      function pushGeom(g) {
+        if (!g) return;
+        if (g.type === "LineString" && Array.isArray(g.coordinates) && g.coordinates.length >= 2) {
+          lines.push(g.coordinates.map(function (c) { return L.latLng(c[1], c[0]); }));
+        } else if (g.type === "MultiLineString" && Array.isArray(g.coordinates)) {
+          g.coordinates.forEach(function (part) {
+            if (Array.isArray(part) && part.length >= 2) {
+              lines.push(part.map(function (c) { return L.latLng(c[1], c[0]); }));
+            }
+          });
+        }
+      }
+      if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
+        gj.features.forEach(function (f) { pushGeom(f && f.geometry); });
+      } else if (gj.type === "Feature") {
+        pushGeom(gj.geometry);
+      } else {
+        pushGeom(gj);
+      }
+      return lines;
+    }
+
+    const ChevronTrackLayer = L.Layer.extend({
+      initialize: function (lines, options) {
+        this._lines = lines || [];
+        this._step = (options && options.step) || 9;
+        this._color = (options && options.color) || "#7c3aed";
+      },
+      onAdd: function (map) {
+        this._map = map;
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("class", "leaflet-zoom-hide map-chevron-layer");
+        svg.style.position = "absolute";
+        svg.style.pointerEvents = "none";
+
+        const halo = document.createElementNS(ns, "path");
+        halo.setAttribute("fill", "none");
+        halo.setAttribute("stroke", "#ffffff");
+        halo.setAttribute("stroke-width", "3.6");
+        halo.setAttribute("stroke-opacity", "0.7");
+        halo.setAttribute("stroke-linecap", "round");
+        halo.setAttribute("stroke-linejoin", "round");
+
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", this._color);
+        path.setAttribute("stroke-width", "2.1");
+        path.setAttribute("stroke-linecap", "round");
+        path.setAttribute("stroke-linejoin", "round");
+
+        svg.appendChild(halo);
+        svg.appendChild(path);
+        this._svg = svg;
+        this._halo = halo;
+        this._path = path;
+
+        map.getPanes().overlayPane.appendChild(svg);
+        map.on("viewreset zoomend moveend", this._reset, this);
+        this._reset();
+      },
+      onRemove: function (map) {
+        map.off("viewreset zoomend moveend", this._reset, this);
+        if (this._svg && this._svg.parentNode) {
+          this._svg.parentNode.removeChild(this._svg);
+        }
+      },
+      _reset: function () {
+        if (!this._map || !this._svg) return;
+        const map = this._map;
+        const pad = 48;
+        const size = map.getSize();
+        const topLeft = map.containerPointToLayerPoint([-pad, -pad]);
+        const w = size.x + pad * 2;
+        const h = size.y + pad * 2;
+
+        L.DomUtil.setPosition(this._svg, topLeft);
+        this._svg.setAttribute("width", String(w));
+        this._svg.setAttribute("height", String(h));
+        this._svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+        const step = this._step;
+        const parts = [];
+        for (let li = 0; li < this._lines.length; li++) {
+          const line = this._lines[li];
+          if (line.length < 2) continue;
+          let carry = step * 0.5;
+          let prev = map.latLngToLayerPoint(line[0]);
+          let px = prev.x - topLeft.x;
+          let py = prev.y - topLeft.y;
+          for (let i = 1; i < line.length; i++) {
+            const cur = map.latLngToLayerPoint(line[i]);
+            const cx = cur.x - topLeft.x;
+            const cy = cur.y - topLeft.y;
+            const dx = cx - px;
+            const dy = cy - py;
+            const segLen = Math.hypot(dx, dy);
+            if (segLen < 0.01) continue;
+            const ux = dx / segLen;
+            const uy = dy / segLen;
+            const nx = -uy;
+            const ny = ux;
+            let dist = carry;
+            while (dist <= segLen) {
+              const x = px + ux * dist;
+              const y = py + uy * dist;
+              if (x >= -16 && x <= w + 16 && y >= -16 && y <= h + 16) {
+                const tx = x + ux * 2.2;
+                const ty = y + uy * 2.2;
+                const bx = x - ux * 2.2;
+                const by = y - uy * 2.2;
+                const lx = bx + nx * 3.3;
+                const ly = by + ny * 3.3;
+                const rx = bx - nx * 3.3;
+                const ry = by - ny * 3.3;
+                parts.push(
+                  `M${lx.toFixed(1)},${ly.toFixed(1)}L${tx.toFixed(1)},${ty.toFixed(1)}L${rx.toFixed(1)},${ry.toFixed(1)}`
+                );
+              }
+              dist += step;
+            }
+            carry = dist - segLen;
+            px = cx;
+            py = cy;
+          }
+        }
+        const d = parts.join("");
+        this._halo.setAttribute("d", d);
+        this._path.setAttribute("d", d);
+      },
+    });
+
     document.querySelectorAll(".walk-map[data-geojson]").forEach(function (el) {
       const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([54.5, -2.5], 6);
@@ -107,7 +241,7 @@
 
           if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
             const layer = L.geoJSON(gj, {
-              style: { color: "#cc9933", weight: 3.5, opacity: 0.9 },
+              style: { color: "#7c3aed", weight: 2, opacity: 0.28 },
               onEachFeature: function (feature, lyr) {
                 const p = feature.properties || {};
                 if (p.title) {
@@ -116,6 +250,10 @@
                 }
               },
             }).addTo(map);
+            const trackLines = extractGeoJsonLines(gj);
+            if (trackLines.length) {
+              new ChevronTrackLayer(trackLines, { step: 9, color: "#7c3aed" }).addTo(map);
+            }
             if (layer.getBounds().isValid()) {
               allBounds.extend(layer.getBounds());
             }
