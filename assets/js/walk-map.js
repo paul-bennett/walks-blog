@@ -54,6 +54,7 @@
   }
 
   const KM_PER_MILE = 1.609344;
+  const FT_PER_M = 3.28084;
 
   function niceTicks(minVal, maxVal, targetCount) {
     const span = Math.max(1e-6, maxVal - minVal);
@@ -72,6 +73,48 @@
       ticks.push(Number(v.toFixed(6)));
     }
     return { ticks, min: start, max: end, step };
+  }
+
+  function niceTimeTicks(minSec, maxSec, targetCount, isWall) {
+    const span = Math.max(60, maxSec - minSec);
+    const steps = [60, 120, 300, 600, 900, 1200, 1800, 3600, 7200, 10800, 14400, 21600];
+    let step = steps[steps.length - 1];
+    for (let i = 0; i < steps.length; i++) {
+      if (span / steps[i] <= targetCount + 1) {
+        step = steps[i];
+        break;
+      }
+    }
+    const ticks = [];
+    if (isWall) {
+      // Align wall-clock ticks to clean local-time multiples of `step`
+      const d0 = new Date(minSec * 1000);
+      const tzOffsetSec = d0.getTimezoneOffset() * 60;
+      const localMin = minSec - tzOffsetSec;
+      const localMax = maxSec - tzOffsetSec;
+      const firstLocal = Math.ceil(localMin / step) * step;
+      for (let lv = firstLocal; lv <= localMax + 0.5; lv += step) {
+        ticks.push(lv + tzOffsetSec);
+      }
+      if (!ticks.length) ticks.push(minSec, maxSec);
+    } else {
+      for (let v = 0; v <= maxSec + 0.5; v += step) {
+        ticks.push(v);
+      }
+    }
+    return { ticks, step };
+  }
+
+  function formatElapsed(sec) {
+    const s = Math.max(0, Math.round(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return `${h}:${String(m).padStart(2, "0")}`;
+  }
+
+  function formatWallTime(epochSec) {
+    const d = new Date(epochSec * 1000);
+    return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
   }
 
   function formatDistTick(v, step) {
@@ -121,18 +164,29 @@
     const maxDistKm = pts[pts.length - 1][0] || 0.01;
     let minE = Infinity, maxE = -Infinity;
     pts.forEach((p) => { if (p[1] < minE) minE = p[1]; if (p[1] > maxE) maxE = p[1]; });
-    const yAxis = niceTicks(Math.max(0, minE), Math.max(minE + 10, maxE), 4);
-    const yMin = yAxis.min;
-    const ySpan = Math.max(10, yAxis.max - yMin);
 
-    let unit = "mi";
+    // Check if timestamps are present and span > 0 seconds
+    const timedPts = pts.filter((p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4]));
+    const hasTime = timedPts.length >= 2 && timedPts[timedPts.length - 1][4] > timedPts[0][4];
+    const t0 = hasTime ? timedPts[0][4] : 0;
+    const tEnd = hasTime ? timedPts[timedPts.length - 1][4] : 0;
+
+    let yUnit = "m";
+    let xMode = "mi";
     try {
-      const saved = window.localStorage && window.localStorage.getItem("walks-blog-elev-unit");
-      if (saved === "km" || saved === "mi") unit = saved;
+      const savedY = window.localStorage && window.localStorage.getItem("walks-blog-elev-yunit");
+      if (savedY === "m" || savedY === "ft") yUnit = savedY;
+      const savedX = window.localStorage && window.localStorage.getItem("walks-blog-elev-xmode");
+      if (savedX === "mi" || savedX === "km" || savedX === "elapsed" || savedX === "wall") {
+        xMode = savedX;
+      } else {
+        const legacy = window.localStorage && window.localStorage.getItem("walks-blog-elev-unit");
+        if (legacy === "mi" || legacy === "km") xMode = legacy;
+      }
     } catch (_) {}
 
     const W = 640, H = 205;
-    const padL = 68, padR = 18, padT = 14, padB = 42;
+    const padL = 72, padR = 18, padT = 14, padB = 42;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const baseY = padT + plotH;
@@ -150,60 +204,103 @@
         return;
       }
       if (!hoverMapMarker) {
-        hoverMapMarker = L.circleMarker([lat, lon], {
-          radius: 7,
-          color: "#ffffff",
-          weight: 2.5,
-          fillColor: "#cc9933",
-          fillOpacity: 1,
+        hoverMapMarker = L.marker([lat, lon], {
+          icon: L.divIcon({
+            className: "map-elev-hover-dot",
+            html: "",
+            iconSize: [14, 14],
+            iconAnchor: [7, 7],
+          }),
           interactive: false,
+          zIndexOffset: 1000,
         }).addTo(map);
       } else {
         hoverMapMarker.setLatLng([lat, lon]);
       }
     }
 
-    function sampleAtKm(dKm) {
-      const clamped = Math.max(0, Math.min(maxDistKm, dKm));
-      let lo = 0, hi = pts.length - 1;
-      while (lo < hi - 1) {
-        const mid = (lo + hi) >> 1;
-        if (pts[mid][0] <= clamped) lo = mid;
-        else hi = mid;
-      }
-      const a = pts[lo], b = pts[hi];
-      const seg = b[0] - a[0];
-      const t = seg > 0 ? (clamped - a[0]) / seg : 0;
-      const ele = a[1] + (b[1] - a[1]) * t;
-      let lat = null, lon = null;
-      if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
-        lat = a[2] + (b[2] - a[2]) * t;
-        lon = a[3] + (b[3] - a[3]) * t;
-      } else if (lineLookup) {
-        const ll = lookupLatLngByFraction(lineLookup, clamped / maxDistKm);
-        if (ll) { lat = ll[0]; lon = ll[1]; }
-      }
-      return { dKm: clamped, ele, lat, lon };
-    }
-
-    const defaultSummary = `Elevation profile: ${Math.round(minE).toLocaleString("en-GB")} m – ${Math.round(maxE).toLocaleString("en-GB")} m`;
-
     function draw() {
-      const distFactor = unit === "mi" ? 1 / KM_PER_MILE : 1;
-      const maxDistDisp = maxDistKm * distFactor;
-      const xAxis = niceTicks(0, maxDistDisp, 5);
-      const xTicks = xAxis.ticks.filter((v) => v >= 0 && v <= maxDistDisp + 1e-6);
-      if (!xTicks.length || xTicks[0] > 0) xTicks.unshift(0);
+      const activeXMode = !hasTime && (xMode === "elapsed" || xMode === "wall") ? "mi" : xMode;
+      const isTimeMode = activeXMode === "elapsed" || activeXMode === "wall";
+      const activePts = isTimeMode ? timedPts : pts;
 
-      const xForKm = (dKm) => padL + (dKm / maxDistKm) * plotW;
-      const yForEle = (e) => baseY - ((e - yMin) / ySpan) * plotH;
+      const yFactor = yUnit === "ft" ? FT_PER_M : 1;
+      const yAxis = niceTicks(
+        Math.max(0, minE * yFactor),
+        Math.max((minE + 10) * yFactor, maxE * yFactor),
+        4
+      );
+      const yMin = yAxis.min;
+      const ySpan = Math.max(10, yAxis.max - yMin);
 
-      const coords = pts.map((p) => `${xForKm(p[0]).toFixed(1)},${yForEle(p[1]).toFixed(1)}`);
+      const distFactor = activeXMode === "mi" ? 1 / KM_PER_MILE : 1;
+      let xMin, xMax, xTicks, xTickFmt, xAxisLabel;
+      if (activeXMode === "elapsed") {
+        xMin = 0;
+        xMax = Math.max(60, tEnd - t0);
+        const tt = niceTimeTicks(xMin, xMax, 5, false);
+        xTicks = tt.ticks;
+        xTickFmt = (v) => formatElapsed(v);
+        xAxisLabel = "Elapsed time (h:mm)";
+      } else if (activeXMode === "wall") {
+        xMin = t0;
+        xMax = Math.max(t0 + 60, tEnd);
+        const tt = niceTimeTicks(xMin, xMax, 5, true);
+        xTicks = tt.ticks;
+        xTickFmt = (v) => formatWallTime(v);
+        xAxisLabel = "Time of day";
+      } else {
+        xMin = 0;
+        xMax = maxDistKm * distFactor;
+        const xa = niceTicks(0, xMax, 5);
+        xTicks = xa.ticks.filter((v) => v >= 0 && v <= xMax + 1e-6);
+        if (!xTicks.length || xTicks[0] > 0) xTicks.unshift(0);
+        xTickFmt = (v) => formatDistTick(v, xa.step);
+        xAxisLabel = activeXMode === "mi" ? "Distance (mi)" : "Distance (km)";
+      }
+      const xSpan = Math.max(1e-6, xMax - xMin);
+
+      function xValOf(p) {
+        if (activeXMode === "elapsed") return p[4] - t0;
+        if (activeXMode === "wall") return p[4];
+        return p[0] * distFactor;
+      }
+
+      const xForVal = (xv) => padL + ((xv - xMin) / xSpan) * plotW;
+      const yForEleM = (eleM) => baseY - ((eleM * yFactor - yMin) / ySpan) * plotH;
+
+      function sampleAtX(xv) {
+        const clamped = Math.max(xMin, Math.min(xMax, xv));
+        let lo = 0, hi = activePts.length - 1;
+        while (lo < hi - 1) {
+          const mid = (lo + hi) >> 1;
+          if (xValOf(activePts[mid]) <= clamped) lo = mid;
+          else hi = mid;
+        }
+        const a = activePts[lo], b = activePts[hi];
+        const xa = xValOf(a), xb = xValOf(b);
+        const seg = xb - xa;
+        const t = seg > 0 ? (clamped - xa) / seg : 0;
+        const eleM = a[1] + (b[1] - a[1]) * t;
+        const dKm = a[0] + (b[0] - a[0]) * t;
+        const epoch = hasTime && a.length >= 5 && b.length >= 5 ? a[4] + (b[4] - a[4]) * t : null;
+        let lat = null, lon = null;
+        if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
+          lat = a[2] + (b[2] - a[2]) * t;
+          lon = a[3] + (b[3] - a[3]) * t;
+        } else if (lineLookup) {
+          const ll = lookupLatLngByFraction(lineLookup, dKm / maxDistKm);
+          if (ll) { lat = ll[0]; lon = ll[1]; }
+        }
+        return { xVal: clamped, dKm, eleM, epoch, lat, lon };
+      }
+
+      const coords = activePts.map((p) => `${xForVal(xValOf(p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
       const area = `${padL},${baseY} ` + coords.join(" ") + ` ${(padL + plotW).toFixed(1)},${baseY}`;
 
       const yGridSvg = yAxis.ticks
         .map((v) => {
-          const y = yForEle(v).toFixed(1);
+          const y = (baseY - ((v - yMin) / ySpan) * plotH).toFixed(1);
           return (
             `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>` +
             `<line x1="${padL - 4}" y1="${y}" x2="${padL}" y2="${y}" stroke="#666" stroke-width="1"/>` +
@@ -214,52 +311,86 @@
 
       const xGridSvg = xTicks
         .map((v) => {
-          const x = (padL + (v / maxDistDisp) * plotW).toFixed(1);
+          const x = xForVal(v).toFixed(1);
           return (
             `<line x1="${x}" y1="${baseY}" x2="${x}" y2="${baseY + 4}" stroke="#666" stroke-width="1"/>` +
-            `<text x="${x}" y="${baseY + 15}" text-anchor="middle" fill="#a6a6a6" font-size="10.5">${formatDistTick(v, xAxis.step)}</text>`
+            `<text x="${x}" y="${baseY + 15}" text-anchor="middle" fill="#a6a6a6" font-size="10.5">${xTickFmt(v)}</text>`
           );
         })
         .join("");
 
-      const unitLabel = unit === "mi" ? "Distance (mi)" : "Distance (km)";
+      const yAxisLabel = yUnit === "ft" ? "Height (ft)" : "Height (m)";
+      const defaultSummary =
+        `Elevation profile: ${Math.round(minE * yFactor).toLocaleString("en-GB")} ${yUnit} – ` +
+        `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}`;
+
+      const xButtons = [
+        `<button type="button" class="elevation-unit-btn${activeXMode === "mi" ? " active" : ""}" data-xmode="mi">mi</button>`,
+        `<button type="button" class="elevation-unit-btn${activeXMode === "km" ? " active" : ""}" data-xmode="km">km</button>`,
+      ];
+      if (hasTime) {
+        xButtons.push(
+          `<button type="button" class="elevation-unit-btn${activeXMode === "elapsed" ? " active" : ""}" data-xmode="elapsed">Elapsed</button>`,
+          `<button type="button" class="elevation-unit-btn${activeXMode === "wall" ? " active" : ""}" data-xmode="wall">Time</button>`
+        );
+      }
+
+      const yBoxX = 21;
+      const yBoxW = padL - 23;
 
       container.innerHTML =
         `<div class="elevation-header">` +
           `<span class="elevation-title">${defaultSummary}</span>` +
-          `<span class="elevation-units" role="group" aria-label="Distance units">` +
-            `<button type="button" class="elevation-unit-btn${unit === "mi" ? " active" : ""}" data-unit="mi">mi</button>` +
-            `<button type="button" class="elevation-unit-btn${unit === "km" ? " active" : ""}" data-unit="km">km</button>` +
-          `</span>` +
+          `<div class="elevation-controls">` +
+            `<span class="elevation-units" role="group" aria-label="Height units">` +
+              `<button type="button" class="elevation-unit-btn${yUnit === "m" ? " active" : ""}" data-yunit="m">m</button>` +
+              `<button type="button" class="elevation-unit-btn${yUnit === "ft" ? " active" : ""}" data-yunit="ft">ft</button>` +
+            `</span>` +
+            `<span class="elevation-units" role="group" aria-label="Horizontal axis">` +
+              xButtons.join("") +
+            `</span>` +
+          `</div>` +
         `</div>` +
         `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
           yGridSvg +
           xGridSvg +
           `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
           `<line x1="${padL}" y1="${baseY}" x2="${padL + plotW}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
-          `<text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#a6a6a6" font-size="11" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">Height (m)</text>` +
-          `<text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#a6a6a6" font-size="11">${unitLabel}</text>` +
+          `<text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#a6a6a6" font-size="11" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">${yAxisLabel}</text>` +
+          `<text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#a6a6a6" font-size="11">${xAxisLabel}</text>` +
           `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
           `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>` +
           `<g class="elev-hover" style="display:none;pointer-events:none;">` +
             `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
             `<line class="elev-vline" x1="0" y1="0" x2="0" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
             `<circle class="elev-dot" cx="0" cy="0" r="4.5" fill="#cc9933" stroke="#ffffff" stroke-width="1.8"/>` +
-            `<rect class="elev-ybox" x="21" y="0" width="${padL - 23}" height="17" rx="3" fill="#cc9933"/>` +
-            `<text class="elev-ylabel" x="${21 + (padL - 23) / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>` +
+            `<rect class="elev-ybox" x="${yBoxX}" y="0" width="${yBoxW}" height="17" rx="3" fill="#cc9933"/>` +
+            `<text class="elev-ylabel" x="${yBoxX + yBoxW / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>` +
             `<rect class="elev-xbox" x="0" y="${baseY + 2}" width="54" height="17" rx="3" fill="#cc9933"/>` +
             `<text class="elev-xlabel" x="0" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700"></text>` +
           `</g>` +
           `<rect class="elev-hit" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;"/>` +
         `</svg>`;
 
-      container.querySelectorAll(".elevation-unit-btn").forEach((btn) => {
+      container.querySelectorAll(".elevation-unit-btn[data-yunit]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const next = btn.dataset.unit;
-          if (next === unit) return;
-          unit = next;
+          const next = btn.dataset.yunit;
+          if (next === yUnit) return;
+          yUnit = next;
           try {
-            if (window.localStorage) window.localStorage.setItem("walks-blog-elev-unit", unit);
+            if (window.localStorage) window.localStorage.setItem("walks-blog-elev-yunit", yUnit);
+          } catch (_) {}
+          draw();
+        });
+      });
+
+      container.querySelectorAll(".elevation-unit-btn[data-xmode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.xmode;
+          if (next === activeXMode) return;
+          xMode = next;
+          try {
+            if (window.localStorage) window.localStorage.setItem("walks-blog-elev-xmode", xMode);
           } catch (_) {}
           draw();
         });
@@ -282,12 +413,22 @@
         if (!rect.width) return;
         const svgX = ((clientX - rect.left) / rect.width) * W;
         const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
-        const sample = sampleAtKm(frac * maxDistKm);
-        const px = xForKm(sample.dKm);
-        const py = yForEle(sample.ele);
-        const distDisp = sample.dKm * distFactor;
-        const distStr = `${distDisp.toFixed(2)} ${unit}`;
-        const eleStr = `${Math.round(sample.ele).toLocaleString("en-GB")} m`;
+        const sample = sampleAtX(xMin + frac * xSpan);
+        const px = xForVal(sample.xVal);
+        const py = yForEleM(sample.eleM);
+        const eleStr = `${Math.round(sample.eleM * yFactor).toLocaleString("en-GB")} ${yUnit}`;
+
+        let xBadgeStr, headerXStr;
+        if (activeXMode === "elapsed") {
+          xBadgeStr = formatElapsed(sample.xVal);
+          headerXStr = `${xBadgeStr} (${(sample.dKm / KM_PER_MILE).toFixed(2)} mi)`;
+        } else if (activeXMode === "wall") {
+          xBadgeStr = formatWallTime(sample.xVal);
+          headerXStr = `${xBadgeStr} (${(sample.dKm / KM_PER_MILE).toFixed(2)} mi)`;
+        } else {
+          xBadgeStr = `${sample.xVal.toFixed(2)} ${activeXMode}`;
+          headerXStr = xBadgeStr;
+        }
 
         hoverG.style.display = "";
         hline.setAttribute("y1", py.toFixed(1));
@@ -304,13 +445,14 @@
         ylabel.setAttribute("y", (yBoxTop + 8.5).toFixed(1));
         ylabel.textContent = eleStr;
 
-        const xBoxW = 54;
+        const xBoxW = isTimeMode ? 44 : 54;
+        xbox.setAttribute("width", String(xBoxW));
         const xBoxLeft = Math.max(padL, Math.min(padL + plotW - xBoxW, px - xBoxW / 2));
         xbox.setAttribute("x", xBoxLeft.toFixed(1));
         xlabel.setAttribute("x", (xBoxLeft + xBoxW / 2).toFixed(1));
-        xlabel.textContent = distStr;
+        xlabel.textContent = xBadgeStr;
 
-        titleEl.innerHTML = `<span class="elevation-readout">${distStr} &middot; ${eleStr}</span>`;
+        titleEl.innerHTML = `<span class="elevation-readout">${headerXStr} &middot; ${eleStr}</span>`;
         updateMapMarker(sample.lat, sample.lon);
       }
 
