@@ -17,7 +17,7 @@
       This page is only built on staging.
     </p>
     {{ if or (gt $photoCount 0) (gt (len $zones) 0) }}
-    <div class="walk-map" style="height:600px;" data-photo-map="{{ partial "rel-root.html" . }}generated/all_photos.json" data-root="{{ partial "rel-root.html" . }}"></div>
+    <div class="walk-map" data-photo-map="{{ partial "rel-root.html" . }}generated/all_photos.json" data-root="{{ partial "rel-root.html" . }}"></div>
     {{ else }}
     <p>No geotagged photographs or exclusion zones found.</p>
     {{ end }}
