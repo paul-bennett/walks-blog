@@ -825,32 +825,55 @@ def main():
         ps = slugify(np)
         return ps, name
 
-    # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`)
-    # or completed walks (`completed: true`).
+    # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`),
+    # completed walks (`completed: true`), and map track colours (`color` / `color_priority`).
+    DEFAULT_TRACK_COLOR = "#7c3aed"
     tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
     completed_slugs = set()
+    cat_colors: Dict[str, Tuple[str, int]] = {}  # slug -> (color, priority)
 
     def _collect_walk_flags(
         nodes,
         inherited_chained: bool = False,
         inherited_completed: bool = False,
+        inherited_color: Optional[str] = None,
+        inherited_priority: int = 0,
     ):
         for n in nodes or []:
             val_chained = n["chained"] if "chained" in n else inherited_chained
             val_completed = n["completed"] if "completed" in n else inherited_completed
+            val_color = str(n["color"]).strip() if n.get("color") else inherited_color
+            val_priority = int(n["color_priority"]) if "color_priority" in n and n["color_priority"] is not None else inherited_priority
+            slug = slugify(n["name"])
+            if val_color:
+                cat_colors[slug] = (val_color, val_priority)
             children = n.get("children") or []
             if children:
-                _collect_walk_flags(children, val_chained, val_completed)
+                _collect_walk_flags(children, val_chained, val_completed, val_color, val_priority)
             else:
-                slug = slugify(n["name"])
                 if val_chained:
                     chained_slugs.add(slug)
                 if val_completed:
                     completed_slugs.add(slug)
 
-    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False)
+    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False, None, 0)
+
+    def resolve_track_color(fm: Dict, post_cats: List[str]) -> str:
+        override = fm.get("map_color") or fm.get("track_color") or fm.get("color")
+        if override and str(override).strip():
+            return str(override).strip()
+        best_color = None
+        best_prio = None
+        for c in post_cats or []:
+            entry = cat_colors.get(slugify(c))
+            if entry:
+                col, prio = entry
+                if best_prio is None or prio > best_prio:
+                    best_color = col
+                    best_prio = prio
+        return best_color or DEFAULT_TRACK_COLOR
 
     theme_root = Path(__file__).resolve().parent.parent
     hugo_cfg_path = root / "hugo.toml"
@@ -1003,6 +1026,7 @@ def main():
 
         post_cats = fm.get("categories") or []
         strip_loc = bool(fm.get("strip_location", False))
+        track_color = resolve_track_color(fm, post_cats)
 
         # Check for GPX or Garmin FIT tracks in page bundle (prefer GPX if both formats exist)
         gpx_files = sorted(
@@ -1116,7 +1140,13 @@ def main():
                     all_route_features.append(
                         {
                             "type": "Feature",
-                            "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
+                            "properties": {
+                                "title": title,
+                                "url": url,
+                                "date": date_ymd,
+                                "categories": post_cats,
+                                "color": track_color,
+                            },
                             "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                         }
                     )
@@ -1193,7 +1223,13 @@ def main():
                     all_route_features.append(
                         {
                             "type": "Feature",
-                            "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
+                            "properties": {
+                                "title": title,
+                                "url": url,
+                                "date": date_ymd,
+                                "categories": post_cats,
+                                "color": track_color,
+                            },
                             "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                         }
                     )
@@ -1405,6 +1441,7 @@ def main():
                 "leg_count": leg_count,
                 "hills": hills,
                 "gpx": gpx_rel,
+                "track_color": track_color,
                 "coords": pub_gpx_data["coords"] if (not strip_loc and pub_gpx_data) else None,
                 "coord_segments": pub_gpx_data["coord_segments"] if (not strip_loc and pub_gpx_data) else None,
                 "photos": photo_markers,
@@ -1592,6 +1629,7 @@ def main():
                         "descent_m": p["descent_m"],
                         "elevation": p["elevation"],
                         "gpx": p["clean_gpx_name"],
+                        "color": p["track_color"],
                     }
                 )
                 if p.get("elevation_segments"):
@@ -1750,7 +1788,7 @@ def main():
                 walk_features.append(
                     {
                         "type": "Feature",
-                        "properties": {"title": s["title"], "url": s["url"], "stage": idx},
+                        "properties": {"title": s["title"], "url": s["url"], "stage": idx, "color": s["track_color"]},
                         "geometry": track_geometry(s["coord_segments"]),
                     }
                 )

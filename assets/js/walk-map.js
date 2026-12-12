@@ -1139,35 +1139,67 @@
         .replace(/"/g, "&quot;");
     }
 
+    const DEFAULT_TRACK_COLOR = "#7c3aed";
+
     function extractGeoJsonLines(gj) {
-      const lines = [];
-      function pushGeom(g) {
+      const tracks = [];
+      function pushGeom(g, color) {
         if (!g) return;
+        const col = color || DEFAULT_TRACK_COLOR;
         if (g.type === "LineString" && Array.isArray(g.coordinates) && g.coordinates.length >= 2) {
-          lines.push(g.coordinates.map(function (c) { return L.latLng(c[1], c[0]); }));
+          const latLngs = g.coordinates.map(function (c) { return L.latLng(c[1], c[0]); });
+          tracks.push({ latLngs, color: col, bounds: L.latLngBounds(latLngs) });
         } else if (g.type === "MultiLineString" && Array.isArray(g.coordinates)) {
           g.coordinates.forEach(function (part) {
             if (Array.isArray(part) && part.length >= 2) {
-              lines.push(part.map(function (c) { return L.latLng(c[1], c[0]); }));
+              const latLngs = part.map(function (c) { return L.latLng(c[1], c[0]); });
+              tracks.push({ latLngs, color: col, bounds: L.latLngBounds(latLngs) });
             }
           });
         }
       }
       if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
-        gj.features.forEach(function (f) { pushGeom(f && f.geometry); });
+        gj.features.forEach(function (f) {
+          const col = f && f.properties && f.properties.color ? f.properties.color : DEFAULT_TRACK_COLOR;
+          pushGeom(f && f.geometry, col);
+        });
       } else if (gj.type === "Feature") {
-        pushGeom(gj.geometry);
+        const col = gj.properties && gj.properties.color ? gj.properties.color : DEFAULT_TRACK_COLOR;
+        pushGeom(gj.geometry, col);
       } else {
-        pushGeom(gj);
+        pushGeom(gj, DEFAULT_TRACK_COLOR);
       }
-      return lines;
+      return tracks;
+    }
+
+    // Smoothly blend from solid line (0) when viewport >= 22 km wide to full chevrons (1) when <= 9 km wide
+    function computeChevronBlend(map) {
+      const b = map.getBounds();
+      if (!b || !b.isValid()) return 0;
+      const lat = map.getCenter().lat;
+      const widthKm = L.latLng(lat, b.getWest()).distanceTo(L.latLng(lat, b.getEast())) / 1000;
+      const HI_KM = 22.0;
+      const LO_KM = 9.0;
+      if (widthKm >= HI_KM) return 0;
+      if (widthKm <= LO_KM) return 1;
+      const t = (Math.log(HI_KM) - Math.log(widthKm)) / (Math.log(HI_KM) - Math.log(LO_KM));
+      return t * t * (3 - 2 * t); // smoothstep
     }
 
     const ChevronTrackLayer = L.Layer.extend({
-      initialize: function (lines, options) {
-        this._lines = lines || [];
+      initialize: function (tracks, options) {
+        this._tracks = tracks || [];
         this._step = (options && options.step) || 9;
-        this._color = (options && options.color) || "#7c3aed";
+        this._baseLayer = (options && options.baseLayer) || null;
+        this._colorPaths = new Map();
+      },
+      setTracks: function (tracks) {
+        this._tracks = tracks || [];
+        this._reset();
+      },
+      setBaseLayer: function (baseLayer) {
+        this._baseLayer = baseLayer || null;
+        this._reset();
       },
       onAdd: function (map) {
         this._map = map;
@@ -1176,27 +1208,24 @@
         svg.setAttribute("class", "leaflet-zoom-hide map-chevron-layer");
         svg.style.position = "absolute";
         svg.style.pointerEvents = "none";
+        svg.style.transition = "opacity 180ms ease";
 
         const halo = document.createElementNS(ns, "path");
         halo.setAttribute("fill", "none");
         halo.setAttribute("stroke", "#ffffff");
         halo.setAttribute("stroke-width", "3.6");
-        halo.setAttribute("stroke-opacity", "0.7");
+        halo.setAttribute("stroke-opacity", "0.72");
         halo.setAttribute("stroke-linecap", "round");
         halo.setAttribute("stroke-linejoin", "round");
 
-        const path = document.createElementNS(ns, "path");
-        path.setAttribute("fill", "none");
-        path.setAttribute("stroke", this._color);
-        path.setAttribute("stroke-width", "2.1");
-        path.setAttribute("stroke-linecap", "round");
-        path.setAttribute("stroke-linejoin", "round");
+        const colorGroup = document.createElementNS(ns, "g");
 
         svg.appendChild(halo);
-        svg.appendChild(path);
+        svg.appendChild(colorGroup);
         this._svg = svg;
         this._halo = halo;
-        this._path = path;
+        this._colorGroup = colorGroup;
+        this._colorPaths = new Map();
 
         map.getPanes().overlayPane.appendChild(svg);
         map.on("viewreset zoomend moveend", this._reset, this);
@@ -1208,9 +1237,31 @@
           this._svg.parentNode.removeChild(this._svg);
         }
       },
+      _updateBaseStyle: function (blend) {
+        if (!this._baseLayer || typeof this._baseLayer.setStyle !== "function") return;
+        const lineOpacity = 0.88 - 0.63 * blend;
+        const lineWeight = 3.0 - 1.0 * blend;
+        this._baseLayer.setStyle(function (feature) {
+          const col =
+            feature && feature.properties && feature.properties.color
+              ? feature.properties.color
+              : DEFAULT_TRACK_COLOR;
+          return { color: col, weight: lineWeight, opacity: lineOpacity };
+        });
+      },
       _reset: function () {
         if (!this._map || !this._svg) return;
         const map = this._map;
+        const blend = computeChevronBlend(map);
+        this._updateBaseStyle(blend);
+
+        if (blend <= 0.01) {
+          this._svg.style.opacity = "0";
+          this._halo.setAttribute("d", "");
+          this._colorPaths.forEach(function (p) { p.setAttribute("d", ""); });
+          return;
+        }
+
         const pad = 48;
         const size = map.getSize();
         const topLeft = map.containerPointToLayerPoint([-pad, -pad]);
@@ -1221,12 +1272,30 @@
         this._svg.setAttribute("width", String(w));
         this._svg.setAttribute("height", String(h));
         this._svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+        this._svg.style.opacity = blend.toFixed(3);
+        this._halo.setAttribute("stroke-opacity", (0.72 * blend).toFixed(3));
 
+        const viewBounds = map.getBounds().pad(0.15);
         const step = this._step;
-        const parts = [];
-        for (let li = 0; li < this._lines.length; li++) {
-          const line = this._lines[li];
-          if (line.length < 2) continue;
+        const wingScale = 0.55 + 0.45 * blend;
+        const tipOffset = 2.2 * wingScale;
+        const wingOffset = 3.3 * wingScale;
+
+        const allHaloParts = [];
+        const partsByColor = new Map();
+
+        for (let li = 0; li < this._tracks.length; li++) {
+          const tr = this._tracks[li];
+          const line = tr.latLngs;
+          if (!line || line.length < 2) continue;
+          if (tr.bounds && !viewBounds.intersects(tr.bounds)) continue;
+          const col = tr.color || DEFAULT_TRACK_COLOR;
+          let colParts = partsByColor.get(col);
+          if (!colParts) {
+            colParts = [];
+            partsByColor.set(col, colParts);
+          }
+
           let carry = step * 0.5;
           let prev = map.latLngToLayerPoint(line[0]);
           let px = prev.x - topLeft.x;
@@ -1248,17 +1317,17 @@
               const x = px + ux * dist;
               const y = py + uy * dist;
               if (x >= -16 && x <= w + 16 && y >= -16 && y <= h + 16) {
-                const tx = x + ux * 2.2;
-                const ty = y + uy * 2.2;
-                const bx = x - ux * 2.2;
-                const by = y - uy * 2.2;
-                const lx = bx + nx * 3.3;
-                const ly = by + ny * 3.3;
-                const rx = bx - nx * 3.3;
-                const ry = by - ny * 3.3;
-                parts.push(
-                  `M${lx.toFixed(1)},${ly.toFixed(1)}L${tx.toFixed(1)},${ty.toFixed(1)}L${rx.toFixed(1)},${ry.toFixed(1)}`
-                );
+                const tx = x + ux * tipOffset;
+                const ty = y + uy * tipOffset;
+                const bx = x - ux * tipOffset;
+                const by = y - uy * tipOffset;
+                const lx = bx + nx * wingOffset;
+                const ly = by + ny * wingOffset;
+                const rx = bx - nx * wingOffset;
+                const ry = by - ny * wingOffset;
+                const seg = `M${lx.toFixed(1)},${ly.toFixed(1)}L${tx.toFixed(1)},${ty.toFixed(1)}L${rx.toFixed(1)},${ry.toFixed(1)}`;
+                allHaloParts.push(seg);
+                colParts.push(seg);
               }
               dist += step;
             }
@@ -1267,9 +1336,29 @@
             py = cy;
           }
         }
-        const d = parts.join("");
-        this._halo.setAttribute("d", d);
-        this._path.setAttribute("d", d);
+
+        this._halo.setAttribute("d", allHaloParts.join(""));
+
+        const ns = "http://www.w3.org/2000/svg";
+        const seenColors = new Set();
+        partsByColor.forEach((parts, col) => {
+          seenColors.add(col);
+          let pEl = this._colorPaths.get(col);
+          if (!pEl) {
+            pEl = document.createElementNS(ns, "path");
+            pEl.setAttribute("fill", "none");
+            pEl.setAttribute("stroke", col);
+            pEl.setAttribute("stroke-width", "2.1");
+            pEl.setAttribute("stroke-linecap", "round");
+            pEl.setAttribute("stroke-linejoin", "round");
+            this._colorGroup.appendChild(pEl);
+            this._colorPaths.set(col, pEl);
+          }
+          pEl.setAttribute("d", parts.join(""));
+        });
+        this._colorPaths.forEach((pEl, col) => {
+          if (!seenColors.has(col)) pEl.setAttribute("d", "");
+        });
       },
     });
 
@@ -1285,11 +1374,13 @@
           if (!gj) return;
           const allBounds = L.latLngBounds([]);
 
-          let trackLines = [];
-          const useChevrons = el.dataset.trackStyle !== "solid" && gj.type !== "FeatureCollection";
-          const lineStyle = useChevrons
-            ? { color: "#7c3aed", weight: 2, opacity: 0.28 }
-            : { color: "#7c3aed", weight: 3, opacity: 0.85 };
+          const featureStyle = function (feature) {
+            const col =
+              feature && feature.properties && feature.properties.color
+                ? feature.properties.color
+                : DEFAULT_TRACK_COLOR;
+            return { color: col, weight: 3, opacity: 0.88 };
+          };
           const bindFeaturePopup = function (feature, lyr) {
             const p = feature.properties || {};
             if (p.title) {
@@ -1301,15 +1392,18 @@
             }
           };
 
+          let trackLines = [];
           let routeLayer = null;
+          let chevronLayer = null;
           if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
             routeLayer = L.geoJSON(gj, {
-              style: lineStyle,
+              style: featureStyle,
               onEachFeature: bindFeaturePopup,
             }).addTo(map);
-            trackLines = extractGeoJsonLines(gj);
-            if (useChevrons && trackLines.length) {
-              new ChevronTrackLayer(trackLines, { step: 9, color: "#7c3aed" }).addTo(map);
+            const trackItems = extractGeoJsonLines(gj);
+            trackLines = trackItems.map(function (t) { return t.latLngs; });
+            if (trackItems.length) {
+              chevronLayer = new ChevronTrackLayer(trackItems, { step: 9, baseLayer: routeLayer }).addTo(map);
             }
             if (routeLayer.getBounds().isValid()) {
               allBounds.extend(routeLayer.getBounds());
@@ -1338,11 +1432,16 @@
                         const d = f && f.properties && f.properties.date ? String(f.properties.date) : "";
                         return selectedYears.has(d.slice(0, 4));
                       });
+                  const filteredFc = { type: "FeatureCollection", features: filtered };
                   if (routeLayer) map.removeLayer(routeLayer);
-                  routeLayer = L.geoJSON(
-                    { type: "FeatureCollection", features: filtered },
-                    { style: lineStyle, onEachFeature: bindFeaturePopup }
-                  ).addTo(map);
+                  routeLayer = L.geoJSON(filteredFc, {
+                    style: featureStyle,
+                    onEachFeature: bindFeaturePopup,
+                  }).addTo(map);
+                  if (chevronLayer) {
+                    chevronLayer.setBaseLayer(routeLayer);
+                    chevronLayer.setTracks(extractGeoJsonLines(filteredFc));
+                  }
                   if (routeLayer.getBounds().isValid()) {
                     map.fitBounds(routeLayer.getBounds(), { padding: [24, 24], maxZoom: 15 });
                   }
