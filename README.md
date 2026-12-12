@@ -115,6 +115,9 @@ hugo server
 # Or staging preview (includes drafts, future posts, and Maintenance sidebar)
 python3 themes/walks-blog/tools/prebuild.py --staging
 hugo server --config hugo.toml,config/staging/hugo.toml
+
+# Force re-parsing all GPX/FIT tracks (bypassing timestamp-based route cache)
+python3 themes/walks-blog/tools/prebuild.py --rebuild-routes
 ```
 
 ### 5. Build for production
