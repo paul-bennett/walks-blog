@@ -1,0 +1,46 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $items := $m.dobih_near_misses | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Walk posts whose GPX/FIT track passed 25–100&nbsp;m from a DoBIH summit (or within 25&nbsp;m with an
+      elevation difference exceeding 30&nbsp;m). Add the DoBIH ID to <code>hills: [&lt;id&gt;]</code> in front
+      matter to claim a summit, or set <code>hills_reviewed: true</code> to dismiss remaining near misses on a
+      post. This page is only built on staging.
+    </p>
+    {{ if $items }}
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Hill</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num">DoBIH ID</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num">Distance</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Reason</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .post_url | relURL }}">{{ .post_title }}</a></td>
+          <td>
+            <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ .hill_id }}" target="_blank" rel="noopener">{{ .hill_name }}</a>
+            <span style="color:var(--text-muted);font-size:0.85em;white-space:nowrap;">({{ .metres }}&nbsp;m{{ with .classes }}, {{ delimit . ", " }}{{ end }})</span>
+          </td>
+          <td data-sort="{{ .hill_id }}"><code>{{ .hill_id }}</code></td>
+          <td data-sort="{{ .dist_m }}" style="white-space:nowrap;">{{ .dist_m }}&nbsp;m</td>
+          <td>{{ .details }}</td>
+          <td><code>content/{{ .rel_path }}/index.md</code></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>No DoBIH near misses to review.</p>
+    {{ end }}
+  </div>
+{{ end }}
