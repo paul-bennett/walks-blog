@@ -568,18 +568,18 @@
         updateMapMarker(null, null);
       }
 
-      // Map -> elevation profile hover: find all distinct passes near the cursor (handles there-and-back walks)
+      // Map -> elevation profile hover: find all distinct local-minimum passes near the cursor (handles there-and-back walks)
       const hasGeo = activePts.some((p) => p.length >= 4 && p[2] != null && p[3] != null);
       onMapHover = function (cursorPt) {
         if (!hasGeo || !map) return;
         const ENTER_PX = 20;
-        const EXIT_PX = 34;
-        const MIN_SEP_X = xSpan * 0.025;
+        const PROMINENCE_PX = 5;
+        const MIN_SEP_X = xSpan * 0.015;
         const cx = cursorPt.x, cy = cursorPt.y;
 
         const passes = [];
-        let inPass = false;
-        let bestInPass = null;
+        let curMin = null;
+        let peakSinceMin = 0;
 
         let prevPt = null;
         let prevIdx = -1;
@@ -602,30 +602,39 @@
             const projY = prevPt.y + t * dy;
             const distPx = Math.hypot(cx - projX, cy - projY);
 
-            if (distPx <= ENTER_PX) {
-              if (!inPass) {
-                inPass = true;
-                bestInPass = { distPx, a: activePts[prevIdx], b: p, t };
-              } else if (distPx < bestInPass.distPx) {
-                bestInPass = { distPx, a: activePts[prevIdx], b: p, t };
+            if (curMin === null) {
+              if (distPx <= ENTER_PX) {
+                curMin = { distPx, a: activePts[prevIdx], b: p, t };
+                peakSinceMin = distPx;
               }
-            } else if (inPass && distPx > EXIT_PX) {
-              passes.push(bestInPass);
-              inPass = false;
-              bestInPass = null;
+            } else {
+              if (distPx > peakSinceMin) peakSinceMin = distPx;
+              const rise = peakSinceMin - curMin.distPx;
+              if (distPx < curMin.distPx && rise < PROMINENCE_PX) {
+                curMin = { distPx, a: activePts[prevIdx], b: p, t };
+                peakSinceMin = distPx;
+              } else if (rise >= PROMINENCE_PX && distPx <= ENTER_PX && distPx < peakSinceMin) {
+                passes.push(curMin);
+                curMin = { distPx, a: activePts[prevIdx], b: p, t };
+                peakSinceMin = distPx;
+              } else if (distPx > ENTER_PX + PROMINENCE_PX) {
+                passes.push(curMin);
+                curMin = null;
+                peakSinceMin = 0;
+              }
             }
           }
           prevPt = curPt;
           prevIdx = i;
         }
-        if (inPass && bestInPass) passes.push(bestInPass);
+        if (curMin !== null) passes.push(curMin);
 
         if (!passes.length) {
           hideHover();
           return;
         }
 
-        // Convert to samples and merge any passes that are too close along the X axis (e.g. tight hairpins)
+        // Convert to samples and merge any passes that are too close along the X axis
         const rawSamples = passes.map((ps) => ({
           distPx: ps.distPx,
           sample: interpolateBetween(ps.a, ps.b, ps.t),
@@ -645,8 +654,11 @@
         for (let i = 1; i < merged.length; i++) {
           if (merged[i].distPx < closest.distPx) closest = merged[i];
         }
+        // Keep only passes that are genuinely near the cursor relative to the closest pass
+        const maxKeepDist = Math.max(closest.distPx + 8, 12);
+        const filtered = merged.filter((m) => m.distPx <= maxKeepDist);
         showSamples(
-          merged.map((m) => m.sample),
+          filtered.map((m) => m.sample),
           closest.sample
         );
       };
