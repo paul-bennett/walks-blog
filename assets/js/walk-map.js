@@ -255,7 +255,7 @@
 
       const yFactor = yUnit === "ft" ? FT_PER_M : 1;
       const yAxis = niceTicks(
-        Math.max(0, minE * yFactor),
+        minE * yFactor,
         Math.max((minE + 10) * yFactor, maxE * yFactor),
         4
       );
@@ -369,8 +369,12 @@
       const yGridSvg = yAxis.ticks
         .map((v) => {
           const y = (baseY - ((v - yMin) / ySpan) * plotH).toFixed(1);
+          const isZero = Math.abs(v) < 1e-6;
+          const gridLine = isZero
+            ? `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#666" stroke-width="1.2"/>`
+            : `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>`;
           return (
-            `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>` +
+            gridLine +
             `<line x1="${padL - 4}" y1="${y}" x2="${padL}" y2="${y}" stroke="#666" stroke-width="1"/>` +
             `<text x="${padL - 7}" y="${y}" text-anchor="end" dominant-baseline="middle" fill="#a6a6a6" font-size="10.5">${Math.round(v).toLocaleString("en-GB")}</text>`
           );
@@ -383,7 +387,12 @@
           tAxis.ticks
             .map((v) => {
               const y = (baseY - ((v - tMin) / tSpan) * plotH).toFixed(1);
+              const isZero = Math.abs(v) < 1e-6 && tMin < 0 && tAxis.max > 0;
+              const zeroLine = isZero
+                ? `<line x1="${padL}" y1="${y}" x2="${rightX}" y2="${y}" stroke="#a78bfa" stroke-opacity="0.55" stroke-width="1.2"/>`
+                : "";
               return (
+                zeroLine +
                 `<line x1="${rightX}" y1="${y}" x2="${rightX + 4}" y2="${y}" stroke="#a78bfa" stroke-width="1"/>` +
                 `<text x="${rightX + 7}" y="${y}" text-anchor="start" dominant-baseline="middle" fill="#c4b5fd" font-size="10.5">${Math.round(v)}</text>`
               );
