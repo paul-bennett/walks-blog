@@ -477,18 +477,29 @@
         return centers;
       }
 
+      function formatXVal(xv) {
+        if (activeXMode === "elapsed") return formatElapsed(xv);
+        if (activeXMode === "wall") return formatWallTime(xv);
+        return `${xv.toFixed(2)} ${activeXMode}`;
+      }
+
       function showSamples(samples, mapPointSample) {
         if (!samples || !samples.length) {
           hideHover();
           return;
         }
         const primary = samples[0];
-        const px = xForVal(primary.xVal);
         const py = yForEleM(primary.eleM);
         const eleStr = `${Math.round(primary.eleM * yFactor).toLocaleString("en-GB")} ${yUnit}`;
-        const primaryXStr = formatXBadge(primary);
 
-        const xBoxW = isTimeMode ? 44 : 54;
+        const hasSpanFor = (s) =>
+          s.xStart != null && s.xEnd != null && xForVal(s.xEnd) - xForVal(s.xStart) >= 6;
+        const labelFor = (s) =>
+          hasSpanFor(s) ? `${formatXVal(s.xStart)}–${formatXVal(s.xEnd)}` : formatXVal(s.xVal);
+
+        const xLabels = samples.map(labelFor);
+        const anySpan = samples.some(hasSpanFor);
+        const xBoxW = anySpan ? 78 : isTimeMode ? 44 : 54;
         const xGap = 4;
         const targets = samples.map((s) => xForVal(s.xVal));
         const boxCenters = layoutNonOverlappingCenters(
@@ -499,15 +510,38 @@
           padL + plotW - xBoxW / 2
         );
 
+        const extraSvg = [];
+        const primarySpan = hasSpanFor(primary);
+        const px = targets[0];
+
         hoverG.style.display = "";
-        hline.setAttribute("y1", py.toFixed(1));
-        hline.setAttribute("x2", px.toFixed(1));
-        hline.setAttribute("y2", py.toFixed(1));
-        vline.setAttribute("x1", px.toFixed(1));
-        vline.setAttribute("y1", py.toFixed(1));
-        vline.setAttribute("x2", px.toFixed(1));
-        dot.setAttribute("cx", px.toFixed(1));
-        dot.setAttribute("cy", py.toFixed(1));
+        if (primarySpan) {
+          const sx1 = xForVal(primary.xStart);
+          const sx2 = xForVal(primary.xEnd);
+          hline.setAttribute("y1", py.toFixed(1));
+          hline.setAttribute("x2", sx1.toFixed(1));
+          hline.setAttribute("y2", py.toFixed(1));
+          vline.style.display = "none";
+          dot.style.display = "none";
+          extraSvg.push(
+            `<rect x="${sx1.toFixed(1)}" y="${py.toFixed(1)}" width="${(sx2 - sx1).toFixed(1)}" height="${Math.max(0, baseY - py).toFixed(1)}" fill="rgba(204,153,51,0.26)"/>`,
+            `<line x1="${sx1.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx1.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+            `<line x1="${sx2.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+            `<line x1="${sx1.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>`,
+            `<line x1="${sx1.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#cc9933" stroke-width="1.5" stroke-linecap="round"/>`
+          );
+        } else {
+          vline.style.display = "";
+          dot.style.display = "";
+          hline.setAttribute("y1", py.toFixed(1));
+          hline.setAttribute("x2", px.toFixed(1));
+          hline.setAttribute("y2", py.toFixed(1));
+          vline.setAttribute("x1", px.toFixed(1));
+          vline.setAttribute("y1", py.toFixed(1));
+          vline.setAttribute("x2", px.toFixed(1));
+          dot.setAttribute("cx", px.toFixed(1));
+          dot.setAttribute("cy", py.toFixed(1));
+        }
 
         const yBoxTop = Math.max(2, Math.min(baseY - 17, py - 8.5));
         ybox.setAttribute("y", yBoxTop.toFixed(1));
@@ -518,21 +552,32 @@
         xbox.setAttribute("width", String(xBoxW));
         xbox.setAttribute("x", xBoxLeft.toFixed(1));
         xlabel.setAttribute("x", boxCenters[0].toFixed(1));
-        xlabel.textContent = primaryXStr;
+        xlabel.textContent = xLabels[0];
 
-        const extraSvg = [];
-        const xLabels = [primaryXStr];
         for (let i = 1; i < samples.length; i++) {
           const s = samples[i];
           const sx = targets[i];
           const sy = yForEleM(s.eleM);
-          const sXStr = formatXBadge(s);
+          const sXStr = xLabels[i];
           const sCenter = boxCenters[i];
           const sBoxLeft = sCenter - xBoxW / 2;
-          xLabels.push(sXStr);
+          if (hasSpanFor(s)) {
+            const sx1 = xForVal(s.xStart);
+            const sx2 = xForVal(s.xEnd);
+            extraSvg.push(
+              `<rect x="${sx1.toFixed(1)}" y="${sy.toFixed(1)}" width="${(sx2 - sx1).toFixed(1)}" height="${Math.max(0, baseY - sy).toFixed(1)}" fill="rgba(167,139,250,0.24)"/>`,
+              `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx1.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+              `<line x1="${sx2.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+              `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${sy.toFixed(1)}" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>`,
+              `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${sy.toFixed(1)}" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>`
+            );
+          } else {
+            extraSvg.push(
+              `<line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+              `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#a78bfa" stroke="#ffffff" stroke-width="1.8"/>`
+            );
+          }
           extraSvg.push(
-            `<line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${baseY}" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>`,
-            `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#a78bfa" stroke="#ffffff" stroke-width="1.8"/>`,
             `<rect x="${sBoxLeft.toFixed(1)}" y="${baseY + 2}" width="${xBoxW}" height="17" rx="3" fill="#a78bfa"/>`,
             `<text x="${sCenter.toFixed(1)}" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700">${sXStr}</text>`
           );
@@ -542,8 +587,8 @@
         let headerXStr;
         if (samples.length === 1) {
           headerXStr = isTimeMode
-            ? `${primaryXStr} (${(primary.dKm / KM_PER_MILE).toFixed(2)} mi)`
-            : primaryXStr;
+            ? `${xLabels[0]} (${(primary.dKm / KM_PER_MILE).toFixed(2)} mi)`
+            : xLabels[0];
         } else {
           headerXStr = xLabels.join(" &amp; ");
         }
@@ -604,18 +649,18 @@
 
             if (curMin === null) {
               if (distPx <= ENTER_PX) {
-                curMin = { distPx, a: activePts[prevIdx], b: p, t };
+                curMin = { distPx, idx: prevIdx, a: activePts[prevIdx], b: p, t };
                 peakSinceMin = distPx;
               }
             } else {
               if (distPx > peakSinceMin) peakSinceMin = distPx;
               const rise = peakSinceMin - curMin.distPx;
               if (distPx < curMin.distPx && rise < PROMINENCE_PX) {
-                curMin = { distPx, a: activePts[prevIdx], b: p, t };
+                curMin = { distPx, idx: prevIdx, a: activePts[prevIdx], b: p, t };
                 peakSinceMin = distPx;
               } else if (rise >= PROMINENCE_PX && distPx <= ENTER_PX && distPx < peakSinceMin) {
                 passes.push(curMin);
-                curMin = { distPx, a: activePts[prevIdx], b: p, t };
+                curMin = { distPx, idx: prevIdx, a: activePts[prevIdx], b: p, t };
                 peakSinceMin = distPx;
               } else if (distPx > ENTER_PX + PROMINENCE_PX) {
                 passes.push(curMin);
@@ -634,16 +679,46 @@
           return;
         }
 
-        // Convert to samples and merge any passes that are too close along the X axis
-        const rawSamples = passes.map((ps) => ({
-          distPx: ps.distPx,
-          sample: interpolateBetween(ps.a, ps.b, ps.t),
-        }));
+        // Convert to samples and expand stationary dwells in time mode into stable shaded spans
+        const rawSamples = passes.map((ps) => {
+          const sample = interpolateBetween(ps.a, ps.b, ps.t);
+          if (isTimeMode && sample.lat != null && sample.lon != null) {
+            const DWELL_M = 35;
+            const anchor = L.latLng(sample.lat, sample.lon);
+            let lo = ps.idx;
+            while (lo > 0) {
+              const q = activePts[lo - 1];
+              if (q.length < 4 || q[2] == null || q[3] == null) break;
+              if (anchor.distanceTo(L.latLng(q[2], q[3])) <= DWELL_M) lo--;
+              else break;
+            }
+            let hi = Math.min(activePts.length - 1, ps.idx + 1);
+            while (hi < activePts.length - 1) {
+              const q = activePts[hi + 1];
+              if (q.length < 4 || q[2] == null || q[3] == null) break;
+              if (anchor.distanceTo(L.latLng(q[2], q[3])) <= DWELL_M) hi++;
+              else break;
+            }
+            const xStart = xValOf(activePts[lo]);
+            const xEnd = xValOf(activePts[hi]);
+            if (xForVal(xEnd) - xForVal(xStart) >= 6) {
+              sample.xStart = xStart;
+              sample.xEnd = xEnd;
+              sample.xVal = (xStart + xEnd) / 2;
+            }
+          }
+          return { distPx: ps.distPx, sample };
+        });
+
         const merged = [rawSamples[0]];
         for (let i = 1; i < rawSamples.length; i++) {
           const prev = merged[merged.length - 1];
           const cur = rawSamples[i];
-          if (Math.abs(cur.sample.xVal - prev.sample.xVal) < MIN_SEP_X) {
+          const spansOverlap =
+            prev.sample.xEnd != null &&
+            cur.sample.xStart != null &&
+            cur.sample.xStart <= prev.sample.xEnd;
+          if (spansOverlap || Math.abs(cur.sample.xVal - prev.sample.xVal) < MIN_SEP_X) {
             if (cur.distPx < prev.distPx) merged[merged.length - 1] = cur;
           } else {
             merged.push(cur);
