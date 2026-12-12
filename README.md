@@ -15,7 +15,7 @@ A Hugo theme and Python pre/post-build pipeline for walking, long-distance trail
 
 ## Prerequisites
 
-- **Hugo Extended** v0.140+ (tested with v0.171.0)
+- **Hugo Extended** v0.140+ (tested with v0.172.1)
 - **Python 3.12+** with `pyyaml` and `fitdecode`:
   ```bash
   pip install pyyaml fitdecode
