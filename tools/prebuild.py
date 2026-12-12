@@ -2359,13 +2359,29 @@ def main():
                 "url": url,
             })
 
-        # Check DoBIH latest version from hills-database.co.uk (best-effort)
+        # Check DoBIH latest version from hill-bagging.co.uk/dobih/downloads (best-effort)
+        def _extract_dobih_version(html_text: str) -> Optional[str]:
+            if not html_text:
+                return None
+            plain = re.sub(r"<[^>]+>", " ", html_text)
+            plain = re.sub(r"\s+", " ", plain)
+            m = re.search(r"current\s+version\b[^0-9]{0,40}\bv?(\d+\.\d+(?:\.\d+)?)\b", plain, re.I)
+            if m:
+                return m.group(1)
+            m = re.search(r"\b(?:DoBIH|version)\s+v?(\d+\.\d+(?:\.\d+)?)\b", plain, re.I)
+            if m:
+                return m.group(1)
+            return None
+
         dobih_latest = None
-        dobih_html = _http_get_text("https://www.hills-database.co.uk/downloads.html") or _http_get_text("https://www.hill-bagging.co.uk/dobih/downloads")
-        if dobih_html:
-            vers = re.findall(r"\bv?(1[89]\.\d+|2\d\.\d+)\b", dobih_html)
-            if vers:
-                dobih_latest = max(vers, key=_ver_tuple)
+        for dobih_url in (
+            "https://www.hill-bagging.co.uk/dobih/downloads",
+            "https://www.hills-database.co.uk/downloads.html",
+        ):
+            dobih_html = _http_get_text(dobih_url)
+            dobih_latest = _extract_dobih_version(dobih_html or "")
+            if dobih_latest:
+                break
 
         dobih_update = bool(dobih_version and dobih_latest and _ver_tuple(dobih_latest) > _ver_tuple(dobih_version))
         uncached_places = sum(1 for p in places_index.values() if p.get("lat") is None)
