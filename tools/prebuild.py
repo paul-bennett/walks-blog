@@ -118,7 +118,11 @@ def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tu
     return [pts[0], pts[-1]]
 
 
-def _summarize_track_points(pts: List[Tuple]) -> Dict:
+def _summarize_track_points(
+    pts: List[Tuple],
+    dist_offset_m: float = 0.0,
+    max_profile_pts: int = 160,
+) -> Dict:
     if not pts:
         return {"points": [], "coords": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
 
@@ -126,7 +130,7 @@ def _summarize_track_points(pts: List[Tuple]) -> Dict:
     ascent = 0.0
     descent = 0.0
     profile = []
-    step = max(1, len(pts) // 160)
+    step = max(1, len(pts) // max(20, max_profile_pts))
     last_ele = pts[0][2]
     for i, pt in enumerate(pts):
         lat, lon, ele, _ts = pt[0], pt[1], pt[2], pt[3]
@@ -145,7 +149,7 @@ def _summarize_track_points(pts: List[Tuple]) -> Dict:
                 last_ele = ele
         if i % step == 0 or i == len(pts) - 1:
             if ele is not None:
-                entry = [round(dist_m / 1000.0, 2), round(ele, 1), round(lat, 5), round(lon, 5)]
+                entry = [round((dist_offset_m + dist_m) / 1000.0, 2), round(ele, 1), round(lat, 5), round(lon, 5)]
                 epoch_s = None
                 if _ts:
                     try:
@@ -249,32 +253,142 @@ def parse_fit(path: Path) -> Dict:
     return _summarize_track_points(pts)
 
 
+TRACK_JOIN_THRESHOLD_M = 250.0
+
+
+def _first_track_time(pts: List[Tuple]) -> str:
+    for pt in pts:
+        if len(pt) > 3 and pt[3]:
+            return str(pt[3])
+    return ""
+
+
+def combine_or_group_tracks(parsed_tracks: List[Tuple[str, List[Tuple]]]) -> List[List[Tuple]]:
+    """Order multiple tracks chronologically (falling back to filename) and join consecutive tracks
+    whose end and next start are within TRACK_JOIN_THRESHOLD_M; keep farther ones as separate segments."""
+    non_empty = [(name, pts) for name, pts in parsed_tracks if pts]
+    if not non_empty:
+        return []
+    non_empty.sort(key=lambda item: (_first_track_time(item[1]) == "", _first_track_time(item[1]), item[0].lower()))
+
+    segments: List[List[Tuple]] = [list(non_empty[0][1])]
+    for _name, pts in non_empty[1:]:
+        prev_end = segments[-1][-1]
+        cur_start = pts[0]
+        gap_m = haversine_m(prev_end[0], prev_end[1], cur_start[0], cur_start[1])
+        if gap_m <= TRACK_JOIN_THRESHOLD_M:
+            segments[-1].extend(pts)
+        else:
+            segments.append(list(pts))
+    return segments
+
+
+def _summarize_track_segments(segments: List[List[Tuple]]) -> Dict:
+    valid = [seg for seg in segments if seg]
+    if not valid:
+        return {
+            "points": [],
+            "segments": [],
+            "coords": [],
+            "coord_segments": [],
+            "distance_km": 0.0,
+            "ascent_m": 0,
+            "descent_m": 0,
+            "elevation": [],
+            "elevation_segments": None,
+            "elevation_gaps": [],
+        }
+    if len(valid) == 1:
+        s = _summarize_track_points(valid[0])
+        return {
+            **s,
+            "segments": [valid[0]],
+            "coord_segments": [s["coords"]] if s["coords"] else [],
+            "elevation_segments": None,
+            "elevation_gaps": [],
+        }
+
+    all_pts: List[Tuple] = []
+    coord_segments: List[List[List[float]]] = []
+    elev_segments: List[List] = []
+    flat_elev: List = []
+    elev_gaps: List[float] = []
+    total_dist_m = 0.0
+    total_ascent = 0
+    total_descent = 0
+    per_seg_pts = max(40, 180 // len(valid))
+
+    for idx, seg in enumerate(valid):
+        if idx > 0:
+            prev_end = valid[idx - 1][-1]
+            cur_start = seg[0]
+            gap_km = round(haversine_m(prev_end[0], prev_end[1], cur_start[0], cur_start[1]) / 1000.0, 2)
+            elev_gaps.append(gap_km)
+        s = _summarize_track_points(seg, dist_offset_m=total_dist_m, max_profile_pts=per_seg_pts)
+        all_pts.extend(seg)
+        if s["coords"]:
+            coord_segments.append(s["coords"])
+        total_dist_m += s["distance_km"] * 1000.0
+        total_ascent += s["ascent_m"]
+        total_descent += s["descent_m"]
+        elev_segments.append(s["elevation"])
+        flat_elev.extend(s["elevation"])
+
+    return {
+        "points": all_pts,
+        "segments": valid,
+        "coords": coord_segments[0] if len(coord_segments) == 1 else [c for cs in coord_segments for c in cs],
+        "coord_segments": coord_segments,
+        "distance_km": round(total_dist_m / 1000.0, 2),
+        "ascent_m": total_ascent,
+        "descent_m": total_descent,
+        "elevation": flat_elev,
+        "elevation_segments": elev_segments,
+        "elevation_gaps": elev_gaps,
+    }
+
+
+def track_geometry(coord_segments: Optional[List[List[List[float]]]]) -> Optional[Dict]:
+    if not coord_segments:
+        return None
+    if len(coord_segments) == 1:
+        return {"type": "LineString", "coordinates": coord_segments[0]}
+    return {"type": "MultiLineString", "coordinates": coord_segments}
+
+
 def parse_track(path: Path) -> Dict:
     if path.suffix.lower() == ".fit":
         return parse_fit(path)
     return parse_gpx(path)
 
 
-def write_clean_gpx(out_path: Path, name: str, pts: List[Tuple]) -> None:
+def write_clean_gpx(out_path: Path, name: str, pts_or_segments: List) -> None:
     """Write a sanitized GPX 1.1 file containing only lat/lon, altitude, and UTC time (no heart rate or extensions)."""
     from xml.sax.saxutils import escape
+
+    if pts_or_segments and isinstance(pts_or_segments[0], list):
+        segments = [seg for seg in pts_or_segments if seg]
+    else:
+        segments = [pts_or_segments] if pts_or_segments else []
 
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<gpx version="1.1" creator="pab-blog" xmlns="http://www.topografix.com/GPX/1/1">',
         "  <trk>",
         f"    <name>{escape(name or 'Track')}</name>",
-        "    <trkseg>",
     ]
-    for lat, lon, ele, ts, *_ in pts:
-        parts = [f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}">']
-        if ele is not None:
-            parts.append(f"<ele>{ele:.1f}</ele>")
-        if ts:
-            parts.append(f"<time>{escape(ts)}</time>")
-        parts.append("</trkpt>")
-        lines.append("".join(parts))
-    lines.extend(["    </trkseg>", "  </trk>", "</gpx>", ""])
+    for seg in segments:
+        lines.append("    <trkseg>")
+        for lat, lon, ele, ts, *_ in seg:
+            parts = [f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}">']
+            if ele is not None:
+                parts.append(f"<ele>{ele:.1f}</ele>")
+            if ts:
+                parts.append(f"<time>{escape(ts)}</time>")
+            parts.append("</trkpt>")
+            lines.append("".join(parts))
+        lines.append("    </trkseg>")
+    lines.extend(["  </trk>", "</gpx>", ""])
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -831,11 +945,16 @@ def main():
         post_cats = fm.get("categories") or []
         strip_loc = bool(fm.get("strip_location", False))
 
-        # Check for GPX or Garmin FIT track in page bundle
-        track_files = sorted(
-            [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() in (".gpx", ".fit")],
-            key=lambda f: (0 if f.suffix.lower() == ".gpx" else 1, f.name.lower()),
+        # Check for GPX or Garmin FIT tracks in page bundle (prefer GPX if both formats exist)
+        gpx_files = sorted(
+            [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() == ".gpx"],
+            key=lambda f: f.name.lower(),
         )
+        fit_files = sorted(
+            [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() == ".fit"],
+            key=lambda f: f.name.lower(),
+        )
+        track_files = gpx_files if gpx_files else fit_files
         gpx_rel = None
         gpx_data = None
         pub_gpx_data = None
@@ -843,9 +962,10 @@ def main():
         hills = [int(h) for h in (fm.get("hills") or [])]
 
         if track_files:
-            track_file = track_files[0]
-            gpx_rel = track_file.name
-            gpx_data = parse_track(track_file)
+            gpx_rel = track_files[0].name if len(track_files) == 1 else ", ".join(f.name for f in track_files)
+            parsed_tracks = [(tf.name, parse_track(tf)["points"]) for tf in track_files]
+            raw_segments = combine_or_group_tracks(parsed_tracks)
+            gpx_data = _summarize_track_segments(raw_segments)
             if d_mi == 0 and gpx_data["distance_km"] > 0:
                 d_km = gpx_data["distance_km"]
                 d_mi = d_km / KM_PER_MILE
@@ -872,33 +992,40 @@ def main():
                     )
 
             pub_gpx_data = gpx_data
-            if not strip_loc and exclusion_zones and gpx_data["points"]:
-                pub_pts, t_events = process_track_exclusions(
-                    gpx_data["points"], exclusion_zones, default_track_policy
-                )
-                for ev in t_events:
-                    track_privacy_events.append(
-                        {
-                            "date": date_ymd,
-                            "post_title": title,
-                            "post_url": url,
-                            "file": gpx_rel,
-                            "action": ev["action"],
-                            "details": ev["details"],
-                        }
+            if not strip_loc and exclusion_zones and gpx_data["segments"]:
+                pub_segments: List[List[Tuple]] = []
+                any_trimmed = False
+                for seg_pts in gpx_data["segments"]:
+                    pub_pts, t_events = process_track_exclusions(
+                        seg_pts, exclusion_zones, default_track_policy
                     )
-                if len(pub_pts) != len(gpx_data["points"]):
-                    pub_gpx_data = _summarize_track_points(pub_pts)
+                    for ev in t_events:
+                        track_privacy_events.append(
+                            {
+                                "date": date_ymd,
+                                "post_title": title,
+                                "post_url": url,
+                                "file": gpx_rel,
+                                "action": ev["action"],
+                                "details": ev["details"],
+                            }
+                        )
+                    if len(pub_pts) != len(seg_pts):
+                        any_trimmed = True
+                    if pub_pts:
+                        pub_segments.append(pub_pts)
+                if any_trimmed:
+                    pub_gpx_data = _summarize_track_segments(pub_segments)
 
-            if not strip_loc and pub_gpx_data and pub_gpx_data["coords"]:
+            if not strip_loc and pub_gpx_data and pub_gpx_data["coord_segments"]:
                 route_key = f"{year}-{month}-{day}-{slug}"
                 clean_gpx_name = f"{route_key}.gpx"
-                write_clean_gpx(gen_static / "routes" / clean_gpx_name, title, pub_gpx_data["points"])
+                write_clean_gpx(gen_static / "routes" / clean_gpx_name, title, pub_gpx_data["segments"])
                 all_route_features.append(
                     {
                         "type": "Feature",
                         "properties": {"title": title, "url": url, "date": date_ymd, "categories": post_cats},
-                        "geometry": {"type": "LineString", "coordinates": pub_gpx_data["coords"]},
+                        "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                     }
                 )
 
@@ -1073,6 +1200,8 @@ def main():
                 "ascent_m": ascent_m,
                 "descent_m": gpx_data["descent_m"] if gpx_data else 0,
                 "elevation": pub_gpx_data["elevation"] if (not strip_loc and pub_gpx_data) else None,
+                "elevation_segments": pub_gpx_data["elevation_segments"] if (not strip_loc and pub_gpx_data) else None,
+                "elevation_gaps": pub_gpx_data["elevation_gaps"] if (not strip_loc and pub_gpx_data) else [],
                 "duration_min": dur_min,
                 "duration": fm.get("duration") or "",
                 "moving_duration_min": moving_min,
@@ -1082,6 +1211,7 @@ def main():
                 "hills": hills,
                 "gpx": gpx_rel,
                 "coords": pub_gpx_data["coords"] if (not strip_loc and pub_gpx_data) else None,
+                "coord_segments": pub_gpx_data["coord_segments"] if (not strip_loc and pub_gpx_data) else None,
                 "photos": photo_markers,
             }
         )
@@ -1239,7 +1369,7 @@ def main():
                         }
                     )
 
-        has_track = bool(p["coords"])
+        has_track = bool(p["coord_segments"])
         has_photos = bool(p["photos"])
         has_places = bool(place_markers)
         has_hills = bool(hill_markers)
@@ -1268,6 +1398,10 @@ def main():
                         "gpx": p["clean_gpx_name"],
                     }
                 )
+                if p.get("elevation_segments"):
+                    props["elevation_segments"] = p["elevation_segments"]
+                if p.get("elevation_gaps"):
+                    props["elevation_gaps"] = p["elevation_gaps"]
             if has_photos:
                 props["photos"] = p["photos"]
             if has_places:
@@ -1277,7 +1411,7 @@ def main():
             route_json = {
                 "type": "Feature",
                 "properties": props,
-                "geometry": {"type": "LineString", "coordinates": p["coords"]} if has_track else None,
+                "geometry": track_geometry(p["coord_segments"]) if has_track else None,
             }
             (gen_static / "routes" / f"{rkey}.json").write_text(
                 json.dumps(route_json, separators=(",", ":")), encoding="utf-8"
@@ -1401,12 +1535,12 @@ def main():
                     "duration": s["duration"],
                 }
             )
-            if s["coords"]:
+            if s["coord_segments"]:
                 walk_features.append(
                     {
                         "type": "Feature",
                         "properties": {"title": s["title"], "url": s["url"], "stage": idx},
-                        "geometry": {"type": "LineString", "coordinates": s["coords"]},
+                        "geometry": track_geometry(s["coord_segments"]),
                     }
                 )
 

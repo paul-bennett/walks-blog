@@ -159,8 +159,15 @@
     ];
   }
 
-  function renderElevation(container, pts, map, trackLines) {
+  function renderElevation(container, pts, map, trackLines, elevSegments, elevGaps) {
     if (!container || !pts || pts.length < 2) return;
+    const rawSegs =
+      Array.isArray(elevSegments) && elevSegments.length > 1
+        ? elevSegments.filter((s) => Array.isArray(s) && s.length >= 2)
+        : [pts];
+    const isMultiSeg = rawSegs.length > 1;
+    const gapsKm = Array.isArray(elevGaps) ? elevGaps : [];
+
     const maxDistKm = pts[pts.length - 1][0] || 0.01;
     let minE = Infinity, maxE = -Infinity;
     pts.forEach((p) => { if (p[1] < minE) minE = p[1]; if (p[1] > maxE) maxE = p[1]; });
@@ -251,7 +258,13 @@
 
       const activeXMode = !hasTime && (xMode === "elapsed" || xMode === "wall") ? "mi" : xMode;
       const isTimeMode = activeXMode === "elapsed" || activeXMode === "wall";
-      const activePts = isTimeMode ? timedPts : pts;
+      const activeSegs = isTimeMode
+        ? rawSegs
+            .map((s) => s.filter((p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4])))
+            .filter((s) => s.length >= 2)
+        : rawSegs;
+      if (!activeSegs.length) return;
+      const multiActive = activeSegs.length > 1;
 
       const yFactor = yUnit === "ft" ? FT_PER_M : 1;
       const yAxis = niceTicks(
@@ -274,44 +287,130 @@
       const tSpan = tAxis ? Math.max(1, tAxis.max - tMin) : 1;
 
       const distFactor = activeXMode === "mi" ? 1 / KM_PER_MILE : 1;
-      let xMin, xMax, xTicks, xTickFmt, xAxisLabel;
-      if (activeXMode === "elapsed") {
-        xMin = 0;
-        xMax = Math.max(60, tEnd - t0);
-        const tt = niceTimeTicks(xMin, xMax, 5, false);
-        xTicks = tt.ticks;
-        xTickFmt = (v) => formatElapsed(v);
-        xAxisLabel = "Elapsed time (h:mm)";
-      } else if (activeXMode === "wall") {
-        xMin = t0;
-        xMax = Math.max(t0 + 60, tEnd);
-        const tt = niceTimeTicks(xMin, xMax, 5, true);
-        xTicks = tt.ticks;
-        xTickFmt = (v) => formatWallTime(v);
-        xAxisLabel = "Time of day";
-      } else {
-        xMin = 0;
-        xMax = maxDistKm * distFactor;
-        const xa = niceTicks(0, xMax, 5);
-        xTicks = xa.ticks.filter((v) => v >= 0 && v <= xMax + 1e-6);
-        if (!xTicks.length || xTicks[0] > 0) xTicks.unshift(0);
-        xTickFmt = (v) => formatDistTick(v, xa.step);
-        xAxisLabel = activeXMode === "mi" ? "Distance (mi)" : "Distance (km)";
-      }
-      const xSpan = Math.max(1e-6, xMax - xMin);
 
-      function xValOf(p) {
-        if (activeXMode === "elapsed") return p[4] - t0;
+      // Per-segment elapsed offset (for multi-segment Elapsed mode)
+      const segElapsedOffsets = [];
+      let cumElapsed = 0;
+      let totalActiveTime = 0;
+      for (let si = 0; si < activeSegs.length; si++) {
+        segElapsedOffsets.push(cumElapsed);
+        if (isTimeMode) {
+          const s = activeSegs[si];
+          const dur = Math.max(0, s[s.length - 1][4] - s[0][4]);
+          cumElapsed += dur;
+          totalActiveTime += dur;
+        }
+      }
+
+      function segXValOf(si, p) {
+        if (activeXMode === "elapsed") {
+          if (multiActive) return segElapsedOffsets[si] + (p[4] - activeSegs[si][0][4]);
+          return p[4] - t0;
+        }
         if (activeXMode === "wall") return p[4];
         return p[0] * distFactor;
       }
 
-      const xForVal = (xv) => padL + ((xv - xMin) / xSpan) * plotW;
+      // Decide whether to render a broken X-axis with explicit GAP_PX breaks
+      let useBrokenAxis = false;
+      if (multiActive) {
+        if (activeXMode === "wall") {
+          const wallSpan = activeSegs[activeSegs.length - 1][activeSegs[activeSegs.length - 1].length - 1][4] - activeSegs[0][0][4];
+          let overlapping = false;
+          for (let si = 1; si < activeSegs.length; si++) {
+            const prevEnd = activeSegs[si - 1][activeSegs[si - 1].length - 1][4];
+            if (activeSegs[si][0][4] <= prevEnd) overlapping = true;
+          }
+          useBrokenAxis = overlapping || wallSpan > Math.max(60, totalActiveTime) * 3.0;
+        } else {
+          useBrokenAxis = true;
+        }
+      }
+
+      let xAxisLabel;
+      if (activeXMode === "elapsed") xAxisLabel = "Elapsed time (h:mm)";
+      else if (activeXMode === "wall") xAxisLabel = "Time of day";
+      else xAxisLabel = activeXMode === "mi" ? "Distance (mi)" : "Distance (km)";
+
+      const segLayouts = [];
+      const gapBands = [];
+      let totalXSpan = 1e-6;
+
+      if (useBrokenAxis) {
+        const GAP_PX = Math.min(20, Math.max(14, plotW / (activeSegs.length * 10)));
+        const usableW = Math.max(20, plotW - GAP_PX * (activeSegs.length - 1));
+        const spans = activeSegs.map((s, si) => Math.max(1e-6, segXValOf(si, s[s.length - 1]) - segXValOf(si, s[0])));
+        totalXSpan = spans.reduce((a, b) => a + b, 0) || 1e-6;
+        let curPx = padL;
+        for (let si = 0; si < activeSegs.length; si++) {
+          const s = activeSegs[si];
+          const sMin = segXValOf(si, s[0]);
+          const sMax = segXValOf(si, s[s.length - 1]);
+          const segW = (spans[si] / totalXSpan) * usableW;
+          segLayouts.push({ pts: s, segIdx: si, xMin: sMin, xMax: sMax, pxStart: curPx, pxEnd: curPx + segW });
+          if (si < activeSegs.length - 1) {
+            const nextS = activeSegs[si + 1];
+            const prevT = s[s.length - 1].length >= 5 && typeof s[s.length - 1][4] === "number" ? s[s.length - 1][4] : null;
+            const nextT = nextS[0].length >= 5 && typeof nextS[0][4] === "number" ? nextS[0][4] : null;
+            const timeGapSec = prevT != null && nextT != null && nextT > prevT ? nextT - prevT : null;
+            gapBands.push({
+              pxStart: curPx + segW,
+              pxEnd: curPx + segW + GAP_PX,
+              gapKm: gapsKm[si] != null ? gapsKm[si] : null,
+              timeGapSec,
+              broken: true,
+            });
+          }
+          curPx += segW + GAP_PX;
+        }
+      } else {
+        let gMin, gMax;
+        if (activeXMode === "elapsed") {
+          gMin = 0;
+          gMax = Math.max(60, tEnd - t0);
+        } else if (activeXMode === "wall") {
+          gMin = activeSegs[0][0][4];
+          const lastS = activeSegs[activeSegs.length - 1];
+          gMax = Math.max(gMin + 60, lastS[lastS.length - 1][4]);
+        } else {
+          gMin = 0;
+          gMax = maxDistKm * distFactor;
+        }
+        totalXSpan = Math.max(1e-6, gMax - gMin);
+        const linX = (xv) => padL + ((xv - gMin) / totalXSpan) * plotW;
+        for (let si = 0; si < activeSegs.length; si++) {
+          const s = activeSegs[si];
+          const sMin = segXValOf(si, s[0]);
+          const sMax = segXValOf(si, s[s.length - 1]);
+          segLayouts.push({ pts: s, segIdx: si, xMin: sMin, xMax: sMax, pxStart: linX(sMin), pxEnd: linX(sMax) });
+          if (si > 0) {
+            const prevS = activeSegs[si - 1];
+            const prevT = prevS[prevS.length - 1][4];
+            const nextT = s[0][4];
+            const timeGapSec = nextT > prevT ? nextT - prevT : null;
+            gapBands.push({
+              pxStart: segLayouts[si - 1].pxEnd,
+              pxEnd: segLayouts[si].pxStart,
+              gapKm: gapsKm[si - 1] != null ? gapsKm[si - 1] : null,
+              timeGapSec,
+              broken: false,
+            });
+          }
+        }
+      }
+
+      function xForSegVal(si, xv) {
+        const lay = segLayouts[si];
+        const span = lay.xMax - lay.xMin;
+        if (span <= 1e-9) return lay.pxStart;
+        return lay.pxStart + ((xv - lay.xMin) / span) * (lay.pxEnd - lay.pxStart);
+      }
+
       const yForEleM = (eleM) => baseY - ((eleM * yFactor - yMin) / ySpan) * plotH;
       const yForTempC = (tempC) => baseY - ((convTemp(tempC) - tMin) / tSpan) * plotH;
 
-      function interpolateBetween(a, b, t) {
-        const xa = xValOf(a), xb = xValOf(b);
+      function interpolateBetween(si, a, b, t) {
+        const xa = segXValOf(si, a), xb = segXValOf(si, b);
         const xVal = xa + (xb - xa) * t;
         const eleM = a[1] + (b[1] - a[1]) * t;
         const dKm = a[0] + (b[0] - a[0]) * t;
@@ -334,37 +433,79 @@
           const ll = lookupLatLngByFraction(lineLookup, dKm / maxDistKm);
           if (ll) { lat = ll[0]; lon = ll[1]; }
         }
-        return { xVal, dKm, eleM, epoch, tempC, lat, lon };
+        return { segIdx: si, xVal, dKm, eleM, epoch, tempC, lat, lon };
       }
 
-      function sampleAtX(xv) {
-        const clamped = Math.max(xMin, Math.min(xMax, xv));
-        let lo = 0, hi = activePts.length - 1;
+      function sampleInSegment(si, xv) {
+        const lay = segLayouts[si];
+        const sPts = lay.pts;
+        const clamped = Math.max(lay.xMin, Math.min(lay.xMax, xv));
+        let lo = 0, hi = sPts.length - 1;
         while (lo < hi - 1) {
           const mid = (lo + hi) >> 1;
-          if (xValOf(activePts[mid]) <= clamped) lo = mid;
+          if (segXValOf(si, sPts[mid]) <= clamped) lo = mid;
           else hi = mid;
         }
-        const a = activePts[lo], b = activePts[hi];
-        const xa = xValOf(a), xb = xValOf(b);
+        const a = sPts[lo], b = sPts[hi];
+        const xa = segXValOf(si, a), xb = segXValOf(si, b);
         const seg = xb - xa;
         const t = seg > 0 ? (clamped - xa) / seg : 0;
-        return interpolateBetween(a, b, t);
+        return interpolateBetween(si, a, b, t);
       }
 
-      const coords = activePts.map((p) => `${xForVal(xValOf(p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
-      const area = `${padL},${baseY} ` + coords.join(" ") + ` ${(padL + plotW).toFixed(1)},${baseY}`;
+      // Build per-segment area fills, elevation polylines, and temperature polylines
+      const areaSvgParts = [];
+      const lineSvgParts = [];
+      const tempSvgParts = [];
+      for (let si = 0; si < segLayouts.length; si++) {
+        const lay = segLayouts[si];
+        const sCoords = lay.pts.map((p) => `${xForSegVal(si, segXValOf(si, p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
+        const area = `${lay.pxStart.toFixed(1)},${baseY} ` + sCoords.join(" ") + ` ${lay.pxEnd.toFixed(1)},${baseY}`;
+        areaSvgParts.push(`<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>`);
+        lineSvgParts.push(`<polyline points="${sCoords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>`);
+        if (showTemp) {
+          const tCoords = lay.pts
+            .filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]))
+            .map((p) => `${xForSegVal(si, segXValOf(si, p)).toFixed(1)},${yForTempC(p[5]).toFixed(1)}`);
+          if (tCoords.length >= 2) {
+            tempSvgParts.push(
+              `<polyline points="${tCoords.join(" ")}" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-opacity="0.85" stroke-linejoin="round"/>`
+            );
+          }
+        }
+      }
 
-      const tempPolylineSvg = showTemp
-        ? (() => {
-            const tCoords = activePts
-              .filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]))
-              .map((p) => `${xForVal(xValOf(p)).toFixed(1)},${yForTempC(p[5]).toFixed(1)}`);
-            return tCoords.length >= 2
-              ? `<polyline points="${tCoords.join(" ")}" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-opacity="0.85" stroke-linejoin="round"/>`
-              : "";
-          })()
-        : "";
+      // Build gap band visuals and X-axis baseline segments
+      const gapBandsSvg = gapBands
+        .map((g) => {
+          const gw = Math.max(0, g.pxEnd - g.pxStart);
+          if (gw < 1) return "";
+          const midX = (g.pxStart + g.pxEnd) / 2;
+          let breakGlyph = "";
+          if (g.broken) {
+            breakGlyph =
+              `<line x1="${(midX - 4.5).toFixed(1)}" y1="${baseY + 5}" x2="${(midX - 0.5).toFixed(1)}" y2="${baseY - 5}" stroke="#999" stroke-width="1.3"/>` +
+              `<line x1="${(midX + 0.5).toFixed(1)}" y1="${baseY + 5}" x2="${(midX + 4.5).toFixed(1)}" y2="${baseY - 5}" stroke="#999" stroke-width="1.3"/>`;
+          } else {
+            breakGlyph = `<line x1="${g.pxStart.toFixed(1)}" y1="${baseY}" x2="${g.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>`;
+          }
+          return (
+            `<rect x="${g.pxStart.toFixed(1)}" y="${padT}" width="${gw.toFixed(1)}" height="${plotH}" fill="rgba(255,255,255,0.04)"/>` +
+            `<line x1="${g.pxStart.toFixed(1)}" y1="${padT}" x2="${g.pxStart.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>` +
+            `<line x1="${g.pxEnd.toFixed(1)}" y1="${padT}" x2="${g.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>` +
+            breakGlyph
+          );
+        })
+        .join("");
+
+      const xAxisBaseSvg = useBrokenAxis
+        ? segLayouts
+            .map(
+              (lay) =>
+                `<line x1="${lay.pxStart.toFixed(1)}" y1="${baseY}" x2="${lay.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#666" stroke-width="1"/>`
+            )
+            .join("")
+        : `<line x1="${padL}" y1="${baseY}" x2="${padL + plotW}" y2="${baseY}" stroke="#666" stroke-width="1"/>`;
 
       const yGridSvg = yAxis.ticks
         .map((v) => {
@@ -401,23 +542,75 @@
           `<text x="${W - 12}" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#c4b5fd" font-size="11" transform="rotate(90 ${W - 12} ${(padT + plotH / 2).toFixed(1)})">Temp (°${tUnit})</text>`
         : "";
 
-      const xGridSvg = xTicks
-        .map((v) => {
-          const x = xForVal(v).toFixed(1);
-          return (
-            `<line x1="${x}" y1="${baseY}" x2="${x}" y2="${baseY + 4}" stroke="#666" stroke-width="1"/>` +
-            `<text x="${x}" y="${baseY + 15}" text-anchor="middle" fill="#a6a6a6" font-size="10.5">${xTickFmt(v)}</text>`
-          );
-        })
+      // Build X-axis tick marks & labels (preventing collisions across broken-axis gaps)
+      const xTickItems = [];
+      if (!useBrokenAxis) {
+        const gMin = segLayouts[0].xMin;
+        const gMax = segLayouts[segLayouts.length - 1].xMax;
+        const linX = (xv) => padL + ((xv - (activeXMode === "wall" ? gMin : 0)) / totalXSpan) * plotW;
+        if (activeXMode === "elapsed") {
+          const tt = niceTimeTicks(0, Math.max(60, tEnd - t0), 5, false);
+          tt.ticks.forEach((v) => xTickItems.push({ x: linX(v), label: formatElapsed(v) }));
+        } else if (activeXMode === "wall") {
+          const tt = niceTimeTicks(gMin, Math.max(gMin + 60, gMax), 5, true);
+          tt.ticks.forEach((v) => xTickItems.push({ x: linX(v), label: formatWallTime(v) }));
+        } else {
+          const xa = niceTicks(0, maxDistKm * distFactor, 5);
+          const ticks = xa.ticks.filter((v) => v >= 0 && v <= maxDistKm * distFactor + 1e-6);
+          if (!ticks.length || ticks[0] > 0) ticks.unshift(0);
+          ticks.forEach((v) => xTickItems.push({ x: linX(v), label: formatDistTick(v, xa.step) }));
+        }
+      } else {
+        const usableW = Math.max(20, plotW - (gapBands.length ? (gapBands[0].pxEnd - gapBands[0].pxStart) * gapBands.length : 0));
+        let lastLabelX = -1e9;
+        const MIN_TICK_PX = 34;
+        for (let si = 0; si < segLayouts.length; si++) {
+          const lay = segLayouts[si];
+          const segW = lay.pxEnd - lay.pxStart;
+          const targetN = Math.max(1, Math.round(5 * (segW / usableW)));
+          let segTicks = [];
+          let fmt;
+          if (activeXMode === "elapsed") {
+            const tt = niceTimeTicks(lay.xMin, lay.xMax, targetN, false);
+            segTicks = tt.ticks.filter((v) => v >= lay.xMin - 1e-6 && v <= lay.xMax + 1e-6);
+            fmt = (v) => formatElapsed(v);
+          } else if (activeXMode === "wall") {
+            const tt = niceTimeTicks(lay.xMin, lay.xMax, targetN, true);
+            segTicks = tt.ticks.filter((v) => v >= lay.xMin - 1e-6 && v <= lay.xMax + 1e-6);
+            fmt = (v) => formatWallTime(v);
+          } else {
+            const xa = niceTicks(lay.xMin, lay.xMax, targetN);
+            segTicks = xa.ticks.filter((v) => v >= lay.xMin - 1e-6 && v <= lay.xMax + 1e-6);
+            if (si === 0 && (!segTicks.length || segTicks[0] > 0)) segTicks.unshift(0);
+            fmt = (v) => formatDistTick(v, xa.step);
+          }
+          if (!segTicks.length) segTicks.push((lay.xMin + lay.xMax) / 2);
+          for (let ti = 0; ti < segTicks.length; ti++) {
+            const px = xForSegVal(si, segTicks[ti]);
+            if (px - lastLabelX >= MIN_TICK_PX) {
+              xTickItems.push({ x: px, label: fmt(segTicks[ti]) });
+              lastLabelX = px;
+            }
+          }
+        }
+      }
+
+      const xGridSvg = xTickItems
+        .map(
+          (tk) =>
+            `<line x1="${tk.x.toFixed(1)}" y1="${baseY}" x2="${tk.x.toFixed(1)}" y2="${baseY + 4}" stroke="#666" stroke-width="1"/>` +
+            `<text x="${tk.x.toFixed(1)}" y="${baseY + 15}" text-anchor="middle" fill="#a6a6a6" font-size="10.5">${tk.label}</text>`
+        )
         .join("");
 
       const yAxisLabel = yUnit === "ft" ? "Height (ft)" : "Height (m)";
       const tempSummary = showTemp
         ? ` · ${convTemp(minTempC).toFixed(1)}–${convTemp(maxTempC).toFixed(1)} °${tUnit}`
         : "";
+      const segNote = isMultiSeg ? ` · ${rawSegs.length} tracks` : "";
       const defaultSummary =
         `Elevation: ${Math.round(minE * yFactor).toLocaleString("en-GB")}–` +
-        `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}${tempSummary}`;
+        `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}${tempSummary}${segNote}`;
 
       const xOptions = [
         `<option value="mi"${activeXMode === "mi" ? " selected" : ""}>mi</option>`,
@@ -460,14 +653,15 @@
         `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
           yGridSvg +
           tGridSvg +
+          gapBandsSvg +
           xGridSvg +
           `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
-          `<line x1="${padL}" y1="${baseY}" x2="${padL + plotW}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+          xAxisBaseSvg +
           `<text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#a6a6a6" font-size="11" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">${yAxisLabel}</text>` +
           `<text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#a6a6a6" font-size="11">${xAxisLabel}</text>` +
-          `<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>` +
-          tempPolylineSvg +
-          `<polyline points="${coords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>` +
+          areaSvgParts.join("") +
+          tempSvgParts.join("") +
+          lineSvgParts.join("") +
           `<g class="elev-hover-extra" style="pointer-events:none;"></g>` +
           `<g class="elev-hover" style="display:none;pointer-events:none;">` +
             `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
@@ -537,12 +731,6 @@
       const tbox = container.querySelector(".elev-tbox");
       const tlabel = container.querySelector(".elev-tlabel");
 
-      function formatXBadge(sample) {
-        if (activeXMode === "elapsed") return formatElapsed(sample.xVal);
-        if (activeXMode === "wall") return formatWallTime(sample.xVal);
-        return `${sample.xVal.toFixed(2)} ${activeXMode}`;
-      }
-
       function layoutNonOverlappingCenters(targets, boxW, gap, minCenter, maxCenter) {
         const n = targets.length;
         if (!n) return [];
@@ -602,7 +790,9 @@
         const eleStr = `${Math.round(primary.eleM * yFactor).toLocaleString("en-GB")} ${yUnit}`;
 
         const hasSpanFor = (s) =>
-          s.xStart != null && s.xEnd != null && xForVal(s.xEnd) - xForVal(s.xStart) >= 6;
+          s.xStart != null &&
+          s.xEnd != null &&
+          xForSegVal(s.segIdx, s.xEnd) - xForSegVal(s.segIdx, s.xStart) >= 6;
         const labelFor = (s) =>
           hasSpanFor(s) ? `${formatXVal(s.xStart)}–${formatXVal(s.xEnd)}` : formatXVal(s.xVal);
 
@@ -610,7 +800,7 @@
         const anySpan = samples.some(hasSpanFor);
         const xBoxW = anySpan ? 78 : isTimeMode ? 44 : 54;
         const xGap = 4;
-        const targets = samples.map((s) => xForVal(s.xVal));
+        const targets = samples.map((s) => xForSegVal(s.segIdx, s.xVal));
         const boxCenters = layoutNonOverlappingCenters(
           targets,
           xBoxW,
@@ -625,8 +815,8 @@
 
         hoverG.style.display = "";
         if (primarySpan) {
-          const sx1 = xForVal(primary.xStart);
-          const sx2 = xForVal(primary.xEnd);
+          const sx1 = xForSegVal(primary.segIdx, primary.xStart);
+          const sx2 = xForSegVal(primary.segIdx, primary.xEnd);
           hline.setAttribute("y1", py.toFixed(1));
           hline.setAttribute("x2", sx1.toFixed(1));
           hline.setAttribute("y2", py.toFixed(1));
@@ -669,7 +859,7 @@
             const ty = yForTempC(primary.tempC);
             const tVal = convTemp(primary.tempC);
             const tStr = `${tVal.toFixed(1)}°${tUnit}`;
-            const tStartX = primarySpan ? xForVal(primary.xEnd) : px;
+            const tStartX = primarySpan ? xForSegVal(primary.segIdx, primary.xEnd) : px;
             thline.style.display = "";
             tdot.style.display = primarySpan ? "none" : "";
             tbox.style.display = "";
@@ -700,8 +890,8 @@
           const sCenter = boxCenters[i];
           const sBoxLeft = sCenter - xBoxW / 2;
           if (hasSpanFor(s)) {
-            const sx1 = xForVal(s.xStart);
-            const sx2 = xForVal(s.xEnd);
+            const sx1 = xForSegVal(s.segIdx, s.xStart);
+            const sx2 = xForSegVal(s.segIdx, s.xEnd);
             extraSvg.push(
               `<rect x="${sx1.toFixed(1)}" y="${sy.toFixed(1)}" width="${(sx2 - sx1).toFixed(1)}" height="${Math.max(0, baseY - sy).toFixed(1)}" fill="rgba(204,153,51,0.26)"/>`,
               `<line x1="${sx1.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${sx1.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
@@ -739,8 +929,47 @@
         const rect = svg.getBoundingClientRect();
         if (!rect.width) return;
         const svgX = ((clientX - rect.left) / rect.width) * W;
-        const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
-        const sample = sampleAtX(xMin + frac * xSpan);
+
+        // If hovering inside a disjointed-track gap band, acknowledge the gap without interpolating
+        for (let gi = 0; gi < gapBands.length; gi++) {
+          const g = gapBands[gi];
+          if (svgX > g.pxStart && svgX < g.pxEnd) {
+            hoverG.style.display = "none";
+            hoverExtra.innerHTML = "";
+            updateMapMarker(null, null);
+            const parts = ["Track gap"];
+            if (g.gapKm != null) {
+              if (activeXMode === "km") parts.push(`${g.gapKm.toFixed(1)} km apart`);
+              else parts.push(`${(g.gapKm / KM_PER_MILE).toFixed(1)} mi apart`);
+            }
+            if (g.timeGapSec != null && g.timeGapSec >= 60) {
+              parts.push(formatElapsed(g.timeGapSec));
+            }
+            titleEl.innerHTML = `<span class="elevation-readout">${parts.join(" &middot; ")}</span>`;
+            return;
+          }
+        }
+
+        // Find matching (or nearest) segment
+        let targetSi = 0;
+        let bestDist = Infinity;
+        for (let si = 0; si < segLayouts.length; si++) {
+          const lay = segLayouts[si];
+          if (svgX >= lay.pxStart && svgX <= lay.pxEnd) {
+            targetSi = si;
+            bestDist = 0;
+            break;
+          }
+          const d = Math.min(Math.abs(svgX - lay.pxStart), Math.abs(svgX - lay.pxEnd));
+          if (d < bestDist) {
+            bestDist = d;
+            targetSi = si;
+          }
+        }
+        const lay = segLayouts[targetSi];
+        const segW = Math.max(1e-6, lay.pxEnd - lay.pxStart);
+        const frac = Math.max(0, Math.min(1, (svgX - lay.pxStart) / segW));
+        const sample = sampleInSegment(targetSi, lay.xMin + frac * (lay.xMax - lay.xMin));
         showSamples([sample], sample);
       }
 
@@ -751,66 +980,68 @@
         updateMapMarker(null, null);
       }
 
-      // Map -> elevation profile hover: find all distinct local-minimum passes near the cursor (handles there-and-back walks)
-      const hasGeo = activePts.some((p) => p.length >= 4 && p[2] != null && p[3] != null);
+      // Map -> elevation profile hover: find all distinct local-minimum passes near the cursor (handles there-and-back & multi-track walks)
+      const hasGeo = segLayouts.some((lay) => lay.pts.some((p) => p.length >= 4 && p[2] != null && p[3] != null));
       onMapHover = function (cursorPt) {
         if (!hasGeo || !map) return;
         const ENTER_PX = 20;
         const PROMINENCE_PX = 5;
-        const MIN_SEP_X = xSpan * 0.015;
+        const MIN_SEP_X = totalXSpan * 0.015;
         const cx = cursorPt.x, cy = cursorPt.y;
 
         const passes = [];
-        let curMin = null;
-        let peakSinceMin = 0;
-
-        let prevPt = null;
-        let prevIdx = -1;
-        for (let i = 0; i < activePts.length; i++) {
-          const p = activePts[i];
-          if (p.length < 4 || p[2] == null || p[3] == null) {
-            prevPt = null;
-            continue;
-          }
-          const curPt = map.latLngToContainerPoint([p[2], p[3]]);
-          if (prevPt !== null) {
-            const dx = curPt.x - prevPt.x;
-            const dy = curPt.y - prevPt.y;
-            const len2 = dx * dx + dy * dy;
-            let t = 0;
-            if (len2 > 1e-6) {
-              t = Math.max(0, Math.min(1, ((cx - prevPt.x) * dx + (cy - prevPt.y) * dy) / len2));
+        for (let si = 0; si < segLayouts.length; si++) {
+          const sPts = segLayouts[si].pts;
+          let curMin = null;
+          let peakSinceMin = 0;
+          let prevPt = null;
+          let prevIdx = -1;
+          for (let i = 0; i < sPts.length; i++) {
+            const p = sPts[i];
+            if (p.length < 4 || p[2] == null || p[3] == null) {
+              prevPt = null;
+              continue;
             }
-            const projX = prevPt.x + t * dx;
-            const projY = prevPt.y + t * dy;
-            const distPx = Math.hypot(cx - projX, cy - projY);
-
-            if (curMin === null) {
-              if (distPx <= ENTER_PX) {
-                curMin = { distPx, idx: prevIdx, a: activePts[prevIdx], b: p, t };
-                peakSinceMin = distPx;
+            const curPt = map.latLngToContainerPoint([p[2], p[3]]);
+            if (prevPt !== null) {
+              const dx = curPt.x - prevPt.x;
+              const dy = curPt.y - prevPt.y;
+              const len2 = dx * dx + dy * dy;
+              let t = 0;
+              if (len2 > 1e-6) {
+                t = Math.max(0, Math.min(1, ((cx - prevPt.x) * dx + (cy - prevPt.y) * dy) / len2));
               }
-            } else {
-              if (distPx > peakSinceMin) peakSinceMin = distPx;
-              const rise = peakSinceMin - curMin.distPx;
-              if (distPx < curMin.distPx && rise < PROMINENCE_PX) {
-                curMin = { distPx, idx: prevIdx, a: activePts[prevIdx], b: p, t };
-                peakSinceMin = distPx;
-              } else if (rise >= PROMINENCE_PX && distPx <= ENTER_PX && distPx < peakSinceMin) {
-                passes.push(curMin);
-                curMin = { distPx, idx: prevIdx, a: activePts[prevIdx], b: p, t };
-                peakSinceMin = distPx;
-              } else if (distPx > ENTER_PX + PROMINENCE_PX) {
-                passes.push(curMin);
-                curMin = null;
-                peakSinceMin = 0;
+              const projX = prevPt.x + t * dx;
+              const projY = prevPt.y + t * dy;
+              const distPx = Math.hypot(cx - projX, cy - projY);
+
+              if (curMin === null) {
+                if (distPx <= ENTER_PX) {
+                  curMin = { distPx, segIdx: si, idx: prevIdx, a: sPts[prevIdx], b: p, t };
+                  peakSinceMin = distPx;
+                }
+              } else {
+                if (distPx > peakSinceMin) peakSinceMin = distPx;
+                const rise = peakSinceMin - curMin.distPx;
+                if (distPx < curMin.distPx && rise < PROMINENCE_PX) {
+                  curMin = { distPx, segIdx: si, idx: prevIdx, a: sPts[prevIdx], b: p, t };
+                  peakSinceMin = distPx;
+                } else if (rise >= PROMINENCE_PX && distPx <= ENTER_PX && distPx < peakSinceMin) {
+                  passes.push(curMin);
+                  curMin = { distPx, segIdx: si, idx: prevIdx, a: sPts[prevIdx], b: p, t };
+                  peakSinceMin = distPx;
+                } else if (distPx > ENTER_PX + PROMINENCE_PX) {
+                  passes.push(curMin);
+                  curMin = null;
+                  peakSinceMin = 0;
+                }
               }
             }
+            prevPt = curPt;
+            prevIdx = i;
           }
-          prevPt = curPt;
-          prevIdx = i;
+          if (curMin !== null) passes.push(curMin);
         }
-        if (curMin !== null) passes.push(curMin);
 
         if (!passes.length) {
           hideHover();
@@ -819,27 +1050,28 @@
 
         // Convert to samples and expand stationary dwells in time mode into stable shaded spans
         const rawSamples = passes.map((ps) => {
-          const sample = interpolateBetween(ps.a, ps.b, ps.t);
+          const sPts = segLayouts[ps.segIdx].pts;
+          const sample = interpolateBetween(ps.segIdx, ps.a, ps.b, ps.t);
           if (isTimeMode && sample.lat != null && sample.lon != null) {
             const DWELL_M = 35;
             const anchor = L.latLng(sample.lat, sample.lon);
             let lo = ps.idx;
             while (lo > 0) {
-              const q = activePts[lo - 1];
+              const q = sPts[lo - 1];
               if (q.length < 4 || q[2] == null || q[3] == null) break;
               if (anchor.distanceTo(L.latLng(q[2], q[3])) <= DWELL_M) lo--;
               else break;
             }
-            let hi = Math.min(activePts.length - 1, ps.idx + 1);
-            while (hi < activePts.length - 1) {
-              const q = activePts[hi + 1];
+            let hi = Math.min(sPts.length - 1, ps.idx + 1);
+            while (hi < sPts.length - 1) {
+              const q = sPts[hi + 1];
               if (q.length < 4 || q[2] == null || q[3] == null) break;
               if (anchor.distanceTo(L.latLng(q[2], q[3])) <= DWELL_M) hi++;
               else break;
             }
-            const xStart = xValOf(activePts[lo]);
-            const xEnd = xValOf(activePts[hi]);
-            if (xForVal(xEnd) - xForVal(xStart) >= 6) {
+            const xStart = segXValOf(ps.segIdx, sPts[lo]);
+            const xEnd = segXValOf(ps.segIdx, sPts[hi]);
+            if (xForSegVal(ps.segIdx, xEnd) - xForSegVal(ps.segIdx, xStart) >= 6) {
               sample.xStart = xStart;
               sample.xEnd = xEnd;
               sample.xVal = (xStart + xEnd) / 2;
@@ -852,11 +1084,13 @@
         for (let i = 1; i < rawSamples.length; i++) {
           const prev = merged[merged.length - 1];
           const cur = rawSamples[i];
+          const sameSeg = prev.sample.segIdx === cur.sample.segIdx;
           const spansOverlap =
+            sameSeg &&
             prev.sample.xEnd != null &&
             cur.sample.xStart != null &&
             cur.sample.xStart <= prev.sample.xEnd;
-          if (spansOverlap || Math.abs(cur.sample.xVal - prev.sample.xVal) < MIN_SEP_X) {
+          if (sameSeg && (spansOverlap || Math.abs(cur.sample.xVal - prev.sample.xVal) < MIN_SEP_X)) {
             if (cur.distPx < prev.distPx) merged[merged.length - 1] = cur;
           } else {
             merged.push(cur);
@@ -1163,7 +1397,7 @@
           }
           if (props.elevation && el.dataset.elevationId) {
             const chartEl = document.getElementById(el.dataset.elevationId);
-            renderElevation(chartEl, props.elevation, map, trackLines);
+            renderElevation(chartEl, props.elevation, map, trackLines, props.elevation_segments, props.elevation_gaps);
           }
         })
         .catch(() => {});
