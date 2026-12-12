@@ -548,9 +548,29 @@ def match_gpx_to_hills(pts: List[Tuple[float, float, Optional[float]]], hills: D
             if best_ele is None or abs(best_ele - h["metres"]) <= 30.0:
                 hits.append(hid)
             else:
-                near_misses.append({"id": hid, "name": h["name"], "dist_m": round(best_d, 1), "reason": "elevation"})
+                near_misses.append(
+                    {
+                        "id": hid,
+                        "name": h["name"],
+                        "metres": h["metres"],
+                        "classes": h.get("classes") or [],
+                        "dist_m": round(best_d, 1),
+                        "track_ele_m": round(best_ele, 1),
+                        "reason": "elevation",
+                    }
+                )
         elif best_d <= 100.0:
-            near_misses.append({"id": hid, "name": h["name"], "dist_m": round(best_d, 1), "reason": "25-100m"})
+            near_misses.append(
+                {
+                    "id": hid,
+                    "name": h["name"],
+                    "metres": h["metres"],
+                    "classes": h.get("classes") or [],
+                    "dist_m": round(best_d, 1),
+                    "track_ele_m": round(best_ele, 1) if best_ele is not None else None,
+                    "reason": "25-100m",
+                }
+            )
     return sorted(hits), near_misses
 
 
@@ -839,8 +859,17 @@ def main():
             if dobih_hills and not fm.get("hills_reviewed"):
                 matched, nears = match_gpx_to_hills(gpx_data["points"], dobih_hills)
                 hills = sorted(set(hills) | set(matched))
+                nears = [nm for nm in nears if nm["id"] not in hills]
                 if nears:
-                    near_miss_report.append({"url": url, "title": title, "near_misses": nears})
+                    near_miss_report.append(
+                        {
+                            "date": date_ymd,
+                            "url": url,
+                            "title": title,
+                            "rel_path": rel_path,
+                            "near_misses": nears,
+                        }
+                    )
 
             pub_gpx_data = gpx_data
             if not strip_loc and exclusion_zones and gpx_data["points"]:
@@ -2039,6 +2068,32 @@ def main():
         ]
         missing_subtitle_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
 
+        dobih_near_misses = []
+        for entry in near_miss_report:
+            for nm in entry["near_misses"]:
+                if nm["reason"] == "elevation":
+                    ele_str = f"{nm['track_ele_m']:.0f} m" if nm.get("track_ele_m") is not None else "?"
+                    details = f"Elevation mismatch (track {ele_str} vs hill {nm['metres']:.0f} m)"
+                else:
+                    details = "25–100 m from summit"
+                dobih_near_misses.append(
+                    {
+                        "date": entry["date"],
+                        "post_title": entry["title"],
+                        "post_url": entry["url"],
+                        "rel_path": entry["rel_path"],
+                        "hill_id": nm["id"],
+                        "hill_name": nm["name"],
+                        "metres": nm["metres"],
+                        "classes": nm.get("classes") or [],
+                        "dist_m": nm["dist_m"],
+                        "reason": nm["reason"],
+                        "track_ele_m": nm.get("track_ele_m"),
+                        "details": details,
+                    }
+                )
+        dobih_near_misses.sort(key=lambda x: (x["date"], -x["dist_m"]), reverse=True)
+
         (gen_data / "maintenance.json").write_text(
             json.dumps(
                 {
@@ -2049,6 +2104,7 @@ def main():
                     "data": data_items,
                     "unpublished_posts": unpublished_posts,
                     "missing_subtitle_posts": missing_subtitle_posts,
+                    "dobih_near_misses": dobih_near_misses,
                 },
                 indent=2,
                 ensure_ascii=False,
