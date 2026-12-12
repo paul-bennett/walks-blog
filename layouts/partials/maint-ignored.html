@@ -1,0 +1,25 @@
+{{- /* Returns true if a page's front matter `maintenance_ignore` suppresses the given check name. */ -}}
+{{- $page := .page -}}
+{{- $check := lower (replace (string .check) "_" "-") -}}
+{{- $aliases := slice $check -}}
+{{- if eq $check "uncategorised" -}}
+  {{- $aliases = slice "uncategorised" "uncategorized" -}}
+{{- end -}}
+{{- $raw := $page.Params.maintenance_ignore -}}
+{{- $ignored := false -}}
+{{- if eq (printf "%T" $raw) "bool" -}}
+  {{- $ignored = $raw -}}
+{{- else if eq (printf "%T" $raw) "string" -}}
+  {{- $v := lower (replace (strings.TrimSpace $raw) "_" "-") -}}
+  {{- if or (eq $v "all") (eq $v "*") (in $aliases $v) -}}
+    {{- $ignored = true -}}
+  {{- end -}}
+{{- else if $raw -}}
+  {{- range $raw -}}
+    {{- $v := lower (replace (strings.TrimSpace (string .)) "_" "-") -}}
+    {{- if or (eq $v "all") (eq $v "*") (in $aliases $v) -}}
+      {{- $ignored = true -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- return $ignored -}}

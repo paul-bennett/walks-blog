@@ -90,6 +90,44 @@ def format_duration_human(total_minutes: int) -> str:
     return " ".join(parts)
 
 
+MAINTENANCE_IGNORE_ALIASES = {
+    "distance-discrepancy": {"distance-discrepancy", "distance-discrepancies", "distance"},
+    "near-misses": {"near-misses", "near-miss", "dobih-near-misses", "hills"},
+    "missing-subtitle": {"missing-subtitle", "missing-subtitles", "subtitle", "subtitles"},
+    "uncategorised": {"uncategorised", "uncategorized"},
+    "location-warning": {"location-warning", "location-warnings"},
+}
+
+
+def should_ignore_maintenance(fm: Dict, check: str) -> bool:
+    """Return True if post front matter suppresses a given advisory maintenance check.
+
+    Supports:
+      maintenance_ignore: true
+      maintenance_ignore: all
+      maintenance_ignore: distance-discrepancy
+      maintenance_ignore: [distance-discrepancy, near-misses]
+    Also honours legacy `hills_reviewed: true` for `near-misses`.
+    """
+    if check == "near-misses" and fm.get("hills_reviewed"):
+        return True
+    raw = fm.get("maintenance_ignore")
+    if not raw:
+        return False
+    if raw is True:
+        return True
+    if isinstance(raw, str):
+        tokens = {raw.strip().lower().replace("_", "-")}
+    elif isinstance(raw, (list, tuple, set)):
+        tokens = {str(x).strip().lower().replace("_", "-") for x in raw if x is not None}
+    else:
+        return False
+    if "all" in tokens or "*" in tokens:
+        return True
+    accepted = MAINTENANCE_IGNORE_ALIASES.get(check, {check})
+    return bool(tokens & accepted)
+
+
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp = math.radians(lat2 - lat1)
@@ -895,6 +933,7 @@ def main():
     all_photo_markers: List[Dict] = []
     near_miss_report = []
     discrepancies = []
+    distance_discrepancies: List[Dict] = []
 
     for md in sorted(posts_dir.rglob("index.md")):
         fm, body = read_front_matter(md)
@@ -970,9 +1009,24 @@ def main():
                 d_km = gpx_data["distance_km"]
                 d_mi = d_km / KM_PER_MILE
             elif d_mi > 0 and gpx_data["distance_km"] > 0:
-                diff_mi = abs(d_mi - gpx_data["distance_km"] / KM_PER_MILE)
-                if diff_mi > 0.5 and diff_mi / d_mi > 0.2:
-                    discrepancies.append(f"{url}: front matter {d_mi:.2f} mi vs track {gpx_data['distance_km']/KM_PER_MILE:.2f} mi")
+                track_mi = gpx_data["distance_km"] / KM_PER_MILE
+                diff_mi = abs(d_mi - track_mi)
+                if diff_mi > 0.5 and diff_mi / d_mi > 0.2 and not should_ignore_maintenance(fm, "distance-discrepancy"):
+                    discrepancies.append(f"{url}: front matter {d_mi:.2f} mi vs track {track_mi:.2f} mi")
+                    distance_discrepancies.append(
+                        {
+                            "date": date_ymd,
+                            "post_title": title,
+                            "post_url": url,
+                            "rel_path": rel_path,
+                            "front_matter_mi": round(d_mi, 2),
+                            "track_mi": round(track_mi, 2),
+                            "diff_mi": round(track_mi - d_mi, 2),
+                            "abs_diff_mi": round(diff_mi, 2),
+                            "pct_diff": round((diff_mi / d_mi) * 100.0, 1),
+                            "track_files": gpx_rel,
+                        }
+                    )
             if ascent_m == 0 and gpx_data["ascent_m"] > 0:
                 ascent_m = gpx_data["ascent_m"]
 
@@ -980,7 +1034,7 @@ def main():
                 matched, nears = match_gpx_to_hills(gpx_data["points"], dobih_hills)
                 hills = sorted(set(hills) | set(matched))
                 nears = [nm for nm in nears if nm["id"] not in hills]
-                if nears:
+                if nears and not should_ignore_maintenance(fm, "near-misses"):
                     near_miss_report.append(
                         {
                             "date": date_ymd,
@@ -995,11 +1049,14 @@ def main():
             if not strip_loc and exclusion_zones and gpx_data["segments"]:
                 pub_segments: List[List[Tuple]] = []
                 any_trimmed = False
+                ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
                 for seg_pts in gpx_data["segments"]:
                     pub_pts, t_events = process_track_exclusions(
                         seg_pts, exclusion_zones, default_track_policy
                     )
                     for ev in t_events:
+                        if ev["action"] == "warn" and ignore_loc_warn:
+                            continue
                         track_privacy_events.append(
                             {
                                 "date": date_ymd,
@@ -1053,6 +1110,7 @@ def main():
                 )
         elif bundle_imgs:
             captions = extract_md_image_captions(body)
+            ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
             for img_f in bundle_imgs:
                 if img_f.suffix.lower() not in (".jpg", ".jpeg"):
                     continue
@@ -1090,7 +1148,7 @@ def main():
                     )
                 else:
                     warn_text = None
-                    if matched_warn_zone is not None:
+                    if matched_warn_zone is not None and not ignore_loc_warn:
                         warn_dist_m = int(round(matched_warn_dist))
                         warn_text = f"Near {matched_warn_zone['label']} ({warn_dist_m} m)"
                         location_warnings.append(
@@ -1146,7 +1204,7 @@ def main():
             or bool(start and end)
             or bool(post_walks)
         )
-        if is_walk_post and not unpublished:
+        if is_walk_post and not unpublished and not should_ignore_maintenance(fm, "missing-subtitle"):
             if walk_legs:
                 missing_leg_n = sum(
                     1
@@ -2201,6 +2259,7 @@ def main():
             if p["unpublished"]
         ]
         missing_subtitle_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
+        distance_discrepancies.sort(key=lambda x: (x["date"], x["abs_diff_mi"]), reverse=True)
 
         dobih_near_misses = []
         for entry in near_miss_report:
@@ -2238,6 +2297,7 @@ def main():
                     "data": data_items,
                     "unpublished_posts": unpublished_posts,
                     "missing_subtitle_posts": missing_subtitle_posts,
+                    "distance_discrepancies": distance_discrepancies,
                     "dobih_near_misses": dobih_near_misses,
                 },
                 indent=2,

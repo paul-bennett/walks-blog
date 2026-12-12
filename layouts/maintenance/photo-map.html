@@ -94,7 +94,9 @@
     <p style="color:var(--text-muted);font-size:0.9rem;">
       These photographs are outside the strip radius but within the warning distance of an exclusion zone.
       Their GPS metadata is <strong>not</strong> currently stripped — review them and either widen
-      <code>strip_radius_m</code> or set <code>strip_location: true</code> in the post's front matter if needed.
+      <code>strip_radius_m</code>, set <code>strip_location: true</code> in front matter, or add
+      <code>maintenance_ignore: [location-warning]</code> to dismiss advisory warnings on a post
+      (actual stripping inside <code>strip_radius_m</code> is never disabled).
     </p>
     <table class="data-table" data-sortable>
       <thead>

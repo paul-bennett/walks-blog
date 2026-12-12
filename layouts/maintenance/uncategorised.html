@@ -1,13 +1,13 @@
 {{ define "main" }}
   {{ $uncat := slice }}
   {{ range (where site.RegularPages "Section" "posts").ByDate.Reverse }}
-    {{ if eq (len (.Params.categories | default slice)) 0 }}
+    {{ if and (eq (len (.Params.categories | default slice)) 0) (not (partial "maint-ignored.html" (dict "page" . "check" "uncategorised"))) }}
       {{ $uncat = $uncat | append . }}
     {{ end }}
   {{ end }}
   <div class="panel">
     <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $uncat) }})</h1>
-    <p style="color:var(--text-muted);font-size:0.9rem;">All posts without any assigned <code>categories</code>.</p>
+    <p style="color:var(--text-muted);font-size:0.9rem;">All posts without any assigned <code>categories</code>. Add <code>maintenance_ignore: [uncategorised]</code> in front matter to dismiss a post.</p>
     {{ if $uncat }}
     <table class="data-table">
       <thead><tr><th>Date</th><th>Title</th><th>Status</th><th>Tags</th><th>Source</th></tr></thead>
