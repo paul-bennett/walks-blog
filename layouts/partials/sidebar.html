@@ -6,6 +6,7 @@
   {{ $unpub := $m.unpublished_posts | default slice }}
   {{ $missingSub := $m.missing_subtitle_posts | default slice }}
   {{ $missingTracks := $m.missing_track_posts | default slice }}
+  {{ $missingWalkData := $m.missing_walk_data_posts | default slice }}
   {{ $distDisc := $m.distance_discrepancies | default slice }}
   {{ $nearMisses := $m.dobih_near_misses | default slice }}
   {{ $uncatCount := partialCached "uncat-count.html" . }}
@@ -50,6 +51,10 @@
       <li>
         <a href="{{ "/maintenance/missing-tracks/" | relURL }}">Missing tracks</a>
         <span class="tree-count">({{ partial "num.html" (len $missingTracks) }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/missing-walk-data/" | relURL }}">Missing walk data</a>
+        <span class="tree-count">({{ partial "num.html" (len $missingWalkData) }})</span>
       </li>
       <li>
         <a href="{{ "/maintenance/distance-discrepancies/" | relURL }}">Distance discrepancies</a>

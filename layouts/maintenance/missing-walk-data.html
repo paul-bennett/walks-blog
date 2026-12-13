@@ -1,0 +1,42 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $items := $m.missing_walk_data_posts | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Posts in the Walks category (or any of its subcategories) whose front matter is missing a distance
+      (<code>distance_mi</code> or <code>distance_km</code>), an ascent (<code>ascent_m</code>), or a duration
+      (<code>duration</code>, or both <code>moving_duration</code> and <code>elapsed_duration</code>).
+      For multi-leg posts, a field also counts as present if every entry in <code>walk_legs</code> has it.
+      Values derived from GPX/FIT tracks are not counted.
+      Add <code>maintenance_ignore: [missing-walk-data]</code> in front matter to dismiss a post.
+      This page is only built on staging.
+    </p>
+    {{ if $items }}
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Title</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Categories</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Missing</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .url | relURL }}">{{ .title }}</a></td>
+          <td>{{ delimit (.categories | default slice) ", " }}</td>
+          <td>{{ delimit (.missing | default slice) ", " }}</td>
+          <td><code>content/{{ .rel_path }}/index.md</code></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>All walk posts have distance, ascent and duration.</p>
+    {{ end }}
+  </div>
+{{ end }}

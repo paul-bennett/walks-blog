@@ -95,6 +95,7 @@ MAINTENANCE_IGNORE_ALIASES = {
     "near-misses": {"near-misses", "near-miss", "dobih-near-misses", "hills"},
     "missing-subtitle": {"missing-subtitle", "missing-subtitles", "subtitle", "subtitles"},
     "missing-track": {"missing-track", "missing-tracks", "no-track", "no-tracks"},
+    "missing-walk-data": {"missing-walk-data", "walk-data", "missing-data"},
     "uncategorised": {"uncategorised", "uncategorized"},
     "location-warning": {"location-warning", "location-warnings"},
 }
@@ -861,6 +862,21 @@ def main():
 
     _collect_walk_flags((tree_cfg or {}).get("categories"), False, False, None, 0)
 
+    # Slugs of the top-level "Walks" category and every descendant; posts in any of these
+    # are expected to carry distance, ascent and duration front matter.
+    walks_tree_slugs = set()
+
+    def _collect_walks_subtree(nodes, inside: bool = False):
+        for n in nodes or []:
+            slug = slugify(n["name"])
+            here = inside or slug == "walks"
+            if here:
+                walks_tree_slugs.add(slug)
+            _collect_walks_subtree(n.get("children") or [], here)
+
+    _collect_walks_subtree((tree_cfg or {}).get("categories"))
+    walks_tree_slugs.add("walks")
+
     def resolve_track_color(fm: Dict, post_cats: List[str]) -> str:
         override = fm.get("map_color") or fm.get("track_color") or fm.get("color")
         if override and str(override).strip():
@@ -975,6 +991,7 @@ def main():
     track_privacy_events: List[Dict] = []
     missing_subtitle_posts: List[Dict] = []
     missing_track_posts: List[Dict] = []
+    missing_walk_data_posts: List[Dict] = []
     all_photo_markers: List[Dict] = []
     near_miss_report = []
     discrepancies = []
@@ -1419,6 +1436,45 @@ def main():
                     "distance_mi": round(d_mi, 2),
                 }
             )
+        in_walks_tree = any(slugify(c) in walks_tree_slugs for c in post_cats)
+        if in_walks_tree and not unpublished and not should_ignore_maintenance(fm, "missing-walk-data"):
+            # Checked against front matter only (values derived from GPX/FIT don't count).
+            legs = [leg for leg in walk_legs if isinstance(leg, dict)]
+
+            def _has(src: Dict, key: str) -> bool:
+                v = src.get(key)
+                return v is not None and str(v).strip() != ""
+
+            def _has_any(keys) -> bool:
+                if any(_has(fm, k) for k in keys):
+                    return True
+                return bool(legs) and all(any(_has(leg, k) for k in keys) for leg in legs)
+
+            missing: List[str] = []
+            if not _has_any(("distance_mi", "distance_km")):
+                missing.append("distance")
+            if not _has_any(("ascent_m",)):
+                missing.append("ascent")
+            if not _has_any(("duration",)):
+                has_moving = _has_any(("moving_duration",))
+                has_elapsed = _has_any(("elapsed_duration",))
+                if not has_moving and not has_elapsed:
+                    missing.append("duration")
+                elif not has_moving:
+                    missing.append("moving_duration")
+                elif not has_elapsed:
+                    missing.append("elapsed_duration")
+            if missing:
+                missing_walk_data_posts.append(
+                    {
+                        "title": title,
+                        "url": url,
+                        "date": date_ymd,
+                        "rel_path": rel_path,
+                        "categories": post_cats,
+                        "missing": missing,
+                    }
+                )
 
         posts.append(
             {
@@ -2480,6 +2536,7 @@ def main():
         ]
         missing_subtitle_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         missing_track_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
+        missing_walk_data_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         distance_discrepancies.sort(key=lambda x: (x["date"], x["abs_diff_mi"]), reverse=True)
 
         dobih_near_misses = []
@@ -2519,6 +2576,7 @@ def main():
                     "unpublished_posts": unpublished_posts,
                     "missing_subtitle_posts": missing_subtitle_posts,
                     "missing_track_posts": missing_track_posts,
+                    "missing_walk_data_posts": missing_walk_data_posts,
                     "distance_discrepancies": distance_discrepancies,
                     "dobih_near_misses": dobih_near_misses,
                 },
