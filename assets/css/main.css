@@ -308,6 +308,30 @@ blockquote {
 .badge-hill-list { border-color: var(--brand); color: var(--link); }
 .badge-hill-list:hover { background: var(--brand); color: #1a1a1a; text-decoration: none; }
 span.badge[title] { cursor: help; }
+.badge-off,
+.badge-hill-list.badge-off {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.17);
+  transition: color 0.15s, border-color 0.15s;
+}
+.badge-hill-list.badge-off:hover {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+/* "Hills on this walk" section on single posts */
+.post-hills { margin-top: 1.25rem; }
+.post-hills-title { margin: 0 0 0.6rem; color: var(--brand); }
+.post-hills-list { list-style: none; margin: 0; padding: 0; }
+.post-hill { margin: 0 0 0.75rem; }
+.post-hill:last-child { margin-bottom: 0; }
+.post-hill-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.5rem; }
+.post-hill-head .badge { margin-right: 0; }
+.post-hill-height { color: var(--text-muted); font-size: 0.9rem; }
+.post-hill-classes { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; }
+.post-hill-classes .badge { margin-right: 0; }
 
 .progress-bar {
   width: 100%;

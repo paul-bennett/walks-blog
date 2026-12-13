@@ -1,14 +1,33 @@
 {{ $hills := index (hugo.Data.generated.hills.post_hills | default dict) .RelPermalink }}
 {{ if $hills }}
-<section class="panel" style="margin-top:1.25rem;">
-  <h3 style="margin:0 0 0.6rem;color:var(--brand);">Hills on this walk</h3>
-  <ul style="margin:0;padding-left:1.2rem;">
+{{- $lists := hugo.Data.hill_lists.lists | default slice -}}
+{{- $listCodes := slice -}}
+{{- range $lists }}{{ $listCodes = $listCodes | append (string .code) }}{{ end -}}
+<section class="post-hills">
+  <h3 class="post-hills-title">Hills on this walk</h3>
+  <ul class="post-hills-list">
     {{ range $hills }}
-    <li>
-      <a href="{{ printf "/hills/%s/" .slug | relURL }}"><strong>{{ .name }}</strong></a>
-      ({{ partial "num.html" .metres }} m / {{ partial "num.html" .feet }} ft)
-      {{ if .first_ascent }}<span class="badge badge-first" title="First ascent">★ First ascent</span>{{ end }}
-      {{ range .classes }}{{ partial "hill-class-badge.html" . }}{{ end }}
+    {{- $classes := .classes | default slice -}}
+    <li class="post-hill">
+      <div class="post-hill-head">
+        <a href="{{ printf "/hills/%s/" .slug | relURL }}"><strong>{{ .name }}</strong></a>
+        <span class="post-hill-height">{{ partial "num.html" .metres }} m / {{ partial "num.html" .feet }} ft</span>
+        {{ if .first_ascent }}<span class="badge badge-first" title="First ascent">★ First ascent</span>{{ end }}
+      </div>
+      <div class="post-hill-classes">
+        {{- /* Every configured hill list, in config order: lit if the hill is on it, dimmed ("off") if not. */ -}}
+        {{- range $lists -}}
+          {{- if in $classes (string .code) -}}
+            {{ partial "hill-class-badge.html" .code }}
+          {{- else -}}
+            <a class="badge badge-hill-list badge-off" href="{{ printf "/hills/%s/" .slug | relURL }}" title="Not one of the {{ .name }}">{{ .code }}</a>
+          {{- end -}}
+        {{- end -}}
+        {{- /* Any other DoBIH classifications the hill carries. */ -}}
+        {{- range $classes -}}
+          {{- if not (in $listCodes (string .)) }}{{ partial "hill-class-badge.html" . }}{{ end -}}
+        {{- end -}}
+      </div>
     </li>
     {{ end }}
   </ul>
