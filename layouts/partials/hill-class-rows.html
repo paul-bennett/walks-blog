@@ -1,0 +1,25 @@
+{{- /* Renders a hill's classifications as two rows:
+       1. every configured hill list (data/hill_lists.yaml) in config order — lit if the hill is on it,
+          dimmed and struck through if not;
+       2. any other DoBIH classifications the hill carries. */ -}}
+{{- $classes := .classes | default slice -}}
+{{- $lists := hugo.Data.hill_lists.lists | default slice -}}
+{{- $listCodes := slice -}}
+{{- range $lists }}{{ $listCodes = $listCodes | append (string .code) }}{{ end -}}
+{{- $others := slice -}}
+{{- range $classes }}{{ if not (in $listCodes (string .)) }}{{ $others = $others | append . }}{{ end }}{{ end -}}
+<div class="hill-class-rows">
+  {{- if $lists }}
+  <div class="hill-class-row hill-class-row-lists">
+    {{- range $lists -}}
+      {{- $on := in $classes (string .code) -}}
+      <a class="badge badge-hill-list{{ if not $on }} badge-off{{ end }}" href="{{ printf "/hills/%s/" .slug | relURL }}" title="{{ if $on }}{{ .name }} — {{ .description }}{{ else }}Not one of the {{ .name }}{{ end }}">{{ if $on }}{{ .code }}{{ else }}<s>{{ .code }}</s>{{ end }}</a>
+    {{- end -}}
+  </div>
+  {{- end }}
+  {{- if $others }}
+  <div class="hill-class-row hill-class-row-other">
+    {{- range $others }}{{ partial "hill-class-badge.html" . }}{{ end -}}
+  </div>
+  {{- end }}
+</div>
