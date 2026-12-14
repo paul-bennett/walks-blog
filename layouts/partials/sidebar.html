@@ -10,6 +10,8 @@
   {{ $distDisc := $m.distance_discrepancies | default slice }}
   {{ $nearMisses := $m.dobih_near_misses | default slice }}
   {{ $uncatCount := partialCached "uncat-count.html" . }}
+  {{ $unknownCat := $m.unknown_category_posts | default slice }}
+  {{ $catIssueCount := add $uncatCount (len $unknownCat) }}
   {{ $igCount := 0 }}
   {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
@@ -65,8 +67,8 @@
         <span class="tree-count">({{ partial "num.html" (len $nearMisses) }})</span>
       </li>
       <li>
-        <a href="{{ "/maintenance/uncategorised/" | relURL }}">Uncategorised</a>
-        <span class="tree-count">({{ partial "num.html" $uncatCount }})</span>
+        <a href="{{ "/maintenance/uncategorised/" | relURL }}">Category issues</a>
+        <span class="tree-count">({{ partial "num.html" $catIssueCount }})</span>
       </li>
       <li>
         <a href="{{ "/maintenance/photo-map/" | relURL }}">Photo map</a>
