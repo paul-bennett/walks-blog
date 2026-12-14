@@ -97,6 +97,7 @@ MAINTENANCE_IGNORE_ALIASES = {
     "missing-track": {"missing-track", "missing-tracks", "no-track", "no-tracks"},
     "missing-walk-data": {"missing-walk-data", "walk-data", "missing-data"},
     "uncategorised": {"uncategorised", "uncategorized"},
+    "unknown-category": {"unknown-category", "unknown-categories"},
     "location-warning": {"location-warning", "location-warnings"},
 }
 
@@ -834,6 +835,7 @@ def main():
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
     completed_slugs = set()
+    known_category_slugs = set()
     cat_colors: Dict[str, Tuple[str, int]] = {}  # slug -> (color, priority)
 
     def _collect_walk_flags(
@@ -849,6 +851,7 @@ def main():
             val_color = str(n["color"]).strip() if n.get("color") else inherited_color
             val_priority = int(n["color_priority"]) if "color_priority" in n and n["color_priority"] is not None else inherited_priority
             slug = slugify(n["name"])
+            known_category_slugs.add(slug)
             if val_color:
                 cat_colors[slug] = (val_color, val_priority)
             children = n.get("children") or []
@@ -992,6 +995,7 @@ def main():
     missing_subtitle_posts: List[Dict] = []
     missing_track_posts: List[Dict] = []
     missing_walk_data_posts: List[Dict] = []
+    unknown_category_posts: List[Dict] = []
     all_photo_markers: List[Dict] = []
     near_miss_report = []
     discrepancies = []
@@ -1473,6 +1477,25 @@ def main():
                         "rel_path": rel_path,
                         "categories": post_cats,
                         "missing": missing,
+                    }
+                )
+        if (
+            known_category_slugs
+            and post_cats
+            and not unpublished
+            and not should_ignore_maintenance(fm, "unknown-category")
+        ):
+            unknown_cats = [str(c) for c in post_cats if slugify(str(c)) not in known_category_slugs]
+            if unknown_cats:
+                unknown_category_posts.append(
+                    {
+                        "title": title,
+                        "url": url,
+                        "date": date_ymd,
+                        "rel_path": rel_path,
+                        "draft": bool(fm.get("draft")),
+                        "categories": [str(c) for c in post_cats],
+                        "unknown_categories": unknown_cats,
                     }
                 )
 
@@ -2537,6 +2560,7 @@ def main():
         missing_subtitle_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         missing_track_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         missing_walk_data_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
+        unknown_category_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         distance_discrepancies.sort(key=lambda x: (x["date"], x["abs_diff_mi"]), reverse=True)
 
         dobih_near_misses = []
@@ -2577,6 +2601,7 @@ def main():
                     "missing_subtitle_posts": missing_subtitle_posts,
                     "missing_track_posts": missing_track_posts,
                     "missing_walk_data_posts": missing_walk_data_posts,
+                    "unknown_category_posts": unknown_category_posts,
                     "distance_discrepancies": distance_discrepancies,
                     "dobih_near_misses": dobih_near_misses,
                 },
