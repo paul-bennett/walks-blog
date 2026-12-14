@@ -330,8 +330,14 @@ span.badge[title] { cursor: help; }
 .post-hill-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.5rem; }
 .post-hill-head .badge { margin-right: 0; }
 .post-hill-height { color: var(--text-muted); font-size: 0.9rem; }
-.post-hill-classes { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; }
-.post-hill-classes .badge { margin-right: 0; }
+.post-hill .hill-class-rows { margin-top: 0.3rem; }
+
+/* Hill classification rows (post hills section + individual hill pages) */
+.hill-class-rows { display: flex; flex-direction: column; gap: 0.3rem; margin: 0 0 1rem; }
+.post-hill .hill-class-rows { margin-bottom: 0; }
+.hill-class-row { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.hill-class-row .badge { margin-right: 0; }
+.badge-off s { text-decoration-thickness: 1px; }
 
 .progress-bar {
   width: 100%;
