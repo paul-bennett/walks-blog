@@ -1,9 +1,18 @@
 # Pull-Based Hosting Setup (`<owner>/<blog-built>`)
 
 Zero hosting credentials are stored on GitHub. GitHub Actions builds `live` and
-`staging` on every push to `main` (plus daily at 06:00 UTC for scheduled posts)
-and pushes incremental commits to your private `<owner>/<blog-built>`
-repository. Your web host pulls changes via a read-only deploy key.
+`staging` on every push to `main` — plus an hourly check at `:01` UTC that skips
+the build in a few seconds unless a future-dated post has become due (with a full
+daily rebuild at 06:01 UTC) — and pushes incremental commits to your private
+`<owner>/<blog-built>` repository. Your web host pulls changes via a read-only
+deploy key.
+
+## 0. Copy the example GitHub Actions workflow
+
+Copy [`exampleSite/.github/workflows/deploy.yml`](../exampleSite/.github/workflows/deploy.yml)
+into `.github/workflows/deploy.yml` in your content repository. It uses
+`themes/walks-blog/tools/check_scheduled.py` on hourly cron runs to avoid
+running Hugo when no scheduled post has gone live yet.
 
 ## 1. Create a write deploy key for GitHub Actions
 
@@ -20,9 +29,9 @@ ssh-keygen -t ed25519 -N "" -C "actions-push-blog-built" -f /tmp/actions_blog_bu
 2. In **`<owner>/<blog-content>`** → Settings → Secrets and variables → Actions → **Secrets**:
    - Name: `BUILT_REPO_DEPLOY_KEY`
    - Value: paste the private key `/tmp/actions_blog_built`
-3. Optional repository **Variables** in `<owner>/<blog-content>` (Settings → Secrets and variables → Actions → Variables):
-   - `STAGING_BASE_URL` (e.g. `https://staging.example.org/`)
-   - `BUILT_REPO` (e.g. `<owner>/<blog-built>`)
+3. Repository **Variables** in `<owner>/<blog-content>` (Settings → Secrets and variables → Actions → Variables):
+   - `BUILT_REPO` (required, e.g. `<owner>/<blog-built>`)
+   - `STAGING_BASE_URL` (optional, e.g. `https://staging.example.org/`)
 4. Delete the temporary files: `rm /tmp/actions_blog_built /tmp/actions_blog_built.pub`.
 
 ## 2. Create a read-only deploy key on your web host

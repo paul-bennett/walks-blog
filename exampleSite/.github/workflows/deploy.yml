@@ -1,0 +1,174 @@
+# Example GitHub Actions workflow for a walks-blog content repository.
+# Copy to .github/workflows/deploy.yml in your content repo and configure the
+# secret/variables described in themes/walks-blog/docs/HOSTING.md:
+#   Secret:    BUILT_REPO_DEPLOY_KEY  (SSH private key with write access to BUILT_REPO)
+#   Variables: BUILT_REPO             (e.g. "your-user/blog-built")
+#              STAGING_BASE_URL       (e.g. "https://staging.example.org/")
+name: Build and Publish
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Hourly check at :01 UTC: skips the build in ~5s unless a future-dated post
+    # has become due since the last live build (plus a full daily rebuild at 06:01 UTC).
+    - cron: "1 * * * *"
+  workflow_dispatch:
+    inputs:
+      squash:
+        description: "Reset live/staging history to a single fresh commit"
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-and-publish
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Check whether a scheduled build is needed
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DEPLOY_KEY: ${{ secrets.BUILT_REPO_DEPLOY_KEY }}
+          BUILT_REPO: ${{ vars.BUILT_REPO }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "schedule" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "Non-scheduled event (${EVENT_NAME}); running full build."
+            exit 0
+          fi
+
+          LIVE_PATHS=""
+          if [ -n "${DEPLOY_KEY:-}" ] && [ -n "${BUILT_REPO:-}" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_built_repo
+            chmod 600 ~/.ssh/id_built_repo
+            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+            export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_built_repo -o IdentitiesOnly=yes"
+            tmp=$(mktemp -d)
+            if git clone --quiet --filter=blob:none --no-checkout --depth 1 --branch live --single-branch "git@github.com:${BUILT_REPO}.git" "$tmp" 2>/dev/null; then
+              git -C "$tmp" ls-tree -r --name-only HEAD > /tmp/live_paths.txt
+              LIVE_PATHS="/tmp/live_paths.txt"
+            fi
+            rm -rf "$tmp" || true
+          fi
+
+          if [ -n "$LIVE_PATHS" ]; then
+            python3 themes/walks-blog/tools/check_scheduled.py --live-paths "$LIVE_PATHS"
+          else
+            python3 themes/walks-blog/tools/check_scheduled.py
+          fi
+
+      - name: Set up Python
+        if: steps.check.outputs.should_build == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        if: steps.check.outputs.should_build == 'true'
+        run: pip install pyyaml fitdecode
+
+      - name: Install Hugo Extended
+        if: steps.check.outputs.should_build == 'true'
+        uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
+        with:
+          hugo-version: "0.172.1"
+          extended: true
+
+      - name: Pre-build and build live site
+        if: steps.check.outputs.should_build == 'true'
+        run: |
+          python3 themes/walks-blog/tools/prebuild.py
+          hugo --minify --gc --destination public-live
+          python3 themes/walks-blog/tools/postbuild.py public-live
+
+      - name: Pre-build and build staging site (drafts + future + noindex)
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 themes/walks-blog/tools/prebuild.py --staging
+          hugo --config hugo.toml,config/staging/hugo.toml \
+            --baseURL "${{ vars.STAGING_BASE_URL || 'https://staging.example.org/' }}" \
+            --minify --gc --destination public-staging
+          python3 themes/walks-blog/tools/postbuild.py public-staging
+
+      - name: Incrementally push live & staging branches to private deploy repo
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          DEPLOY_KEY: ${{ secrets.BUILT_REPO_DEPLOY_KEY }}
+          BUILT_REPO: ${{ vars.BUILT_REPO }}
+          SOURCE_SHA: ${{ github.sha }}
+          SQUASH: ${{ inputs.squash || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEPLOY_KEY:-}" ] || [ -z "${BUILT_REPO:-}" ]; then
+            echo "BUILT_REPO_DEPLOY_KEY secret or BUILT_REPO variable is not set; skipping push."
+            exit 0
+          fi
+          if [ ! -f ~/.ssh/id_built_repo ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_built_repo
+            chmod 600 ~/.ssh/id_built_repo
+            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_built_repo -o IdentitiesOnly=yes"
+          REMOTE="git@github.com:${BUILT_REPO}.git"
+
+          push_branch() {
+            local dir
+            dir="$(realpath "$1")"
+            local branch="$2"
+            local tmp
+            tmp=$(mktemp -d)
+            local msg="Build ${branch} from ${SOURCE_SHA:0:8} ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+
+            if [ "$SQUASH" != "true" ] && git clone --quiet --filter=blob:none --no-checkout --depth 1 --branch "$branch" --single-branch "$REMOTE" "$tmp" 2>/dev/null; then
+              (
+                export GIT_DIR="$tmp/.git"
+                export GIT_WORK_TREE="$dir"
+                git config gc.auto 0
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add -f -A
+                new_tree=$(git write-tree)
+                old_tree=$(git rev-parse 'HEAD^{tree}')
+                if [ "$new_tree" = "$old_tree" ]; then
+                  echo "No changes on ${branch}; skipping push."
+                  exit 0
+                fi
+                new_commit=$(git commit-tree "$new_tree" -p HEAD -m "$msg")
+                git update-ref "refs/heads/${branch}" "$new_commit"
+                git push origin "$branch"
+              )
+            else
+              (
+                git init -q "$tmp"
+                export GIT_DIR="$tmp/.git"
+                export GIT_WORK_TREE="$dir"
+                git config gc.auto 0
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add -f -A
+                new_tree=$(git write-tree)
+                new_commit=$(git commit-tree "$new_tree" -m "$msg")
+                git update-ref "refs/heads/${branch}" "$new_commit"
+                git symbolic-ref HEAD "refs/heads/${branch}"
+                git remote add origin "$REMOTE"
+                git push -f origin "$branch"
+              )
+            fi
+            rm -rf "$tmp" || true
+          }
+
+          push_branch public-live live
+          push_branch public-staging staging
