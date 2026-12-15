@@ -678,31 +678,55 @@ def load_dobih(csv_path: Path) -> Tuple[Dict[int, Dict], Dict[str, List[int]]]:
     return hills, by_class
 
 
-def match_gpx_to_hills(pts: List[Tuple[float, float, Optional[float]]], hills: Dict[int, Dict]) -> Tuple[List[int], List[Dict]]:
-    """Match GPX points against DoBIH summits: hit <= 25m (+ 30m vertical), near miss 25-100m."""
+def match_gpx_to_hills(
+    pts: List[Tuple[float, float, Optional[float]]],
+    hills: Dict[int, Dict],
+    extra_ids: Optional[List[int]] = None,
+) -> Tuple[List[int], List[Dict], Dict[str, int]]:
+    """Match GPX points against DoBIH summits: hit <= 25m (+ 30m vertical), near miss 25-100m.
+
+    Returns (ordered_hits, near_misses, hill_order) where ordered_hits is sorted chronologically
+    by first summit pass along pts, and hill_order maps str(hid) -> point index along pts
+    for hits, near misses, and any extra_ids (manual front-matter hills).
+    """
     if not pts or not hills:
-        return [], []
+        return [], [], {}
     lats = [p[0] for p in pts]
     lons = [p[1] for p in pts]
     min_lat, max_lat = min(lats) - 0.002, max(lats) + 0.002
     min_lon, max_lon = min(lons) - 0.003, max(lons) + 0.003
+    extra_set = set(extra_ids or [])
 
-    hits = []
-    near_misses = []
+    hits: List[Tuple[int, int]] = []
+    near_misses: List[Dict] = []
+    hill_order: Dict[str, int] = {}
     for hid, h in hills.items():
-        if not (min_lat <= h["lat"] <= max_lat and min_lon <= h["lon"] <= max_lon):
+        in_bbox = min_lat <= h["lat"] <= max_lat and min_lon <= h["lon"] <= max_lon
+        if not in_bbox and hid not in extra_set:
             continue
         best_d = 1e9
         best_ele = None
-        for lat, lon, ele, *_ in pts:
+        best_idx = 0
+        first_hit_idx: Optional[int] = None
+        for idx, (lat, lon, ele, *_) in enumerate(pts):
             d = haversine_m(lat, lon, h["lat"], h["lon"])
             if d < best_d:
                 best_d = d
                 best_ele = ele
+                best_idx = idx
+            if first_hit_idx is None and d <= 25.0 and (ele is None or abs(ele - h["metres"]) <= 30.0):
+                first_hit_idx = idx
+        if hid in extra_set:
+            hill_order[str(hid)] = first_hit_idx if first_hit_idx is not None else best_idx
+        if not in_bbox:
+            continue
         if best_d <= 25.0:
             if best_ele is None or abs(best_ele - h["metres"]) <= 30.0:
-                hits.append(hid)
+                order_idx = first_hit_idx if first_hit_idx is not None else best_idx
+                hits.append((order_idx, hid))
+                hill_order[str(hid)] = order_idx
             else:
+                hill_order[str(hid)] = best_idx
                 near_misses.append(
                     {
                         "id": hid,
@@ -715,6 +739,7 @@ def match_gpx_to_hills(pts: List[Tuple[float, float, Optional[float]]], hills: D
                     }
                 )
         elif best_d <= 100.0:
+            hill_order[str(hid)] = best_idx
             near_misses.append(
                 {
                     "id": hid,
@@ -726,7 +751,33 @@ def match_gpx_to_hills(pts: List[Tuple[float, float, Optional[float]]], hills: D
                     "reason": "25-100m",
                 }
             )
-    return sorted(hits), near_misses
+    hits.sort()
+    return [hid for _, hid in hits], near_misses, hill_order
+
+
+def _merge_hills_in_order(
+    fm_hills: List[int],
+    matched_hills: List[int],
+    hill_order: Dict[str, int],
+) -> List[int]:
+    """Deduplicate and order hills chronologically using track point indices where known,
+    preserving front-matter order for hills without a track index."""
+    combined: List[int] = []
+    seen = set()
+    for hid in list(matched_hills) + list(fm_hills):
+        if hid not in seen:
+            seen.add(hid)
+            combined.append(hid)
+    if not hill_order:
+        return combined
+    # Track-ordered hills first (by point index), then any remaining hills in their original order.
+    fallback_pos = {hid: i for i, hid in enumerate(combined)}
+    return sorted(
+        combined,
+        key=lambda hid: (0, hill_order[str(hid)], fallback_pos[hid])
+        if str(hid) in hill_order
+        else (1, 0, fallback_pos[hid]),
+    )
 
 
 def make_bucket() -> Dict:
@@ -965,7 +1016,7 @@ def main():
 
     # Load track cache (non-public metadata stored in data/generated/track_cache.json;
     # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
-    ROUTE_CACHE_VERSION = 1
+    ROUTE_CACHE_VERSION = 2
     global_track_input_mtime = 0.0
     for dep in (dobih_csv, exclusions_path):
         if dep.exists():
@@ -1130,20 +1181,24 @@ def main():
                 routes_cached += 1
                 cached_meta = track_cache[route_key]
                 new_track_cache[route_key] = cached_meta
-                if dobih_hills and not fm.get("hills_reviewed"):
-                    matched = [int(h) for h in (cached_meta.get("matched_hills") or [])]
-                    hills = sorted(set(hills) | set(matched))
-                    nears = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
-                    if nears and not should_ignore_maintenance(fm, "near-misses"):
-                        near_miss_report.append(
-                            {
-                                "date": date_ymd,
-                                "url": url,
-                                "title": title,
-                                "rel_path": rel_path,
-                                "near_misses": nears,
-                            }
-                        )
+                if dobih_hills:
+                    cached_hill_order = cached_meta.get("hill_order") or {}
+                    if not fm.get("hills_reviewed"):
+                        matched = [int(h) for h in (cached_meta.get("matched_hills") or [])]
+                        hills = _merge_hills_in_order(hills, matched, cached_hill_order)
+                        nears = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
+                        if nears and not should_ignore_maintenance(fm, "near-misses"):
+                            near_miss_report.append(
+                                {
+                                    "date": date_ymd,
+                                    "url": url,
+                                    "title": title,
+                                    "rel_path": rel_path,
+                                    "near_misses": nears,
+                                }
+                            )
+                    elif cached_hill_order:
+                        hills = _merge_hills_in_order(hills, [], cached_hill_order)
                 ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
                 for ev in cached_meta.get("privacy_events") or []:
                     if ev.get("action") == "warn" and ignore_loc_warn:
@@ -1181,10 +1236,13 @@ def main():
 
                 matched_hills: List[int] = []
                 raw_nears: List[Dict] = []
+                hill_order: Dict[str, int] = {}
                 if dobih_hills:
-                    matched_hills, raw_nears = match_gpx_to_hills(gpx_data["points"], dobih_hills)
+                    matched_hills, raw_nears, hill_order = match_gpx_to_hills(
+                        gpx_data["points"], dobih_hills, extra_ids=hills
+                    )
                     if not fm.get("hills_reviewed"):
-                        hills = sorted(set(hills) | set(matched_hills))
+                        hills = _merge_hills_in_order(hills, matched_hills, hill_order)
                         nears = [nm for nm in raw_nears if nm["id"] not in hills]
                         if nears and not should_ignore_maintenance(fm, "near-misses"):
                             near_miss_report.append(
@@ -1196,6 +1254,8 @@ def main():
                                     "near_misses": nears,
                                 }
                             )
+                    elif hill_order:
+                        hills = _merge_hills_in_order(hills, [], hill_order)
 
                 pub_gpx_data = gpx_data
                 raw_privacy_events: List[Dict] = []
@@ -1235,6 +1295,7 @@ def main():
                         "raw_ascent_m": gpx_data["ascent_m"],
                         "raw_descent_m": gpx_data["descent_m"],
                         "matched_hills": matched_hills,
+                        "hill_order": hill_order,
                         "near_misses": raw_nears,
                         "privacy_events": raw_privacy_events,
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
