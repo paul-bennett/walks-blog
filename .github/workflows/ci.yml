@@ -31,7 +31,7 @@ jobs:
       - name: Build exampleSite
         run: |
           python3 tools/prebuild.py --root exampleSite
-          hugo --source exampleSite --themesDir .. --minify --gc --destination /tmp/example-public
+          hugo --source exampleSite --themesDir ../.. --minify --gc --destination /tmp/example-public
           python3 tools/postbuild.py --root exampleSite /tmp/example-public
           test -f /tmp/example-public/index.html
           test -f /tmp/example-public/sidebar.html
