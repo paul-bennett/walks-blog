@@ -1694,73 +1694,132 @@
           }
 
           // Optional year filter pills (e.g. on /map/)
-          if (el.dataset.yearFilterId && gj.type === "FeatureCollection" && Array.isArray(gj.features) && gj.features.length) {
-            const filterEl = document.getElementById(el.dataset.yearFilterId);
-            if (filterEl) {
-              const yearCounts = new Map();
-              gj.features.forEach(function (f) {
-                const d = f && f.properties && f.properties.date ? String(f.properties.date) : "";
-                const y = /^\d{4}/.test(d) ? d.slice(0, 4) : "";
-                if (y) yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
-              });
-              const years = Array.from(yearCounts.keys()).sort((a, b) => b.localeCompare(a));
-              if (years.length >= 1) {
-                const selectedYears = new Set(); // empty => All
+          if ((el.dataset.yearFilterId || el.dataset.catFilterId) && gj.type === "FeatureCollection" && Array.isArray(gj.features) && gj.features.length) {
+            const yearFilterEl = el.dataset.yearFilterId ? document.getElementById(el.dataset.yearFilterId) : null;
+            const catFilterEl = el.dataset.catFilterId ? document.getElementById(el.dataset.catFilterId) : null;
+            const selectedYears = new Set(); // empty => All
+            const selectedCats = new Set();  // empty => All
 
-                function applyYearFilter() {
-                  const showAll = selectedYears.size === 0;
-                  const filtered = showAll
-                    ? gj.features
-                    : gj.features.filter(function (f) {
-                        const d = f && f.properties && f.properties.date ? String(f.properties.date) : "";
-                        return selectedYears.has(d.slice(0, 4));
-                      });
-                  const filteredFc = { type: "FeatureCollection", features: filtered };
-                  if (routeLayer) map.removeLayer(routeLayer);
-                  routeLayer = L.geoJSON(filteredFc, {
-                    style: featureStyle,
-                    onEachFeature: bindFeaturePopup,
-                  }).addTo(map);
-                  if (chevronLayer) {
-                    chevronLayer.setBaseLayer(routeLayer);
-                    chevronLayer.setTracks(extractGeoJsonLines(filteredFc));
-                  }
-                  if (routeLayer.getBounds().isValid()) {
-                    map.fitBounds(routeLayer.getBounds(), { padding: [24, 24], maxZoom: 15 });
-                  }
-                  filterEl.querySelectorAll(".map-filter-pill").forEach(function (btn) {
-                    const y = btn.dataset.year;
-                    const active = y === "all" ? showAll : selectedYears.has(y);
-                    btn.classList.toggle("is-active", active);
-                    btn.setAttribute("aria-pressed", active ? "true" : "false");
-                  });
+            const yearCounts = new Map();
+            const catInfo = new Map(); // label -> { color, count }
+            gj.features.forEach(function (f) {
+              const fp = (f && f.properties) || {};
+              const d = fp.date ? String(fp.date) : "";
+              const y = /^\d{4}/.test(d) ? d.slice(0, 4) : "";
+              if (y) yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
+              const lbl = fp.color_label ? String(fp.color_label) : "Other walks";
+              const col = fp.color ? String(fp.color) : DEFAULT_TRACK_COLOR;
+              const prev = catInfo.get(lbl);
+              if (prev) prev.count += 1;
+              else catInfo.set(lbl, { color: col, count: 1 });
+            });
+
+            const years = Array.from(yearCounts.keys()).sort((a, b) => b.localeCompare(a));
+            const catEntries = Array.from(catInfo.entries()).sort((a, b) => {
+              if (a[0] === "Other walks") return 1;
+              if (b[0] === "Other walks") return -1;
+              return b[1].count - a[1].count || a[0].localeCompare(b[0]);
+            });
+
+            function applyMapFilters() {
+              const allYears = selectedYears.size === 0;
+              const allCats = selectedCats.size === 0;
+              const filtered = gj.features.filter(function (f) {
+                const fp = (f && f.properties) || {};
+                if (!allYears) {
+                  const d = fp.date ? String(fp.date) : "";
+                  if (!selectedYears.has(d.slice(0, 4))) return false;
                 }
-
-                const pills = [
-                  `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +
-                    `All <span class="pill-count">(${gj.features.length})</span></button>`,
-                ];
-                years.forEach(function (y) {
-                  pills.push(
-                    `<button type="button" class="map-filter-pill" data-year="${y}" aria-pressed="false">` +
-                      `${y} <span class="pill-count">(${yearCounts.get(y)})</span></button>`
-                  );
-                });
-                filterEl.innerHTML = pills.join("");
-                filterEl.addEventListener("click", function (ev) {
-                  const btn = ev.target.closest(".map-filter-pill");
-                  if (!btn) return;
+                if (!allCats) {
+                  const lbl = fp.color_label ? String(fp.color_label) : "Other walks";
+                  if (!selectedCats.has(lbl)) return false;
+                }
+                return true;
+              });
+              const filteredFc = { type: "FeatureCollection", features: filtered };
+              if (routeLayer) map.removeLayer(routeLayer);
+              routeLayer = L.geoJSON(filteredFc, {
+                style: featureStyle,
+                onEachFeature: bindFeaturePopup,
+              }).addTo(map);
+              if (chevronLayer) {
+                chevronLayer.setBaseLayer(routeLayer);
+                chevronLayer.setTracks(extractGeoJsonLines(filteredFc));
+              }
+              if (routeLayer.getBounds().isValid()) {
+                map.fitBounds(routeLayer.getBounds(), { padding: [24, 24], maxZoom: 15 });
+              }
+              if (yearFilterEl) {
+                yearFilterEl.querySelectorAll(".map-filter-pill").forEach(function (btn) {
                   const y = btn.dataset.year;
-                  if (y === "all") {
-                    selectedYears.clear();
-                  } else {
-                    if (selectedYears.has(y)) selectedYears.delete(y);
-                    else selectedYears.add(y);
-                    if (selectedYears.size === years.length) selectedYears.clear();
-                  }
-                  applyYearFilter();
+                  const active = y === "all" ? allYears : selectedYears.has(y);
+                  btn.classList.toggle("is-active", active);
+                  btn.setAttribute("aria-pressed", active ? "true" : "false");
                 });
               }
+              if (catFilterEl) {
+                catFilterEl.querySelectorAll(".map-filter-pill").forEach(function (btn) {
+                  const c = btn.dataset.cat;
+                  const active = c === "all" ? allCats : selectedCats.has(c);
+                  btn.classList.toggle("is-active", active);
+                  btn.setAttribute("aria-pressed", active ? "true" : "false");
+                });
+              }
+            }
+
+            if (catFilterEl && catEntries.length >= 2) {
+              const cpills = [
+                `<button type="button" class="map-filter-pill is-active" data-cat="all" aria-pressed="true">` +
+                  `All trails <span class="pill-count">(${gj.features.length})</span></button>`,
+              ];
+              catEntries.forEach(function ([lbl, info]) {
+                cpills.push(
+                  `<button type="button" class="map-filter-pill" data-cat="${escapeHtml(lbl)}" aria-pressed="false">` +
+                    `<span class="map-cat-swatch" style="background:${escapeHtml(info.color)};"></span>` +
+                    `${escapeHtml(lbl)} <span class="pill-count">(${info.count})</span></button>`
+                );
+              });
+              catFilterEl.innerHTML = cpills.join("");
+              catFilterEl.addEventListener("click", function (ev) {
+                const btn = ev.target.closest(".map-filter-pill");
+                if (!btn) return;
+                const c = btn.dataset.cat;
+                if (c === "all") {
+                  selectedCats.clear();
+                } else {
+                  if (selectedCats.has(c)) selectedCats.delete(c);
+                  else selectedCats.add(c);
+                  if (selectedCats.size === catEntries.length) selectedCats.clear();
+                }
+                applyMapFilters();
+              });
+            }
+
+            if (yearFilterEl && years.length >= 1) {
+              const pills = [
+                `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +
+                  `All years <span class="pill-count">(${gj.features.length})</span></button>`,
+              ];
+              years.forEach(function (y) {
+                pills.push(
+                  `<button type="button" class="map-filter-pill" data-year="${y}" aria-pressed="false">` +
+                    `${y} <span class="pill-count">(${yearCounts.get(y)})</span></button>`
+                );
+              });
+              yearFilterEl.innerHTML = pills.join("");
+              yearFilterEl.addEventListener("click", function (ev) {
+                const btn = ev.target.closest(".map-filter-pill");
+                if (!btn) return;
+                const y = btn.dataset.year;
+                if (y === "all") {
+                  selectedYears.clear();
+                } else {
+                  if (selectedYears.has(y)) selectedYears.delete(y);
+                  else selectedYears.add(y);
+                  if (selectedYears.size === years.length) selectedYears.clear();
+                }
+                applyMapFilters();
+              });
             }
           }
 

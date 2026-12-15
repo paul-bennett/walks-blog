@@ -35,5 +35,5 @@ jobs:
           python3 tools/postbuild.py --root exampleSite /tmp/example-public
           test -f /tmp/example-public/index.html
           test -f /tmp/example-public/sidebar.html
-          test -f /tmp/example-public/css/main.min.css
-          test -f /tmp/example-public/js/walk-map.min.js
+          ls /tmp/example-public/css/main.min.*.css >/dev/null
+          ls /tmp/example-public/js/walk-map.min.*.js >/dev/null

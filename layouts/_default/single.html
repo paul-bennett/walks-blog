@@ -45,6 +45,8 @@
 
     {{ partial "post-hills.html" . }}
 
+    {{ partial "post-nearby.html" . }}
+
     {{ with (.GetTerms "tags") }}
     <div class="post-tags">
       <span class="post-tags-label">Tags:</span>
