@@ -306,43 +306,56 @@
 
       const distFactor = activeXMode === "mi" ? 1 / KM_PER_MILE : 1;
 
-      // Per-segment elapsed offset (for multi-segment Elapsed mode)
+      // Per-segment elapsed offset (for broken multi-segment Elapsed mode)
+      // and cumulative estimated gap distance (for continuous Distance mode)
       const segElapsedOffsets = [];
+      const segDistGapOffsets = [];
       let cumElapsed = 0;
+      let cumGapDist = 0;
       let totalActiveTime = 0;
       for (let si = 0; si < activeSegs.length; si++) {
         segElapsedOffsets.push(cumElapsed);
+        segDistGapOffsets.push(cumGapDist);
         if (isTimeMode) {
           const s = activeSegs[si];
           const dur = Math.max(0, s[s.length - 1][4] - s[0][4]);
           cumElapsed += dur;
           totalActiveTime += dur;
         }
-      }
-
-      function segXValOf(si, p) {
-        if (activeXMode === "elapsed") {
-          if (multiActive) return segElapsedOffsets[si] + (p[4] - activeSegs[si][0][4]);
-          return p[4] - t0;
+        if (si < activeSegs.length - 1 && gapsKm[si] > 0) {
+          cumGapDist += gapsKm[si] * distFactor;
         }
-        if (activeXMode === "wall") return p[4];
-        return p[0] * distFactor;
       }
+      const totalGapDist = cumGapDist;
 
-      // Decide whether to render a broken X-axis with explicit GAP_PX breaks
+      // Decide whether to render a broken X-axis with fixed GAP_PX breaks,
+      // or a continuous axis with a dotted line across each gap.
       let useBrokenAxis = false;
       if (multiActive) {
-        if (activeXMode === "wall") {
-          const wallSpan = activeSegs[activeSegs.length - 1][activeSegs[activeSegs.length - 1].length - 1][4] - activeSegs[0][0][4];
+        if (isTimeMode) {
+          const wallSpan =
+            activeSegs[activeSegs.length - 1][activeSegs[activeSegs.length - 1].length - 1][4] -
+            activeSegs[0][0][4];
           let overlapping = false;
           for (let si = 1; si < activeSegs.length; si++) {
             const prevEnd = activeSegs[si - 1][activeSegs[si - 1].length - 1][4];
             if (activeSegs[si][0][4] <= prevEnd) overlapping = true;
           }
-          useBrokenAxis = overlapping || wallSpan > Math.max(60, totalActiveTime) * 3.0;
+          // Show accurate continuous time gap for same-day walks (<= 24h); use broken axis for multi-day gaps
+          useBrokenAxis = overlapping || wallSpan > 86400;
         } else {
-          useBrokenAxis = true;
+          // Use continuous estimated-distance axis whenever estimated gap distances are available
+          useBrokenAxis = totalGapDist <= 0;
         }
+      }
+
+      function segXValOf(si, p) {
+        if (activeXMode === "elapsed") {
+          if (multiActive && useBrokenAxis) return segElapsedOffsets[si] + (p[4] - activeSegs[si][0][4]);
+          return p[4] - t0;
+        }
+        if (activeXMode === "wall") return p[4];
+        return p[0] * distFactor + (multiActive && !useBrokenAxis ? segDistGapOffsets[si] : 0);
       }
 
       let xAxisLabel;
@@ -374,6 +387,8 @@
             gapBands.push({
               pxStart: curPx + segW,
               pxEnd: curPx + segW + GAP_PX,
+              eleStart: s[s.length - 1][1],
+              eleEnd: nextS[0][1],
               gapKm: gapsKm[si] != null ? gapsKm[si] : null,
               timeGapSec,
               broken: true,
@@ -384,15 +399,16 @@
       } else {
         let gMin, gMax;
         if (activeXMode === "elapsed") {
+          const lastS = activeSegs[activeSegs.length - 1];
           gMin = 0;
-          gMax = Math.max(60, tEnd - t0);
+          gMax = Math.max(60, lastS[lastS.length - 1][4] - t0);
         } else if (activeXMode === "wall") {
           gMin = activeSegs[0][0][4];
           const lastS = activeSegs[activeSegs.length - 1];
           gMax = Math.max(gMin + 60, lastS[lastS.length - 1][4]);
         } else {
           gMin = 0;
-          gMax = maxDistKm * distFactor;
+          gMax = maxDistKm * distFactor + totalGapDist;
         }
         totalXSpan = Math.max(1e-6, gMax - gMin);
         const linX = (xv) => padL + ((xv - gMin) / totalXSpan) * plotW;
@@ -403,12 +419,14 @@
           segLayouts.push({ pts: s, segIdx: si, xMin: sMin, xMax: sMax, pxStart: linX(sMin), pxEnd: linX(sMax) });
           if (si > 0) {
             const prevS = activeSegs[si - 1];
-            const prevT = prevS[prevS.length - 1][4];
-            const nextT = s[0][4];
-            const timeGapSec = nextT > prevT ? nextT - prevT : null;
+            const prevT = prevS[prevS.length - 1].length >= 5 && typeof prevS[prevS.length - 1][4] === "number" ? prevS[prevS.length - 1][4] : null;
+            const nextT = s[0].length >= 5 && typeof s[0][4] === "number" ? s[0][4] : null;
+            const timeGapSec = prevT != null && nextT != null && nextT > prevT ? nextT - prevT : null;
             gapBands.push({
               pxStart: segLayouts[si - 1].pxEnd,
               pxEnd: segLayouts[si].pxStart,
+              eleStart: prevS[prevS.length - 1][1],
+              eleEnd: s[0][1],
               gapKm: gapsKm[si - 1] != null ? gapsKm[si - 1] : null,
               timeGapSec,
               broken: false,
@@ -507,11 +525,21 @@
           } else {
             breakGlyph = `<line x1="${g.pxStart.toFixed(1)}" y1="${baseY}" x2="${g.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>`;
           }
+          let dottedConn = "";
+          if (g.eleStart != null && g.eleEnd != null) {
+            const y1 = yForEleM(g.eleStart).toFixed(1);
+            const y2 = yForEleM(g.eleEnd).toFixed(1);
+            dottedConn =
+              `<line x1="${g.pxStart.toFixed(1)}" y1="${y1}" x2="${g.pxEnd.toFixed(1)}" y2="${y2}" ` +
+              `stroke="#cc9933" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.85"/>` +
+              `<circle cx="${g.pxEnd.toFixed(1)}" cy="${y2}" r="2.2" fill="#cc9933"/>`;
+          }
           return (
             `<rect x="${g.pxStart.toFixed(1)}" y="${padT}" width="${gw.toFixed(1)}" height="${plotH}" fill="rgba(255,255,255,0.04)"/>` +
             `<line x1="${g.pxStart.toFixed(1)}" y1="${padT}" x2="${g.pxStart.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>` +
             `<line x1="${g.pxEnd.toFixed(1)}" y1="${padT}" x2="${g.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>` +
-            breakGlyph
+            breakGlyph +
+            dottedConn
           );
         })
         .join("");
