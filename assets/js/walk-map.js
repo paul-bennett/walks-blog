@@ -224,8 +224,8 @@
       }
     } catch (_) {}
 
-    const W = 640, H = 205;
-    const padL = 72, padT = hillList.length ? 18 : 14, padB = 42;
+    const W = 640, H = hillList.length ? 220 : 205;
+    const padL = 72, padT = hillList.length ? 30 : 14, padB = 42;
     const plotH = H - padT - padB;
     const baseY = padT + plotH;
 
@@ -702,23 +702,59 @@
         });
       }
 
-      const hillMarkersSvg = elevHills.length
-        ? `<g class="elev-hills">` +
+      const hillMarkerY = 11;
+      const hillMarkerR = 7;
+      let hillDropsSvg = "";
+      let hillMarkersSvg = "";
+      if (elevHills.length) {
+        elevHills.sort((a, b) => a.x - b.x);
+        const mxList = layoutNonOverlappingCenters(
+          elevHills.map((eh) => eh.x),
+          hillMarkerR * 2,
+          3,
+          padL + hillMarkerR + 1,
+          padL + plotW - hillMarkerR - 1
+        );
+        elevHills.forEach((eh, idx) => {
+          eh.mx = mxList[idx];
+          eh.my = hillMarkerY;
+        });
+
+        hillDropsSvg =
+          `<g class="elev-hill-drops" style="pointer-events:none;">` +
+          elevHills
+            .map((eh, idx) => {
+              const x1 = eh.mx.toFixed(1);
+              const y1 = (eh.my + hillMarkerR).toFixed(1);
+              const x2 = eh.x.toFixed(1);
+              const y2 = eh.y.toFixed(1);
+              return (
+                `<g class="elev-hill-drop" data-hill-drop-idx="${idx}">` +
+                  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(167,139,250,0.45)" stroke-width="1" stroke-dasharray="2 2"/>` +
+                  `<circle cx="${x2}" cy="${y2}" r="2.4" fill="#7c3aed" stroke="#ffffff" stroke-width="0.9"/>` +
+                `</g>`
+              );
+            })
+            .join("") +
+          `</g>`;
+
+        hillMarkersSvg =
+          `<g class="elev-hills">` +
           elevHills
             .map((eh, idx) => {
               const h = eh.hill;
               const label = h.metres ? `${h.name} (${Math.round(h.metres)} m)` : h.name;
               const inner =
-                `<circle cx="0" cy="0" r="8.5" fill="#7c3aed" stroke="#ffffff" stroke-width="1.5"/>` +
-                `<path d="M12 4 3 19h18L12 4zm0 4.2 3.3 5.5-1.9-1.1-1.4 1.5-1.4-1.5-1.9 1.1L12 8.2z" fill="#ffffff" transform="translate(-6,-6) scale(0.5)"/>`;
+                `<circle cx="0" cy="0" r="${hillMarkerR}" fill="#7c3aed" stroke="#ffffff" stroke-width="1.3"/>` +
+                `<path d="M12 4 3 19h18L12 4zm0 4.2 3.3 5.5-1.9-1.1-1.4 1.5-1.4-1.5-1.9 1.1L12 8.2z" fill="#ffffff" transform="translate(-5.04,-5.04) scale(0.42)"/>`;
               const body = eh.href
                 ? `<a href="${eh.href}" class="elev-hill-link" aria-label="${escapeHtml(label)}">${inner}</a>`
                 : inner;
-              return `<g class="elev-hill-marker" data-hill-idx="${idx}" transform="translate(${eh.x.toFixed(1)},${eh.y.toFixed(1)})">${body}</g>`;
+              return `<g class="elev-hill-marker" data-hill-idx="${idx}" transform="translate(${eh.mx.toFixed(1)},${eh.my.toFixed(1)})">${body}</g>`;
             })
             .join("") +
-          `</g>`
-        : "";
+          `</g>`;
+      }
 
       container.innerHTML =
         `<div class="elevation-header">` +
@@ -746,6 +782,7 @@
           areaSvgParts.join("") +
           tempSvgParts.join("") +
           lineSvgParts.join("") +
+          hillDropsSvg +
           `<g class="elev-hover-extra" style="pointer-events:none;"></g>` +
           `<g class="elev-hover" style="display:none;pointer-events:none;">` +
             `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
@@ -1076,9 +1113,13 @@
             hideTipTimer = null;
           }
         };
+        const clearActiveDrop = function () {
+          container.querySelectorAll(".elev-hill-drop.is-active").forEach((el) => el.classList.remove("is-active"));
+        };
         const hideHillTip = function () {
           cancelHideTip();
           hillTip.hidden = true;
+          clearActiveDrop();
           updateMapMarker(null, null);
         };
         const scheduleHideTip = function () {
@@ -1089,6 +1130,9 @@
           const eh = elevHills[idx];
           if (!eh) return;
           cancelHideTip();
+          clearActiveDrop();
+          const dropEl = container.querySelector(`.elev-hill-drop[data-hill-drop-idx="${idx}"]`);
+          if (dropEl) dropEl.classList.add("is-active");
           hoverG.style.display = "none";
           hoverExtra.innerHTML = "";
           titleEl.textContent = defaultSummary;
@@ -1107,13 +1151,11 @@
 
           const contRect = container.getBoundingClientRect();
           const svgRect = svg.getBoundingClientRect();
-          const pxX = svgRect.left - contRect.left + (eh.x / W) * svgRect.width;
-          const pxY = svgRect.top - contRect.top + (eh.y / H) * svgRect.height;
+          const pxX = svgRect.left - contRect.left + (eh.mx / W) * svgRect.width;
+          const pxY = svgRect.top - contRect.top + (eh.my / H) * svgRect.height;
           const tipW = hillTip.offsetWidth;
-          const tipH = hillTip.offsetHeight;
           const left = Math.max(8, Math.min(contRect.width - tipW - 8, pxX - tipW / 2));
-          const placeAbove = pxY - tipH - 14 >= 4;
-          const top = placeAbove ? pxY - tipH - 14 : pxY + 14;
+          const top = pxY + 13;
           hillTip.style.left = `${left.toFixed(1)}px`;
           hillTip.style.top = `${top.toFixed(1)}px`;
           updateMapMarker(h.lat, h.lon);

@@ -262,7 +262,16 @@ html.has-fullscreen-map {
 .elev-hill-marker:hover circle,
 .elev-hill-marker:focus-within circle {
   fill: #9333ea;
-  stroke-width: 2;
+  stroke-width: 1.8;
+}
+.elev-hill-drop.is-active line {
+  stroke: #e5c158;
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+}
+.elev-hill-drop.is-active circle {
+  r: 3.4;
+  fill: #e5c158;
 }
 .elev-hill-link:focus {
   outline: none;
