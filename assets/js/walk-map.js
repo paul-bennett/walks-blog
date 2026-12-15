@@ -1362,10 +1362,89 @@
       },
     });
 
+    const expandIconSvg =
+      '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
+      '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
+      'd="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>' +
+      "</svg>";
+    const collapseIconSvg =
+      '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
+      '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
+      'd="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>' +
+      "</svg>";
+
+    function addFullscreenControl(map, el) {
+      const FullscreenControl = L.Control.extend({
+        options: { position: "topleft" },
+        onAdd: function () {
+          const container = L.DomUtil.create("div", "leaflet-bar leaflet-control walk-map-fs-control");
+          const btn = L.DomUtil.create("a", "walk-map-fs-btn", container);
+          btn.href = "#";
+          btn.setAttribute("role", "button");
+          btn.setAttribute("aria-label", "Expand map to full window");
+          btn.setAttribute("aria-pressed", "false");
+          btn.title = "Expand map";
+          btn.innerHTML = expandIconSvg;
+
+          let isExpanded = false;
+          let placeholder = null;
+
+          const setExpanded = function (next) {
+            if (next === isExpanded) return;
+            isExpanded = next;
+            if (isExpanded) {
+              placeholder = document.createElement("div");
+              placeholder.className = "walk-map-placeholder";
+              placeholder.style.height = el.offsetHeight + "px";
+              el.parentNode.insertBefore(placeholder, el);
+              el.classList.add("walk-map-fullscreen");
+              document.documentElement.classList.add("has-fullscreen-map");
+              btn.innerHTML = collapseIconSvg;
+              btn.title = "Exit full screen (Esc)";
+              btn.setAttribute("aria-label", "Exit full-window map");
+              btn.setAttribute("aria-pressed", "true");
+              document.addEventListener("keydown", onKeyDown);
+            } else {
+              el.classList.remove("walk-map-fullscreen");
+              document.documentElement.classList.remove("has-fullscreen-map");
+              if (placeholder && placeholder.parentNode) {
+                placeholder.parentNode.removeChild(placeholder);
+              }
+              placeholder = null;
+              btn.innerHTML = expandIconSvg;
+              btn.title = "Expand map";
+              btn.setAttribute("aria-label", "Expand map to full window");
+              btn.setAttribute("aria-pressed", "false");
+              document.removeEventListener("keydown", onKeyDown);
+            }
+            map.invalidateSize({ animate: false });
+            requestAnimationFrame(function () {
+              map.invalidateSize({ animate: false });
+              map.fire("viewreset");
+            });
+          };
+
+          const onKeyDown = function (e) {
+            if (e.key === "Escape") setExpanded(false);
+          };
+
+          L.DomEvent.disableClickPropagation(container);
+          L.DomEvent.on(btn, "click", function (e) {
+            L.DomEvent.preventDefault(e);
+            setExpanded(!isExpanded);
+          });
+
+          return container;
+        },
+      });
+      new FullscreenControl().addTo(map);
+    }
+
     document.querySelectorAll(".walk-map[data-geojson]").forEach(function (el) {
       const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([54.5, -2.5], 6);
       L.control.layers(layers).addTo(map);
+      addFullscreenControl(map, el);
       const root = el.dataset.root || "";
 
       fetch(el.dataset.geojson)
@@ -1587,6 +1666,7 @@
       const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([54.5, -2.5], 6);
       L.control.layers(layers).addTo(map);
+      addFullscreenControl(map, el);
       const root = el.dataset.root || "";
 
       fetch(el.dataset.photoMap)
@@ -1705,6 +1785,7 @@
       const { defaultLayer, layers } = initBaseLayers();
       const map = L.map(el, { layers: [defaultLayer] }).setView([55.5, -4.0], 6);
       L.control.layers(layers).addTo(map);
+      addFullscreenControl(map, el);
       const isHillMap = el.dataset.pointStyle === "hill";
       try {
         const pts = JSON.parse(el.dataset.points || "[]");

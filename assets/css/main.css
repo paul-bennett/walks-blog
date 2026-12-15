@@ -219,6 +219,33 @@ blockquote {
   margin: 1rem 0;
   background: #1a1a1a;
 }
+.walk-map-placeholder {
+  margin: 1rem 0;
+}
+html.has-fullscreen-map {
+  overflow: hidden;
+}
+.walk-map.walk-map-fullscreen {
+  position: fixed !important;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  aspect-ratio: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  z-index: 9999;
+}
+.leaflet-bar a.walk-map-fs-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #333;
+}
+.leaflet-bar a.walk-map-fs-btn svg {
+  display: block;
+}
 .elevation-chart {
   background: var(--surface-alt);
   border: 1px solid var(--border);
