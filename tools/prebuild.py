@@ -380,38 +380,39 @@ def _first_track_time(pts: List[Tuple]) -> str:
     return ""
 
 
-def _gap_record(prev_pt: Tuple, next_pt: Tuple, dropped_stub: bool = False) -> Dict:
-    gap_km = round(haversine_m(prev_pt[0], prev_pt[1], next_pt[0], next_pt[1]) / 1000.0, 2)
+GAP_WINDING_FACTOR = 1.2
+
+
+def _gap_record(prev_pt: Tuple, next_pt: Tuple) -> Dict:
+    straight_km = haversine_m(prev_pt[0], prev_pt[1], next_pt[0], next_pt[1]) / 1000.0
     t1, t2 = _pt_time_s(prev_pt), _pt_time_s(next_pt)
     gap_min = int(round((t2 - t1) / 60.0)) if (t1 is not None and t2 is not None and t2 > t1) else None
-    return {"gap_km": gap_km, "gap_min": gap_min, "dropped_stub": dropped_stub}
+    return {
+        "straight_km": round(straight_km, 2),
+        "gap_km": round(straight_km * GAP_WINDING_FACTOR, 2),
+        "gap_min": gap_min,
+    }
 
 
 def format_track_gap_note(track_gaps: List[Dict]) -> Optional[str]:
-    """Return a concise reader-facing note when one or more intra-file GPS gaps were omitted."""
+    """Return a concise reader-facing note when one or more intra-file GPS gaps were detected."""
     if not track_gaps:
         return None
     if len(track_gaps) == 1:
         g = track_gaps[0]
-        dist_str = f"{g['gap_km']:.1f} km"
-        dur_str = ""
+        parts = [f"~{float(g['gap_km']):.1f} km est."]
         if g.get("gap_min") and g["gap_min"] >= 1:
             mins = int(g["gap_min"])
-            if mins >= 60:
-                dur_str = f" ({mins // 60}h {mins % 60:02d}m)"
-            else:
-                dur_str = f" ({mins}m)"
-        if g.get("dropped_stub"):
-            return f"Note: An unrecorded {dist_str}{dur_str} GPS jump was omitted from the track."
-        return f"Note: An unrecorded {dist_str}{dur_str} GPS gap between track segments has been omitted."
+            parts.append(f"{mins // 60}h {mins % 60:02d}m" if mins >= 60 else f"{mins}m")
+        return f"Note: An unrecorded GPS gap ({', '.join(parts)}) is shown as a dotted line on the elevation chart."
     total_km = sum(float(g.get("gap_km") or 0.0) for g in track_gaps)
-    return f"Note: {len(track_gaps)} unrecorded GPS gaps (totalling {total_km:.1f} km) were omitted from the track."
+    return f"Note: {len(track_gaps)} unrecorded GPS gaps (totalling ~{total_km:.1f} km est.) are shown as dotted lines on the elevation chart."
 
 
 def clean_and_group_tracks(
     parsed_files: List[Tuple[str, List[List[Tuple]]]]
 ) -> Tuple[List[List[Tuple]], List[Dict]]:
-    """Clean intra-file <trkseg> / jump splits (dropping trivial disjoint stubs) and group
+    """Preserve intra-file <trkseg> / jump splits (keeping even short segments) and group
     multi-file tracks chronologically, joining consecutive segments within TRACK_JOIN_THRESHOLD_M.
     Returns (final_segments, intra_file_gaps)."""
     cleaned_items: List[Tuple[str, List[Tuple]]] = []
@@ -421,9 +422,7 @@ def clean_and_group_tracks(
         non_empty = [list(s) for s in raw_segs if s]
         if not non_empty:
             continue
-        # Step 1: within this file, rejoin segments whose gap <= TRACK_JOIN_THRESHOLD_M
         merged: List[List[Tuple]] = [non_empty[0]]
-        gap_between: List[Dict] = []  # gap_between[i] is between merged[i] and merged[i+1]
         for seg in non_empty[1:]:
             prev_end = merged[-1][-1]
             cur_start = seg[0]
@@ -431,25 +430,8 @@ def clean_and_group_tracks(
             if gap_m <= TRACK_JOIN_THRESHOLD_M:
                 merged[-1].extend(seg)
             else:
-                gap_between.append(_gap_record(prev_end, cur_start, dropped_stub=False))
+                intra_file_gaps.append(_gap_record(prev_end, cur_start))
                 merged.append(seg)
-
-        # Step 2: if this file has disjoint segments, drop trivial stubs when real legs exist
-        if len(merged) > 1:
-            substantial = [not _is_stub_segment(s) for s in merged]
-            if any(substantial):
-                kept: List[List[Tuple]] = []
-                for idx, seg in enumerate(merged):
-                    if substantial[idx]:
-                        kept.append(seg)
-                    else:
-                        # Mark the adjacent gap(s) as involving a dropped stub
-                        if idx > 0:
-                            gap_between[idx - 1]["dropped_stub"] = True
-                        if idx < len(gap_between):
-                            gap_between[idx]["dropped_stub"] = True
-                merged = kept
-            intra_file_gaps.extend(gap_between)
 
         for si, seg in enumerate(merged):
             cleaned_items.append((f"{name}#{si:03d}", seg))
@@ -477,7 +459,7 @@ def combine_or_group_tracks(parsed_tracks: List[Tuple[str, List[Tuple]]]) -> Lis
     return segments
 
 
-def _summarize_track_segments(segments: List[List[Tuple]]) -> Dict:
+def _summarize_track_segments(segments: List[List[Tuple]], fm_dist_km: float = 0.0) -> Dict:
     valid = [seg for seg in segments if seg]
     if not valid:
         return {
@@ -506,7 +488,7 @@ def _summarize_track_segments(segments: List[List[Tuple]]) -> Dict:
     coord_segments: List[List[List[float]]] = []
     elev_segments: List[List] = []
     flat_elev: List = []
-    elev_gaps: List[float] = []
+    straight_gaps_km: List[float] = []
     total_dist_m = 0.0
     total_ascent = 0
     total_descent = 0
@@ -516,8 +498,7 @@ def _summarize_track_segments(segments: List[List[Tuple]]) -> Dict:
         if idx > 0:
             prev_end = valid[idx - 1][-1]
             cur_start = seg[0]
-            gap_km = round(haversine_m(prev_end[0], prev_end[1], cur_start[0], cur_start[1]) / 1000.0, 2)
-            elev_gaps.append(gap_km)
+            straight_gaps_km.append(haversine_m(prev_end[0], prev_end[1], cur_start[0], cur_start[1]) / 1000.0)
         s = _summarize_track_points(seg, dist_offset_m=total_dist_m, max_profile_pts=per_seg_pts)
         all_pts.extend(seg)
         if s["coords"]:
@@ -525,15 +506,27 @@ def _summarize_track_segments(segments: List[List[Tuple]]) -> Dict:
         total_dist_m += s["distance_km"] * 1000.0
         total_ascent += s["ascent_m"]
         total_descent += s["descent_m"]
-        elev_segments.append(s["elevation"])
-        flat_elev.extend(s["elevation"])
+        seg_elev = s["elevation"]
+        # Ensure single-point segments still have 2 points so the elevation chart renders their endpoint
+        if len(seg_elev) == 1:
+            seg_elev = [seg_elev[0], list(seg_elev[0])]
+        elev_segments.append(seg_elev)
+        flat_elev.extend(seg_elev)
+
+    recorded_km = total_dist_m / 1000.0
+    elev_gaps: List[float] = []
+    if len(straight_gaps_km) == 1 and fm_dist_km > recorded_km + straight_gaps_km[0] * 0.8:
+        elev_gaps.append(round(fm_dist_km - recorded_km, 2))
+    else:
+        for sg in straight_gaps_km:
+            elev_gaps.append(round(sg * GAP_WINDING_FACTOR, 2))
 
     return {
         "points": all_pts,
         "segments": valid,
         "coords": coord_segments[0] if len(coord_segments) == 1 else [c for cs in coord_segments for c in cs],
         "coord_segments": coord_segments,
-        "distance_km": round(total_dist_m / 1000.0, 2),
+        "distance_km": round(recorded_km, 2),
         "ascent_m": total_ascent,
         "descent_m": total_descent,
         "elevation": flat_elev,
@@ -1169,7 +1162,7 @@ def main():
 
     # Load track cache (non-public metadata stored in data/generated/track_cache.json;
     # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
-    ROUTE_CACHE_VERSION = 3
+    ROUTE_CACHE_VERSION = 4
     global_track_input_mtime = 0.0
     for dep in (dobih_csv, exclusions_path):
         if dep.exists():
@@ -1387,7 +1380,9 @@ def main():
                 routes_rebuilt += 1
                 parsed_files = [(tf.name, parse_track(tf).get("raw_segments") or []) for tf in track_files]
                 raw_segments, track_gaps = clean_and_group_tracks(parsed_files)
-                gpx_data = _summarize_track_segments(raw_segments)
+                gpx_data = _summarize_track_segments(raw_segments, fm_dist_km=d_km)
+                if len(track_gaps) == 1 and len(gpx_data.get("elevation_gaps") or []) == 1:
+                    track_gaps[0]["gap_km"] = gpx_data["elevation_gaps"][0]
 
                 matched_hills: List[int] = []
                 raw_nears: List[Dict] = []
