@@ -232,36 +232,95 @@ def _norm_track_time(val) -> Optional[str]:
         return s
 
 
+TRACK_JOIN_THRESHOLD_M = 250.0
+INTRA_SEG_JUMP_M = 500.0
+INTRA_SEG_TIMED_JUMP_M = 300.0
+INTRA_SEG_TIMED_GAP_S = 300.0
+STUB_MIN_POINTS = 5
+STUB_MIN_DIST_M = 20.0
+
+
+def _pt_time_s(pt: Tuple) -> Optional[float]:
+    if len(pt) > 3 and pt[3]:
+        try:
+            return datetime.fromisoformat(str(pt[3]).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _seg_length_m(pts: List[Tuple]) -> float:
+    total = 0.0
+    for i in range(1, len(pts)):
+        total += haversine_m(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])
+    return total
+
+
+def _is_stub_segment(pts: List[Tuple]) -> bool:
+    return len(pts) < STUB_MIN_POINTS or _seg_length_m(pts) < STUB_MIN_DIST_M
+
+
+def _split_segment_on_jumps(pts: List[Tuple]) -> List[List[Tuple]]:
+    """Split a single raw segment whenever consecutive points jump an implausible distance."""
+    if len(pts) < 2:
+        return [pts] if pts else []
+    out: List[List[Tuple]] = [[pts[0]]]
+    for i in range(1, len(pts)):
+        a, b = pts[i - 1], pts[i]
+        d = haversine_m(a[0], a[1], b[0], b[1])
+        ta, tb = _pt_time_s(a), _pt_time_s(b)
+        dt = (tb - ta) if (ta is not None and tb is not None and tb >= ta) else None
+        if d > INTRA_SEG_JUMP_M or (d > INTRA_SEG_TIMED_JUMP_M and dt is not None and dt > INTRA_SEG_TIMED_GAP_S):
+            out.append([b])
+        else:
+            out[-1].append(b)
+    return out
+
+
+def _parse_gpx_trkpt(el) -> Tuple:
+    lat = float(el.attrib["lat"])
+    lon = float(el.attrib["lon"])
+    ele = None
+    ts = None
+    temp_c = None
+    for child in el:
+        if child.tag.endswith("ele") and child.text:
+            try:
+                ele = float(child.text.strip())
+            except ValueError:
+                pass
+        elif child.tag.endswith("time") and child.text:
+            ts = _norm_track_time(child.text)
+        elif child.tag.endswith("extensions"):
+            for ext in child.iter():
+                tag_l = ext.tag.lower()
+                if (tag_l.endswith("}atemp") or tag_l == "atemp" or tag_l.endswith("}temp") or tag_l == "temp") and ext.text:
+                    try:
+                        temp_c = float(ext.text.strip())
+                        break
+                    except ValueError:
+                        pass
+    return (lat, lon, ele, ts, temp_c)
+
+
 def parse_gpx(path: Path) -> Dict:
     tree = ET.parse(path)
     root = tree.getroot()
-    pts = []  # (lat, lon, ele_or_none, time_iso_or_none, temp_c_or_none)
-    for el in root.iter():
-        if el.tag.endswith("trkpt"):
-            lat = float(el.attrib["lat"])
-            lon = float(el.attrib["lon"])
-            ele = None
-            ts = None
-            temp_c = None
-            for child in el:
-                if child.tag.endswith("ele") and child.text:
-                    try:
-                        ele = float(child.text.strip())
-                    except ValueError:
-                        pass
-                elif child.tag.endswith("time") and child.text:
-                    ts = _norm_track_time(child.text)
-                elif child.tag.endswith("extensions"):
-                    for ext in child.iter():
-                        tag_l = ext.tag.lower()
-                        if (tag_l.endswith("}atemp") or tag_l == "atemp" or tag_l.endswith("}temp") or tag_l == "temp") and ext.text:
-                            try:
-                                temp_c = float(ext.text.strip())
-                                break
-                            except ValueError:
-                                pass
-            pts.append((lat, lon, ele, ts, temp_c))
-    return _summarize_track_points(pts)
+    raw_segments: List[List[Tuple]] = []
+    trksegs = [el for el in root.iter() if el.tag.endswith("trkseg")]
+    if trksegs:
+        for seg_el in trksegs:
+            seg_pts = [_parse_gpx_trkpt(ch) for ch in seg_el if ch.tag.endswith("trkpt")]
+            if seg_pts:
+                raw_segments.extend(_split_segment_on_jumps(seg_pts))
+    else:
+        pts = [_parse_gpx_trkpt(el) for el in root.iter() if el.tag.endswith("trkpt")]
+        if pts:
+            raw_segments.extend(_split_segment_on_jumps(pts))
+    flat_pts = [pt for seg in raw_segments for pt in seg]
+    summary = _summarize_track_points(flat_pts)
+    summary["raw_segments"] = raw_segments
+    return summary
 
 
 def parse_fit(path: Path) -> Dict:
@@ -269,13 +328,25 @@ def parse_fit(path: Path) -> Dict:
         import fitdecode
     except ImportError:
         print(f"Warning: fitdecode not installed; skipping FIT track {path} (install with: pip install fitdecode)")
-        return _summarize_track_points([])
+        summary = _summarize_track_points([])
+        summary["raw_segments"] = []
+        return summary
 
     semicircle_to_deg = 180.0 / (2 ** 31)
-    pts = []  # (lat, lon, ele_or_none, time_iso_or_none, temp_c_or_none)
+    seg_groups: List[List[Tuple]] = []
+    cur: List[Tuple] = []
     with fitdecode.FitReader(str(path)) as fit:
         for frame in fit:
-            if not isinstance(frame, fitdecode.FitDataMessage) or frame.name != "record":
+            if not isinstance(frame, fitdecode.FitDataMessage):
+                continue
+            if frame.name == "event":
+                ev = str(frame.get_value("event", fallback="") or "").lower()
+                ev_type = str(frame.get_value("event_type", fallback="") or "").lower()
+                if ev == "timer" and ev_type in ("stop", "stop_all", "stop_disable", "stop_disable_all") and cur:
+                    seg_groups.append(cur)
+                    cur = []
+                continue
+            if frame.name != "record":
                 continue
             lat_raw = frame.get_value("position_lat", fallback=None)
             lon_raw = frame.get_value("position_long", fallback=None)
@@ -290,11 +361,16 @@ def parse_fit(path: Path) -> Dict:
             ts = _norm_track_time(frame.get_value("timestamp", fallback=None))
             temp_raw = frame.get_value("temperature", fallback=None)
             temp_c = float(temp_raw) if temp_raw is not None else None
-            pts.append((lat, lon, ele, ts, temp_c))
-    return _summarize_track_points(pts)
-
-
-TRACK_JOIN_THRESHOLD_M = 250.0
+            cur.append((lat, lon, ele, ts, temp_c))
+    if cur:
+        seg_groups.append(cur)
+    raw_segments: List[List[Tuple]] = []
+    for grp in seg_groups:
+        raw_segments.extend(_split_segment_on_jumps(grp))
+    flat_pts = [pt for seg in raw_segments for pt in seg]
+    summary = _summarize_track_points(flat_pts)
+    summary["raw_segments"] = raw_segments
+    return summary
 
 
 def _first_track_time(pts: List[Tuple]) -> str:
@@ -302,6 +378,83 @@ def _first_track_time(pts: List[Tuple]) -> str:
         if len(pt) > 3 and pt[3]:
             return str(pt[3])
     return ""
+
+
+def _gap_record(prev_pt: Tuple, next_pt: Tuple, dropped_stub: bool = False) -> Dict:
+    gap_km = round(haversine_m(prev_pt[0], prev_pt[1], next_pt[0], next_pt[1]) / 1000.0, 2)
+    t1, t2 = _pt_time_s(prev_pt), _pt_time_s(next_pt)
+    gap_min = int(round((t2 - t1) / 60.0)) if (t1 is not None and t2 is not None and t2 > t1) else None
+    return {"gap_km": gap_km, "gap_min": gap_min, "dropped_stub": dropped_stub}
+
+
+def format_track_gap_note(track_gaps: List[Dict]) -> Optional[str]:
+    """Return a concise reader-facing note when one or more intra-file GPS gaps were omitted."""
+    if not track_gaps:
+        return None
+    if len(track_gaps) == 1:
+        g = track_gaps[0]
+        dist_str = f"{g['gap_km']:.1f} km"
+        dur_str = ""
+        if g.get("gap_min") and g["gap_min"] >= 1:
+            mins = int(g["gap_min"])
+            if mins >= 60:
+                dur_str = f" ({mins // 60}h {mins % 60:02d}m)"
+            else:
+                dur_str = f" ({mins}m)"
+        if g.get("dropped_stub"):
+            return f"Note: An unrecorded {dist_str}{dur_str} GPS jump was omitted from the track."
+        return f"Note: An unrecorded {dist_str}{dur_str} GPS gap between track segments has been omitted."
+    total_km = sum(float(g.get("gap_km") or 0.0) for g in track_gaps)
+    return f"Note: {len(track_gaps)} unrecorded GPS gaps (totalling {total_km:.1f} km) were omitted from the track."
+
+
+def clean_and_group_tracks(
+    parsed_files: List[Tuple[str, List[List[Tuple]]]]
+) -> Tuple[List[List[Tuple]], List[Dict]]:
+    """Clean intra-file <trkseg> / jump splits (dropping trivial disjoint stubs) and group
+    multi-file tracks chronologically, joining consecutive segments within TRACK_JOIN_THRESHOLD_M.
+    Returns (final_segments, intra_file_gaps)."""
+    cleaned_items: List[Tuple[str, List[Tuple]]] = []
+    intra_file_gaps: List[Dict] = []
+
+    for name, raw_segs in parsed_files:
+        non_empty = [list(s) for s in raw_segs if s]
+        if not non_empty:
+            continue
+        # Step 1: within this file, rejoin segments whose gap <= TRACK_JOIN_THRESHOLD_M
+        merged: List[List[Tuple]] = [non_empty[0]]
+        gap_between: List[Dict] = []  # gap_between[i] is between merged[i] and merged[i+1]
+        for seg in non_empty[1:]:
+            prev_end = merged[-1][-1]
+            cur_start = seg[0]
+            gap_m = haversine_m(prev_end[0], prev_end[1], cur_start[0], cur_start[1])
+            if gap_m <= TRACK_JOIN_THRESHOLD_M:
+                merged[-1].extend(seg)
+            else:
+                gap_between.append(_gap_record(prev_end, cur_start, dropped_stub=False))
+                merged.append(seg)
+
+        # Step 2: if this file has disjoint segments, drop trivial stubs when real legs exist
+        if len(merged) > 1:
+            substantial = [not _is_stub_segment(s) for s in merged]
+            if any(substantial):
+                kept: List[List[Tuple]] = []
+                for idx, seg in enumerate(merged):
+                    if substantial[idx]:
+                        kept.append(seg)
+                    else:
+                        # Mark the adjacent gap(s) as involving a dropped stub
+                        if idx > 0:
+                            gap_between[idx - 1]["dropped_stub"] = True
+                        if idx < len(gap_between):
+                            gap_between[idx]["dropped_stub"] = True
+                merged = kept
+            intra_file_gaps.extend(gap_between)
+
+        for si, seg in enumerate(merged):
+            cleaned_items.append((f"{name}#{si:03d}", seg))
+
+    return combine_or_group_tracks(cleaned_items), intra_file_gaps
 
 
 def combine_or_group_tracks(parsed_tracks: List[Tuple[str, List[Tuple]]]) -> List[List[Tuple]]:
@@ -1016,7 +1169,7 @@ def main():
 
     # Load track cache (non-public metadata stored in data/generated/track_cache.json;
     # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
-    ROUTE_CACHE_VERSION = 2
+    ROUTE_CACHE_VERSION = 3
     global_track_input_mtime = 0.0
     for dep in (dobih_csv, exclusions_path):
         if dep.exists():
@@ -1116,6 +1269,7 @@ def main():
         gpx_data = None
         pub_gpx_data = None
         clean_gpx_name = None
+        track_gaps: List[Dict] = []
         hills = [int(h) for h in (fm.get("hills") or [])]
 
         if track_files:
@@ -1181,6 +1335,7 @@ def main():
                 routes_cached += 1
                 cached_meta = track_cache[route_key]
                 new_track_cache[route_key] = cached_meta
+                track_gaps = list(cached_meta.get("track_gaps") or [])
                 if dobih_hills:
                     cached_hill_order = cached_meta.get("hill_order") or {}
                     if not fm.get("hills_reviewed"):
@@ -1230,8 +1385,8 @@ def main():
                     )
             else:
                 routes_rebuilt += 1
-                parsed_tracks = [(tf.name, parse_track(tf)["points"]) for tf in track_files]
-                raw_segments = combine_or_group_tracks(parsed_tracks)
+                parsed_files = [(tf.name, parse_track(tf).get("raw_segments") or []) for tf in track_files]
+                raw_segments, track_gaps = clean_and_group_tracks(parsed_files)
                 gpx_data = _summarize_track_segments(raw_segments)
 
                 matched_hills: List[int] = []
@@ -1298,6 +1453,7 @@ def main():
                         "hill_order": hill_order,
                         "near_misses": raw_nears,
                         "privacy_events": raw_privacy_events,
+                        "track_gaps": track_gaps,
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
                     }
 
@@ -1586,6 +1742,7 @@ def main():
                 "elevation": pub_gpx_data["elevation"] if (not strip_loc and pub_gpx_data) else None,
                 "elevation_segments": pub_gpx_data["elevation_segments"] if (not strip_loc and pub_gpx_data) else None,
                 "elevation_gaps": pub_gpx_data["elevation_gaps"] if (not strip_loc and pub_gpx_data) else [],
+                "track_gaps": track_gaps if not strip_loc else [],
                 "duration_min": dur_min,
                 "duration": fm.get("duration") or "",
                 "moving_duration_min": moving_min,
@@ -1761,12 +1918,14 @@ def main():
         has_hills = bool(hill_markers)
         if has_track or has_photos or has_places or has_hills:
             rkey = p["route_key"]
+            gap_note = format_track_gap_note(p.get("track_gaps") or [])
             routes_index[p["url"]] = {
                 "route_key": rkey,
                 "download_name": p["clean_gpx_name"],
                 "photo_count": len(p["photos"]),
                 "place_count": len(place_markers),
                 "hill_count": len(hill_markers),
+                **({"track_gap_note": gap_note} if gap_note else {}),
             }
             props: Dict = {
                 "title": p["title"],
