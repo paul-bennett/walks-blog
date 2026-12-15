@@ -159,8 +159,26 @@
     ];
   }
 
-  function renderElevation(container, pts, map, trackLines, elevSegments, elevGaps) {
+  function resolveRootUrl(root, url) {
+    if (!url) return "";
+    if (root && root !== "/" && url.startsWith("/") && !url.startsWith("//")) {
+      return root + url.slice(1);
+    }
+    return url;
+  }
+
+  function escapeHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderElevation(container, pts, map, trackLines, elevSegments, elevGaps, hills, root) {
     if (!container || !pts || pts.length < 2) return;
+    const hillList = Array.isArray(hills) ? hills.filter((h) => h && h.lat != null && h.lon != null) : [];
+    const rootPrefix = root || "";
     const rawSegs =
       Array.isArray(elevSegments) && elevSegments.length > 1
         ? elevSegments.filter((s) => Array.isArray(s) && s.length >= 2)
@@ -207,7 +225,7 @@
     } catch (_) {}
 
     const W = 640, H = 205;
-    const padL = 72, padT = 14, padB = 42;
+    const padL = 72, padT = hillList.length ? 18 : 14, padB = 42;
     const plotH = H - padT - padB;
     const baseY = padT + plotH;
 
@@ -636,6 +654,72 @@
       const tBoxX = rightX + 3;
       const tBoxW = padR - 23;
 
+      // Locate visited hills on the plotted elevation profile (using first summit pass)
+      const elevHills = [];
+      if (hillList.length) {
+        const toRad = Math.PI / 180;
+        const distMeters = function (lat1, lon1, lat2, lon2) {
+          const dLat = (lat2 - lat1) * toRad;
+          const dLon = (lon2 - lon1) * toRad;
+          const a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+          return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        };
+        hillList.forEach(function (h) {
+          let bestD = Infinity;
+          let bestRec = null;
+          const seq = [];
+          for (let si = 0; si < segLayouts.length; si++) {
+            const lay = segLayouts[si];
+            for (let pi = 0; pi < lay.pts.length; pi++) {
+              const pt = lay.pts[pi];
+              if (pt.length < 4 || pt[2] == null || pt[3] == null) continue;
+              const d = distMeters(pt[2], pt[3], h.lat, h.lon);
+              const rec = { si, pt, d };
+              seq.push(rec);
+              if (d < bestD) {
+                bestD = d;
+                bestRec = rec;
+              }
+            }
+          }
+          if (!bestRec || bestD > 500) return;
+          // Prefer the first pass over the summit (important for out-and-back walks)
+          const passThresh = Math.max(bestD + 35, 90);
+          let chosen = bestRec;
+          for (let i = 0; i < seq.length; i++) {
+            if (seq[i].d <= passThresh) {
+              let j = i;
+              while (j + 1 < seq.length && seq[j + 1].d <= seq[j].d) j++;
+              chosen = seq[j];
+              break;
+            }
+          }
+          const hx = xForSegVal(chosen.si, segXValOf(chosen.si, chosen.pt));
+          const hy = yForEleM(chosen.pt[1]);
+          elevHills.push({ hill: h, x: hx, y: hy, href: resolveRootUrl(rootPrefix, h.url) });
+        });
+      }
+
+      const hillMarkersSvg = elevHills.length
+        ? `<g class="elev-hills">` +
+          elevHills
+            .map((eh, idx) => {
+              const h = eh.hill;
+              const label = h.metres ? `${h.name} (${Math.round(h.metres)} m)` : h.name;
+              const inner =
+                `<circle cx="0" cy="0" r="8.5" fill="#7c3aed" stroke="#ffffff" stroke-width="1.5"/>` +
+                `<path d="M12 4 3 19h18L12 4zm0 4.2 3.3 5.5-1.9-1.1-1.4 1.5-1.4-1.5-1.9 1.1L12 8.2z" fill="#ffffff" transform="translate(-6,-6) scale(0.5)"/>`;
+              const body = eh.href
+                ? `<a href="${eh.href}" class="elev-hill-link" aria-label="${escapeHtml(label)}">${inner}</a>`
+                : inner;
+              return `<g class="elev-hill-marker" data-hill-idx="${idx}" transform="translate(${eh.x.toFixed(1)},${eh.y.toFixed(1)})">${body}</g>`;
+            })
+            .join("") +
+          `</g>`
+        : "";
+
       container.innerHTML =
         `<div class="elevation-header">` +
           `<span class="elevation-title">${defaultSummary}</span>` +
@@ -679,7 +763,9 @@
               : "") +
           `</g>` +
           `<rect class="elev-hit" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;"/>` +
-        `</svg>`;
+          hillMarkersSvg +
+        `</svg>` +
+        (elevHills.length ? `<div class="elev-hill-tooltip" role="tooltip" hidden></div>` : "");
 
       const ySel = container.querySelector('select[data-select="yunit"]');
       if (ySel) {
@@ -980,6 +1066,70 @@
         updateMapMarker(null, null);
       }
 
+      // Hill marker hover/focus tooltips with clickable link to /hills/<slug>/
+      const hillTip = container.querySelector(".elev-hill-tooltip");
+      if (hillTip && elevHills.length) {
+        let hideTipTimer = null;
+        const cancelHideTip = function () {
+          if (hideTipTimer) {
+            clearTimeout(hideTipTimer);
+            hideTipTimer = null;
+          }
+        };
+        const hideHillTip = function () {
+          cancelHideTip();
+          hillTip.hidden = true;
+          updateMapMarker(null, null);
+        };
+        const scheduleHideTip = function () {
+          cancelHideTip();
+          hideTipTimer = setTimeout(hideHillTip, 180);
+        };
+        const showHillTip = function (idx) {
+          const eh = elevHills[idx];
+          if (!eh) return;
+          cancelHideTip();
+          hoverG.style.display = "none";
+          hoverExtra.innerHTML = "";
+          titleEl.textContent = defaultSummary;
+          const h = eh.hill;
+          const nameHtml = eh.href
+            ? `<a href="${eh.href}">${escapeHtml(h.name)}</a>`
+            : `<strong>${escapeHtml(h.name)}</strong>`;
+          const heightParts = [];
+          if (h.metres) heightParts.push(`${Math.round(h.metres).toLocaleString("en-GB")} m`);
+          if (h.feet) heightParts.push(`(${Math.round(h.feet).toLocaleString("en-GB")} ft)`);
+          const heightHtml = heightParts.length
+            ? `<div class="elev-hill-tooltip-meta">${heightParts.join(" ")}</div>`
+            : "";
+          hillTip.innerHTML = `<div class="elev-hill-tooltip-name">${nameHtml}</div>${heightHtml}`;
+          hillTip.hidden = false;
+
+          const contRect = container.getBoundingClientRect();
+          const svgRect = svg.getBoundingClientRect();
+          const pxX = svgRect.left - contRect.left + (eh.x / W) * svgRect.width;
+          const pxY = svgRect.top - contRect.top + (eh.y / H) * svgRect.height;
+          const tipW = hillTip.offsetWidth;
+          const tipH = hillTip.offsetHeight;
+          const left = Math.max(8, Math.min(contRect.width - tipW - 8, pxX - tipW / 2));
+          const placeAbove = pxY - tipH - 14 >= 4;
+          const top = placeAbove ? pxY - tipH - 14 : pxY + 14;
+          hillTip.style.left = `${left.toFixed(1)}px`;
+          hillTip.style.top = `${top.toFixed(1)}px`;
+          updateMapMarker(h.lat, h.lon);
+        };
+
+        container.querySelectorAll(".elev-hill-marker").forEach(function (gEl) {
+          const idx = parseInt(gEl.getAttribute("data-hill-idx"), 10);
+          gEl.addEventListener("mouseenter", () => showHillTip(idx));
+          gEl.addEventListener("mouseleave", scheduleHideTip);
+          gEl.addEventListener("focusin", () => showHillTip(idx));
+          gEl.addEventListener("focusout", scheduleHideTip);
+        });
+        hillTip.addEventListener("mouseenter", cancelHideTip);
+        hillTip.addEventListener("mouseleave", scheduleHideTip);
+      }
+
       // Map -> elevation profile hover: find all distinct local-minimum passes near the cursor (handles there-and-back & multi-track walks)
       const hasGeo = segLayouts.some((lay) => lay.pts.some((p) => p.length >= 4 && p[2] != null && p[3] != null));
       onMapHover = function (cursorPt) {
@@ -1122,22 +1272,6 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     if (typeof L === "undefined") return;
-
-    function resolveRootUrl(root, url) {
-      if (!url) return "";
-      if (root && root !== "/" && url.startsWith("/") && !url.startsWith("//")) {
-        return root + url.slice(1);
-      }
-      return url;
-    }
-
-    function escapeHtml(s) {
-      return String(s || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
 
     const DEFAULT_TRACK_COLOR = "#7c3aed";
 
@@ -1651,7 +1785,7 @@
           }
           if (props.elevation && el.dataset.elevationId) {
             const chartEl = document.getElementById(el.dataset.elevationId);
-            renderElevation(chartEl, props.elevation, map, trackLines, props.elevation_segments, props.elevation_gaps);
+            renderElevation(chartEl, props.elevation, map, trackLines, props.elevation_segments, props.elevation_gaps, props.hills, root);
           }
         })
         .catch(() => {});
