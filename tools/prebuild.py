@@ -1033,7 +1033,7 @@ def main():
     chained_slugs = set()
     completed_slugs = set()
     known_category_slugs = set()
-    cat_colors: Dict[str, Tuple[str, int]] = {}  # slug -> (color, priority)
+    cat_colors: Dict[str, Tuple[str, int, str]] = {}  # slug -> (color, priority, label)
 
     def _collect_walk_flags(
         nodes,
@@ -1041,26 +1041,32 @@ def main():
         inherited_completed: bool = False,
         inherited_color: Optional[str] = None,
         inherited_priority: int = 0,
+        inherited_color_label: Optional[str] = None,
     ):
         for n in nodes or []:
             val_chained = n["chained"] if "chained" in n else inherited_chained
             val_completed = n["completed"] if "completed" in n else inherited_completed
-            val_color = str(n["color"]).strip() if n.get("color") else inherited_color
+            if n.get("color"):
+                val_color = str(n["color"]).strip()
+                val_color_label = str(n["name"]).strip()
+            else:
+                val_color = inherited_color
+                val_color_label = inherited_color_label
             val_priority = int(n["color_priority"]) if "color_priority" in n and n["color_priority"] is not None else inherited_priority
             slug = slugify(n["name"])
             known_category_slugs.add(slug)
             if val_color:
-                cat_colors[slug] = (val_color, val_priority)
+                cat_colors[slug] = (val_color, val_priority, val_color_label or str(n["name"]).strip())
             children = n.get("children") or []
             if children:
-                _collect_walk_flags(children, val_chained, val_completed, val_color, val_priority)
+                _collect_walk_flags(children, val_chained, val_completed, val_color, val_priority, val_color_label)
             else:
                 if val_chained:
                     chained_slugs.add(slug)
                 if val_completed:
                     completed_slugs.add(slug)
 
-    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False, None, 0)
+    _collect_walk_flags((tree_cfg or {}).get("categories"), False, False, None, 0, None)
 
     # Slugs of the top-level "Walks" category and every descendant; posts in any of these
     # are expected to carry distance, ascent and duration front matter.
@@ -1077,20 +1083,24 @@ def main():
     _collect_walks_subtree((tree_cfg or {}).get("categories"))
     walks_tree_slugs.add("walks")
 
-    def resolve_track_color(fm: Dict, post_cats: List[str]) -> str:
+    def resolve_track_color(fm: Dict, post_cats: List[str]) -> Tuple[str, str]:
         override = fm.get("map_color") or fm.get("track_color") or fm.get("color")
         if override and str(override).strip():
-            return str(override).strip()
+            return str(override).strip(), "Custom"
         best_color = None
         best_prio = None
+        best_label = None
         for c in post_cats or []:
             entry = cat_colors.get(slugify(c))
             if entry:
-                col, prio = entry
+                col, prio, lbl = entry
                 if best_prio is None or prio > best_prio:
                     best_color = col
                     best_prio = prio
-        return best_color or DEFAULT_TRACK_COLOR
+                    best_label = lbl
+        if best_color:
+            return best_color, best_label or "Other walks"
+        return DEFAULT_TRACK_COLOR, "Other walks"
 
     theme_root = Path(__file__).resolve().parent.parent
     hugo_cfg_path = root / "hugo.toml"
@@ -1246,7 +1256,7 @@ def main():
 
         post_cats = fm.get("categories") or []
         strip_loc = bool(fm.get("strip_location", False))
-        track_color = resolve_track_color(fm, post_cats)
+        track_color, track_color_label = resolve_track_color(fm, post_cats)
 
         # Check for GPX or Garmin FIT tracks in page bundle (prefer GPX if both formats exist)
         gpx_files = sorted(
@@ -1372,6 +1382,7 @@ def main():
                                 "date": date_ymd,
                                 "categories": post_cats,
                                 "color": track_color,
+                                "color_label": track_color_label,
                             },
                             "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                         }
@@ -1464,6 +1475,7 @@ def main():
                                 "date": date_ymd,
                                 "categories": post_cats,
                                 "color": track_color,
+                                "color_label": track_color_label,
                             },
                             "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                         }
@@ -1747,6 +1759,8 @@ def main():
                 "hills": hills,
                 "gpx": gpx_rel,
                 "track_color": track_color,
+                "fm_lat": float(fm["lat"]) if fm.get("lat") is not None else None,
+                "fm_lon": float(fm["lon"]) if fm.get("lon") is not None else None,
                 "coords": pub_gpx_data["coords"] if (not strip_loc and pub_gpx_data) else None,
                 "coord_segments": pub_gpx_data["coord_segments"] if (not strip_loc and pub_gpx_data) else None,
                 "photos": photo_markers,
@@ -2031,14 +2045,23 @@ def main():
 
         total_walk_mi = round(sum(s["distance_mi"] for s in ordered_stages), 2)
         total_walk_km = round(sum(s["distance_km"] for s in ordered_stages), 2)
-        cum_mi = 0.0
-        cum_km = 0.0
+        # Running totals are chronological (total walked up to that stage's date),
+        # even when stages of a long-distance trail were walked out of geographic order.
+        chrono_cum_mi: Dict[str, float] = {}
+        chrono_cum_km: Dict[str, float] = {}
+        run_mi = 0.0
+        run_km = 0.0
+        for cs in sorted(ordered_stages, key=lambda x: (x["date"], x["url"])):
+            run_mi = round(run_mi + cs["distance_mi"], 2)
+            run_km = round(run_km + cs["distance_km"], 2)
+            chrono_cum_mi[cs["url"]] = run_mi
+            chrono_cum_km[cs["url"]] = run_km
         stage_rows = []
         walk_features = []
 
         for idx, s in enumerate(ordered_stages, 1):
-            cum_mi = round(cum_mi + s["distance_mi"], 2)
-            cum_km = round(cum_km + s["distance_km"], 2)
+            cum_mi = chrono_cum_mi[s["url"]]
+            cum_km = chrono_cum_km[s["url"]]
             ss, sname = canon_place(s["start"])
             es, ename = canon_place(s["end"])
 
@@ -2449,6 +2472,79 @@ def main():
         all_photos_path.unlink()
     (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")
     (gen_data / "places.json").write_text(json.dumps({"places": places_index}, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # 3b. Nearby posts (data/generated/nearby.json) — derived from front-matter lat/lon,
+    # track midpoint/centroid, gazetteer start/end places, bagged hills, or geotagged photos.
+    NEARBY_RADIUS_KM = 10.0
+    NEARBY_MAX_ITEMS = 6
+    located_posts: List[Tuple[Dict, float, float]] = []
+    for p in posts:
+        if p["unpublished"] or p.get("strip_location"):
+            continue
+        plat, plon = p.get("fm_lat"), p.get("fm_lon")
+        if plat is None or plon is None:
+            coords = p.get("coords") or []
+            if coords:
+                mid = coords[len(coords) // 2]
+                plon, plat = float(mid[0]), float(mid[1])
+        if plat is None or plon is None:
+            g_pts = []
+            for raw_pl in (p.get("start"), p.get("end")):
+                if raw_pl:
+                    ps, _ = canon_place(raw_pl)
+                    info = places_index.get(ps) or gaz_places.get(ps) or {}
+                    if info.get("lat") is not None and info.get("lon") is not None:
+                        g_pts.append((float(info["lat"]), float(info["lon"])))
+            if g_pts:
+                plat = sum(x[0] for x in g_pts) / len(g_pts)
+                plon = sum(x[1] for x in g_pts) / len(g_pts)
+        if plat is None or plon is None:
+            h_pts = [
+                (float(dobih_hills[hid]["lat"]), float(dobih_hills[hid]["lon"]))
+                for hid in (p.get("hills") or [])
+                if hid in dobih_hills and dobih_hills[hid].get("lat") is not None
+            ]
+            if h_pts:
+                plat = sum(x[0] for x in h_pts) / len(h_pts)
+                plon = sum(x[1] for x in h_pts) / len(h_pts)
+        if plat is None or plon is None:
+            ph_pts = [
+                (float(ph["lat"]), float(ph["lon"]))
+                for ph in (p.get("photos") or [])
+                if ph.get("lat") is not None and ph.get("lon") is not None
+            ]
+            if ph_pts:
+                plat = sum(x[0] for x in ph_pts) / len(ph_pts)
+                plon = sum(x[1] for x in ph_pts) / len(ph_pts)
+        if plat is not None and plon is not None:
+            located_posts.append((p, plat, plon))
+
+    nearby_out: Dict[str, List[Dict]] = {}
+    for i, (pa, lata, lona) in enumerate(located_posts):
+        cand: List[Tuple[float, Dict]] = []
+        for j, (pb, latb, lonb) in enumerate(located_posts):
+            if i == j:
+                continue
+            # Fast bounding-box prefilter (~0.1 deg lat ~ 11.1 km, ~0.2 deg lon at UK latitudes)
+            if abs(lata - latb) > 0.12 or abs(lona - lonb) > 0.25:
+                continue
+            d_km = haversine_m(lata, lona, latb, lonb) / 1000.0
+            if d_km <= NEARBY_RADIUS_KM:
+                cand.append((d_km, pb))
+        if cand:
+            cand.sort(key=lambda item: (item[0], item[1]["date"]), reverse=False)
+            nearby_out[pa["url"]] = [
+                {
+                    "url": pb["url"],
+                    "title": pb["title"],
+                    "date": pb["date_ymd"],
+                    "distance_km": round(d_km, 1),
+                    "distance_mi": round(d_km / KM_PER_MILE, 1),
+                    "categories": pb["categories"],
+                }
+                for d_km, pb in cand[:NEARBY_MAX_ITEMS]
+            ]
+    (gen_data / "nearby.json").write_text(json.dumps(nearby_out, indent=2, ensure_ascii=False), encoding="utf-8")
     dobih_ver_file = root / "data" / "dobih" / "VERSION"
     dobih_version = dobih_ver_file.read_text(encoding="utf-8").strip() if dobih_ver_file.exists() else ""
     (gen_data / "hills.json").write_text(

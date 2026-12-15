@@ -1,0 +1,14 @@
+{{ $nearby := index (hugo.Data.generated.nearby | default dict) .RelPermalink }}
+{{ if $nearby }}
+<section class="post-nearby">
+  <h3 class="post-nearby-title">Nearby posts</h3>
+  <ul class="post-nearby-list">
+    {{ range $nearby }}
+    <li>
+      <a href="{{ .url | relURL }}"><strong>{{ .title }}</strong></a>
+      <span class="post-nearby-meta">{{ .date }} · {{ if lt .distance_mi 0.1 }}same area{{ else }}{{ printf "%.1f" .distance_mi }} mi ({{ printf "%.1f" .distance_km }} km) away{{ end }}</span>
+    </li>
+    {{ end }}
+  </ul>
+</section>
+{{ end }}

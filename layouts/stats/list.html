@@ -34,6 +34,110 @@
     </table>
 
     <h2>By Year</h2>
+    {{ if $stats.years }}
+    <div class="stats-chart" id="stats-year-chart" data-years='{{ $stats.years | jsonify }}'>
+      <div class="stats-chart-header">
+        <span class="stats-chart-title" id="stats-chart-readout">Distance by year (mi)</span>
+        <div class="stats-chart-tabs" role="group" aria-label="Chart metric">
+          <button type="button" class="map-filter-pill is-active" data-metric="distance_mi" aria-pressed="true">Distance (mi)</button>
+          <button type="button" class="map-filter-pill" data-metric="ascent_m" aria-pressed="false">Ascent (m)</button>
+          <button type="button" class="map-filter-pill" data-metric="walks" aria-pressed="false">Walks</button>
+        </div>
+      </div>
+      <div class="stats-chart-body"></div>
+    </div>
+    <script>
+    (function () {
+      const box = document.getElementById("stats-year-chart");
+      if (!box) return;
+      let raw;
+      try { raw = JSON.parse(box.dataset.years || "{}"); } catch (_) { return; }
+      const years = Object.keys(raw).filter((y) => /^\d{4}$/.test(y)).sort();
+      if (!years.length) { box.style.display = "none"; return; }
+
+      const body = box.querySelector(".stats-chart-body");
+      const readout = document.getElementById("stats-chart-readout");
+      const meta = {
+        distance_mi: { label: "Distance by year (mi)", unit: "mi", fmt: (v) => v.toLocaleString("en-GB", { maximumFractionDigits: 1 }) + " mi" },
+        ascent_m:    { label: "Ascent by year (m)",    unit: "m",  fmt: (v) => Math.round(v).toLocaleString("en-GB") + " m" },
+        walks:       { label: "Walks by year",         unit: "",   fmt: (v) => Math.round(v).toLocaleString("en-GB") + (v === 1 ? " walk" : " walks") },
+      };
+      let metric = "distance_mi";
+
+      function niceMax(val) {
+        if (val <= 0) return 10;
+        const exp = Math.pow(10, Math.floor(Math.log10(val)));
+        const f = val / exp;
+        const nice = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+        return nice * exp;
+      }
+
+      function render() {
+        const cfg = meta[metric];
+        const vals = years.map((y) => Number((raw[y] && raw[y][metric]) || 0));
+        const maxVal = niceMax(Math.max(1, ...vals));
+        const W = 640, H = 200, padL = 56, padR = 14, padT = 14, padB = 34;
+        const plotW = W - padL - padR, plotH = H - padT - padB, baseY = padT + plotH;
+
+        const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => maxVal * f);
+        const gridSvg = ticks.map((v) => {
+          const y = (baseY - (v / maxVal) * plotH).toFixed(1);
+          const lbl = Math.round(v).toLocaleString("en-GB");
+          return `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>` +
+                 `<text x="${padL - 7}" y="${y}" text-anchor="end" dominant-baseline="middle" fill="#a6a6a6" font-size="10">${lbl}</text>`;
+        }).join("");
+
+        const n = years.length;
+        const step = plotW / n;
+        const barW = Math.max(4, Math.min(28, step * 0.68));
+        const labelEvery = n > 18 ? 3 : n > 10 ? 2 : 1;
+
+        const barsSvg = years.map((yr, i) => {
+          const v = vals[i];
+          const bh = maxVal > 0 ? (v / maxVal) * plotH : 0;
+          const x = padL + i * step + (step - barW) / 2;
+          const y = baseY - bh;
+          const cx = padL + i * step + step / 2;
+          const lbl = (i % labelEvery === 0 || i === n - 1)
+            ? `<text x="${cx.toFixed(1)}" y="${baseY + 15}" text-anchor="middle" fill="#a6a6a6" font-size="10">${yr}</text>`
+            : "";
+          return `<rect class="stats-bar" data-year="${yr}" data-val="${v}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, bh).toFixed(1)}" rx="2" fill="#cc9933"><title>${yr}: ${cfg.fmt(v)}</title></rect>` + lbl;
+        }).join("");
+
+        readout.textContent = cfg.label;
+        body.innerHTML =
+          `<svg viewBox="0 0 ${W} ${H}" aria-label="${cfg.label}">` +
+            gridSvg +
+            `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+            `<line x1="${padL}" y1="${baseY}" x2="${padL + plotW}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+            barsSvg +
+          `</svg>`;
+
+        body.querySelectorAll(".stats-bar").forEach((bar) => {
+          bar.addEventListener("mouseenter", () => {
+            readout.innerHTML = `<span class="elevation-readout">${bar.dataset.year}: ${cfg.fmt(Number(bar.dataset.val))}</span>`;
+          });
+          bar.addEventListener("mouseleave", () => {
+            readout.textContent = cfg.label;
+          });
+        });
+      }
+
+      box.querySelectorAll(".stats-chart-tabs button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          metric = btn.dataset.metric;
+          box.querySelectorAll(".stats-chart-tabs button").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+          render();
+        });
+      });
+      render();
+    })();
+    </script>
+    {{ end }}
     <table class="data-table">
       <thead><tr><th>Year</th><th>Posts</th><th>Walks</th><th>Distance</th><th>Ascent</th></tr></thead>
       <tbody>
