@@ -1,4 +1,4 @@
-<header class="site-header">
+<header class="site-header" data-pagefind-ignore>
   <div class="container">
     <h1 class="site-title"><a href="{{ "/" | relURL }}">{{ .Site.Title }}</a></h1>
     <p class="site-tagline">{{ .Site.Params.description }}</p>
@@ -11,6 +11,7 @@
       <a href="{{ "/stats/" | relURL }}">Stats</a>
       <a href="{{ "/categories/" | relURL }}">Categories</a>
       <a href="{{ "/archives/" | relURL }}">Archives</a>
+      <a href="{{ "/search/" | relURL }}">Search</a>
       <a href="{{ "/index.xml" | relURL }}">RSS</a>
     </nav>
   </div>

@@ -31,7 +31,7 @@
   {{ $chained := hugo.Data.generated.walks.walks | default dict }}
   {{ range $d.posts }}
     {{ with site.GetPage . }}
-      <article class="post-card">
+      <article class="post-card"{{ partial "author-style.html" . | safeHTMLAttr }}>
         {{ partial "staging-sash.html" . }}
         <div class="post-meta">
           <time datetime="{{ .Date.Format "2006-01-02T15:04:05Z07:00" }}">{{ .Date.Format "Monday, 2 January 2006 · 15:04" }}</time>

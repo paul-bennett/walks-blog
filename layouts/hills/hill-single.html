@@ -1,8 +1,9 @@
 {{ define "main" }}
   {{ $h := index hugo.Data.generated.hills.bagged .Params.hill_slug }}
-  <div class="panel">
-    <p style="margin:0 0 0.4rem;font-size:0.88rem;"><a href="{{ "/hills/" | relURL }}">&laquo; All hill lists</a></p>
-    <h1 class="post-title">{{ $h.name }}</h1>
+  <div class="panel" data-pagefind-body>
+    <span data-pagefind-filter="Type" hidden>Hill</span>
+    <p style="margin:0 0 0.4rem;font-size:0.88rem;" data-pagefind-ignore><a href="{{ "/hills/" | relURL }}">&laquo; All hill lists</a></p>
+    <h1 class="post-title" data-pagefind-meta="title">{{ $h.name }}</h1>
     <p>
       <strong>{{ partial "num.html" $h.metres }} m</strong> ({{ partial "num.html" $h.feet }} ft)
       {{ with $h.grid_ref }} · Grid ref: <code>{{ . }}</code>{{ end }}
