@@ -1,0 +1,10 @@
+{{- /* Responsive multi-photo grid shortcode:
+       {{< gallery >}}
+       ![Caption 1](photo1.jpg)
+       ![Caption 2](photo2.jpg)
+       {{< /gallery >}}
+       Optional param: cols="2" or cols="3" (default auto-fit). */ -}}
+{{- $cols := .Get "cols" | default "" -}}
+<div class="post-gallery"{{ with $cols }} style="--gallery-cols:{{ . }};"{{ end }}>
+  {{ .Inner | markdownify }}
+</div>

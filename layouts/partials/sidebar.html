@@ -85,6 +85,14 @@
   </div>
 {{ end }}
 
+<div class="sidebar-widget sidebar-search" data-pagefind-ignore>
+  <h3>Search</h3>
+  <form class="sidebar-search-form" action="{{ "/search/" | relURL }}" method="get" role="search">
+    <input type="search" name="q" placeholder="Search walks, hills, places…" aria-label="Search site">
+    <button type="submit">Go</button>
+  </form>
+</div>
+
 {{ $walksData := hugo.Data.generated.walks }}
 {{ if and $walksData $walksData.walks }}
   {{ with index $walksData.walks "coastwalk" }}

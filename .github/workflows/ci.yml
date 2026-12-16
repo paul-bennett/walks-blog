@@ -17,7 +17,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python dependencies
-        run: pip install pyyaml fitdecode
+        run: pip install pyyaml fitdecode "pagefind[bin]"
 
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
@@ -26,7 +26,9 @@ jobs:
           extended: true
 
       - name: Check JS syntax
-        run: node --check assets/js/walk-map.js
+        run: |
+          node --check assets/js/walk-map.js
+          node --check assets/js/gallery.js
 
       - name: Build exampleSite
         run: |
@@ -35,5 +37,8 @@ jobs:
           python3 tools/postbuild.py --root exampleSite /tmp/example-public
           test -f /tmp/example-public/index.html
           test -f /tmp/example-public/sidebar.html
+          test -f /tmp/example-public/search/index.html
+          test -f /tmp/example-public/pagefind/pagefind-ui.js
           ls /tmp/example-public/css/main.min.*.css >/dev/null
           ls /tmp/example-public/js/walk-map.min.*.js >/dev/null
+          ls /tmp/example-public/js/gallery.min.*.js >/dev/null

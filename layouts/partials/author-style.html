@@ -1,0 +1,7 @@
+{{- /* Returns an inline style attribute setting --post-bg when the post's author matches [params.authorColors]. */ -}}
+{{- $colors := site.Params.authorColors | default dict -}}
+{{- $author := .Params.author | default site.Params.defaultAuthor | default "" -}}
+{{- $key := lower (strings.TrimSpace (string $author)) -}}
+{{- $col := index $colors $key -}}
+{{- if not $col }}{{ $col = index $colors ($key | urlize) }}{{ end -}}
+{{- with $col }} style="--post-bg:{{ . }};"{{ end -}}
