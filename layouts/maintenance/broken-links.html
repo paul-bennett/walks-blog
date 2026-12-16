@@ -1,0 +1,38 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $items := $m.broken_links | default slice }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }} ({{ partial "num.html" (len $items) }})</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Internal links, images, and <code>relref</code>/<code>ref</code> shortcodes in posts that do not resolve to a known page, archive, taxonomy, or static/bundle file.
+      Add <code>maintenance_ignore: [broken-links]</code> in front matter to dismiss a post.
+      This page is only built on staging.
+    </p>
+    {{ if $items }}
+    <table class="data-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Kind</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Broken target</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $items }}
+        <tr>
+          <td style="white-space:nowrap;">{{ .date }}</td>
+          <td><a href="{{ .post_url | relURL }}">{{ .post_title }}</a></td>
+          <td><code>{{ .kind }}</code></td>
+          <td><code>{{ .target }}</code></td>
+          <td><code>content/{{ .rel_path }}/index.md</code></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ else }}
+    <p>No broken internal links found.</p>
+    {{ end }}
+  </div>
+{{ end }}

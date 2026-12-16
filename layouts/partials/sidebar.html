@@ -12,6 +12,7 @@
   {{ $uncatCount := partialCached "uncat-count.html" . }}
   {{ $unknownCat := $m.unknown_category_posts | default slice }}
   {{ $catIssueCount := add $uncatCount (len $unknownCat) }}
+  {{ $brokenLinks := $m.broken_links | default slice }}
   {{ $igCount := 0 }}
   {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
@@ -69,6 +70,10 @@
       <li>
         <a href="{{ "/maintenance/uncategorised/" | relURL }}">Category issues</a>
         <span class="tree-count">({{ partial "num.html" $catIssueCount }})</span>
+      </li>
+      <li>
+        <a href="{{ "/maintenance/broken-links/" | relURL }}">Broken links</a>
+        <span class="tree-count">({{ partial "num.html" (len $brokenLinks) }})</span>
       </li>
       <li>
         <a href="{{ "/maintenance/photo-map/" | relURL }}">Photo map</a>
