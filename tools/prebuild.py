@@ -100,6 +100,7 @@ MAINTENANCE_IGNORE_ALIASES = {
     "uncategorised": {"uncategorised", "uncategorized"},
     "unknown-category": {"unknown-category", "unknown-categories"},
     "location-warning": {"location-warning", "location-warnings"},
+    "broken-links": {"broken-links", "broken-link", "dead-links", "dead-link"},
 }
 
 
@@ -3316,6 +3317,202 @@ def main():
                 )
         dobih_near_misses.sort(key=lambda x: (x["date"], -x["dist_m"]), reverse=True)
 
+        # Broken internal links audit (staging-only)
+        valid_paths: set = {
+            "/", "/index.xml", "/sitemap.xml", "/robots.txt", "/sidebar.html",
+            "/posts/", "/walks/", "/hills/", "/places/", "/map/", "/stats/",
+            "/search/", "/archives/", "/categories/", "/tags/",
+            "/maintenance/software/", "/maintenance/data/", "/maintenance/drafts/",
+            "/maintenance/future/", "/maintenance/unpublished/", "/maintenance/uncategorised/",
+            "/maintenance/missing-subtitles/", "/maintenance/missing-tracks/",
+            "/maintenance/missing-walk-data/", "/maintenance/distance-discrepancies/",
+            "/maintenance/near-misses/", "/maintenance/photo-map/", "/maintenance/broken-links/",
+        }
+
+        def _add_valid(path_str: str) -> None:
+            if not path_str:
+                return
+            p_norm = "/" + path_str.strip().lstrip("/")
+            p_low = p_norm.lower()
+            valid_paths.add(p_low)
+            if p_low.endswith("/") and len(p_low) > 1:
+                valid_paths.add(p_low[:-1])
+            elif not p_low.endswith("/") and "." not in p_low.rsplit("/", 1)[-1]:
+                valid_paths.add(p_low + "/")
+
+        # Register post URLs, aliases, bundle files, and relref targets
+        post_bundle_files: Dict[str, set] = {}
+        relref_targets: set = set()
+        for p in posts:
+            _add_valid(p["url"])
+            rel_p = p["rel_path"].strip("/")
+            relref_targets.add(rel_p.lower())
+            relref_targets.add(f"/{rel_p}".lower())
+            relref_targets.add(f"{rel_p}/index.md".lower())
+            relref_targets.add(f"/{rel_p}/index.md".lower())
+            slug_part = p["url"].strip("/").split("/")[-1].lower()
+            if slug_part:
+                relref_targets.add(slug_part)
+            bdir = root / "content" / p["rel_path"]
+            bfiles: set = set()
+            if bdir.is_dir():
+                for bf in bdir.iterdir():
+                    if bf.is_file():
+                        bfiles.add(bf.name.lower())
+                        _add_valid(f"{p['url'].rstrip('/')}/{bf.name}")
+            post_bundle_files[p["url"]] = bfiles
+            for c in p.get("categories") or []:
+                cs = slugify(str(c))
+                _add_valid(f"/categories/{cs}/")
+                _add_valid(f"/categories/{cs}/index.xml")
+            for t in p.get("tags") or []:
+                ts = slugify(str(t))
+                _add_valid(f"/tags/{ts}/")
+                _add_valid(f"/tags/{ts}/index.xml")
+            if p.get("date_ymd") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", p["date_ymd"]):
+                yy, mm, dd = p["date_ymd"].split("-")
+                _add_valid(f"/{yy}/")
+                _add_valid(f"/{yy}/{mm}/")
+                _add_valid(f"/{yy}/{mm}/{dd}/")
+
+        for cs in known_category_slugs:
+            _add_valid(f"/categories/{cs}/")
+            _add_valid(f"/categories/{cs}/index.xml")
+        for pslug in places_index:
+            _add_valid(f"/places/{pslug}/")
+        for h in dobih_hills.values():
+            if h.get("slug"):
+                _add_valid(f"/hills/{h['slug']}/")
+        for lslug in lists_out:
+            _add_valid(f"/hills/{lslug}/")
+
+        # Register standalone content pages & aliases (including posts' aliases)
+        content_root = root / "content"
+        if content_root.is_dir():
+            for md_f in content_root.rglob("*.md"):
+                try:
+                    fm_c, _ = read_front_matter(md_f)
+                except Exception:
+                    continue
+                for al in (fm_c.get("aliases") or []):
+                    if isinstance(al, str) and al.strip():
+                        _add_valid(al)
+                if fm_c.get("url"):
+                    _add_valid(str(fm_c["url"]))
+                rel_md = md_f.relative_to(content_root).as_posix()
+                if not rel_md.startswith("posts/"):
+                    stem_path = rel_md[:-len("/_index.md")] if rel_md.endswith("/_index.md") else (
+                        rel_md[:-len("/index.md")] if rel_md.endswith("/index.md") else (
+                            "" if rel_md == "_index.md" else rel_md[:-3]
+                        )
+                    )
+                    if stem_path:
+                        _add_valid(f"/{stem_path}/")
+                        relref_targets.add(stem_path.lower())
+                        relref_targets.add(f"/{stem_path}".lower())
+                        relref_targets.add(rel_md.lower())
+                        relref_targets.add(f"/{rel_md}".lower())
+
+        # Register static files (site static/ and theme static/)
+        for st_dir in (root / "static", Path(__file__).resolve().parent.parent / "static"):
+            if st_dir.is_dir():
+                for sf in st_dir.rglob("*"):
+                    if sf.is_file():
+                        _add_valid("/" + sf.relative_to(st_dir).as_posix())
+
+        _FENCE_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
+        _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+        _RELREF_RE = re.compile(r"\{\{[<%]\s*(relref|ref)\s+[\"']([^\"']+)[\"']\s*[>%]\}\}")
+        _MD_LINK_RE = re.compile(r"(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+        _HTML_LINK_RE = re.compile(r"<(a|img)\b[^>]*?\b(href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+
+        def _is_external_or_skip(raw_u: str) -> bool:
+            u = raw_u.strip()
+            if not u or u.startswith("#") or u.startswith("//") or "{{" in u:
+                return True
+            low = u.lower()
+            return low.startswith(("http://", "https://", "mailto:", "tel:", "javascript:", "data:"))
+
+        broken_links: List[Dict] = []
+        seen_broken: set = set()
+
+        for p in posts:
+            if p["unpublished"]:
+                continue
+            md_path = root / "content" / p["rel_path"] / "index.md"
+            if not md_path.is_file():
+                continue
+            try:
+                fm_p, body_p = read_front_matter(md_path)
+            except Exception:
+                continue
+            if should_ignore_maintenance(fm_p, "broken-links"):
+                continue
+
+            cleaned = _INLINE_CODE_RE.sub("", _FENCE_RE.sub("", body_p or ""))
+            bfiles = post_bundle_files.get(p["url"], set())
+
+            def _record_broken(kind: str, target: str) -> None:
+                key = (p["url"], target)
+                if key in seen_broken:
+                    return
+                seen_broken.add(key)
+                broken_links.append(
+                    {
+                        "date": p["date_ymd"],
+                        "post_title": p["title"],
+                        "post_url": p["url"],
+                        "rel_path": p["rel_path"],
+                        "kind": kind,
+                        "target": target,
+                    }
+                )
+
+            # 1. Hugo relref / ref shortcodes
+            for m in _RELREF_RE.finditer(cleaned):
+                raw_t = m.group(2).strip()
+                t_no_frag = raw_t.split("#", 1)[0].split("?", 1)[0].strip()
+                if not t_no_frag:
+                    continue
+                t_low = urllib.parse.unquote(t_no_frag).strip("/").lower()
+                if (
+                    t_low not in relref_targets
+                    and f"/{t_low}" not in relref_targets
+                    and f"posts/{t_low}" not in relref_targets
+                ):
+                    _record_broken("relref", raw_t)
+
+            # 2. Markdown links & images
+            candidates: List[Tuple[str, str]] = []
+            for m in _MD_LINK_RE.finditer(cleaned):
+                kind = "image" if m.group(1) == "!" else "link"
+                candidates.append((kind, m.group(2).strip()))
+
+            # 3. HTML <a href> & <img src>
+            for m in _HTML_LINK_RE.finditer(cleaned):
+                kind = "image" if m.group(1).lower() == "img" else "link"
+                candidates.append((kind, m.group(3).strip()))
+
+            for kind, raw_u in candidates:
+                if _is_external_or_skip(raw_u):
+                    continue
+                u_clean = urllib.parse.unquote(raw_u.split("#", 1)[0].split("?", 1)[0].strip())
+                if not u_clean:
+                    continue
+                if u_clean.startswith("/"):
+                    if u_clean.lower() not in valid_paths:
+                        _record_broken(kind, raw_u)
+                else:
+                    # Relative to page bundle or post URL
+                    rel_norm = u_clean[2:] if u_clean.startswith("./") else u_clean
+                    if rel_norm.lower() in bfiles:
+                        continue
+                    joined = urllib.parse.urljoin(p["url"].rstrip("/") + "/", u_clean)
+                    if joined.lower() not in valid_paths:
+                        _record_broken(kind, raw_u)
+
+        broken_links.sort(key=lambda x: (x["date"], x["post_url"], x["target"]), reverse=True)
+
         (gen_data / "maintenance.json").write_text(
             json.dumps(
                 {
@@ -3331,6 +3528,7 @@ def main():
                     "unknown_category_posts": unknown_category_posts,
                     "distance_discrepancies": distance_discrepancies,
                     "dobih_near_misses": dobih_near_misses,
+                    "broken_links": broken_links,
                 },
                 indent=2,
                 ensure_ascii=False,
