@@ -4,10 +4,25 @@
     {{ $posts := where site.RegularPages "Section" "posts" }}
     <p>{{ partial "num.html" (len $posts) }} published entries.</p>
     {{ with hugo.Data.generated.archives.years_desc }}
-      <div class="archive-year-strip" aria-label="Year calendars">
-        {{ range . }}
-          <a class="archive-year-pill" href="{{ printf "/%s/" . | relURL }}">{{ . }}</a>
-        {{ end }}
+      {{- $activeSet := dict -}}
+      {{- $decades := slice -}}
+      {{- range . -}}
+        {{- $yInt := int . -}}
+        {{- $activeSet = merge $activeSet (dict (string $yInt) true) -}}
+        {{- $dec := mul (div $yInt 10) 10 -}}
+        {{- if not (in $decades $dec) }}{{ $decades = $decades | append $dec }}{{ end -}}
+      {{- end -}}
+      <div class="archive-year-grid" role="navigation" aria-label="Year calendars by decade">
+        {{- range $dec := $decades -}}
+          {{- range $offset := seq 9 -1 0 -}}
+            {{- $yr := printf "%d" (add $dec $offset) -}}
+            {{- if index $activeSet $yr -}}
+              <a class="archive-year-pill" href="{{ printf "/%s/" $yr | relURL }}">{{ $yr }}</a>
+            {{- else -}}
+              <span class="archive-year-pill archive-year-empty" aria-disabled="true">{{ $yr }}</span>
+            {{- end -}}
+          {{- end -}}
+        {{- end -}}
       </div>
     {{ end }}
     {{ range $posts.GroupByDate "2006" }}
