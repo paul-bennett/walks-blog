@@ -240,6 +240,21 @@ blockquote {
   display: inline-flex;
   gap: 0.3rem;
 }
+.stage-ferry-row td {
+  color: #7dd3fc;
+  font-size: 0.85rem;
+  font-style: italic;
+  background: rgba(56, 189, 248, 0.05);
+}
+.stage-ferry-tilde {
+  font-style: normal;
+  font-weight: 700;
+  color: #38bdf8;
+}
+.stage-ferry-route {
+  color: var(--text-muted);
+  font-style: normal;
+}
 .post-nearby-title { margin: 0 0 0.5rem; color: var(--brand); }
 .post-nearby-list { list-style: none; margin: 0; padding: 0; }
 .post-nearby-list li { margin: 0 0 0.35rem; }

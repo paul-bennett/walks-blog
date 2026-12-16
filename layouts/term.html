@@ -64,6 +64,15 @@
               <td class="stage-cum-cell" style="white-space:nowrap;" data-route-cum="{{ $routeCum }}" data-chrono-cum="{{ $chronoCum }}">{{ $routeCum }}</td>
               <td style="white-space:nowrap;">{{ if gt .ascent_m 0 }}{{ partial "num.html" .ascent_m }} m{{ else }}—{{ end }}</td>
             </tr>
+            {{- $stageNum := .stage_num -}}
+            {{- range .ferries_after }}
+            <tr class="stage-ferry-row" data-ferry-row="true" data-route-num="{{ $stageNum }}">
+              <td class="stage-num-cell stage-ferry-tilde" aria-label="Ferry crossing">~</td>
+              <td colspan="5" class="stage-ferry-label">
+                {{ .name }}{{ if and .from .to }} <span class="stage-ferry-route">· {{ .from }} → {{ .to }}</span>{{ end }}
+              </td>
+            </tr>
+            {{- end }}
             {{ end }}
           </tbody>
         </table>
@@ -80,16 +89,30 @@
             const btn = ev.target.closest("button[data-order]");
             if (!btn) return;
             const byDate = btn.dataset.order === "date";
-            const rows = Array.from(tbody.querySelectorAll("tr"));
-            rows.sort(function (a, b) {
+            const stageRows = Array.from(tbody.querySelectorAll("tr:not([data-ferry-row])"));
+            const ferryRows = Array.from(tbody.querySelectorAll("tr[data-ferry-row]"));
+            const ferryAfterMap = new Map();
+            ferryRows.forEach(function (fr) {
+              const rn = fr.dataset.routeNum || "";
+              if (!ferryAfterMap.has(rn)) ferryAfterMap.set(rn, []);
+              ferryAfterMap.get(rn).push(fr);
+            });
+            stageRows.sort(function (a, b) {
               const ka = parseInt(byDate ? a.dataset.chronoNum : a.dataset.routeNum, 10) || 0;
               const kb = parseInt(byDate ? b.dataset.chronoNum : b.dataset.routeNum, 10) || 0;
               return ka - kb;
             });
-            rows.forEach(function (tr) {
+            stageRows.forEach(function (tr) {
               const cumTd = tr.querySelector(".stage-cum-cell");
               if (cumTd) cumTd.textContent = byDate ? cumTd.dataset.chronoCum : cumTd.dataset.routeCum;
               tbody.appendChild(tr);
+              const attached = ferryAfterMap.get(tr.dataset.routeNum || "");
+              if (attached) {
+                attached.forEach(function (fr) {
+                  fr.style.display = byDate ? "none" : "";
+                  tbody.appendChild(fr);
+                });
+              }
             });
             if (cumTh) cumTh.textContent = byDate ? "Walked to date" : "Along route";
             if (numTh) numTh.title = byDate ? "Geographic stage number" : "Stage number along route";
