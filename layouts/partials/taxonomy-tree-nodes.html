@@ -1,0 +1,37 @@
+{{/* Recursive expandable tree rows for multi-level taxonomy hierarchies */}}
+{{ range .nodes }}
+  {{- $hasChildren := gt (len (.children | default slice)) 0 -}}
+  <div class="tax-tree-node{{ if $hasChildren }} is-branch{{ else }} is-leaf{{ end }}" data-depth="{{ .depth }}" style="--depth:{{ .depth }};">
+    <div class="tax-tree-row"{{ if $hasChildren }} data-branch-row="true"{{ end }}>
+      <div class="tax-tree-name">
+        {{ if $hasChildren }}
+          <button type="button" class="tax-tree-toggle" aria-expanded="false" aria-label="Expand {{ .name }}">
+            <svg class="tax-tree-caret" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+              <path d="M4 2.25 8.5 6 4 9.75Z" fill="currentColor"/>
+            </svg>
+          </button>
+        {{ else }}
+          <span class="tax-tree-leaf-dot" aria-hidden="true"></span>
+        {{ end }}
+        <a class="tax-tree-link{{ if $hasChildren }} is-branch-link{{ end }}" href="{{ .url | relURL }}">{{ .name }}</a>
+        {{ if $hasChildren }}
+          <span class="tax-tree-subcount" title="{{ len .children }} subcategories">{{ len .children }}</span>
+        {{ end }}
+      </div>
+      <div class="tax-tree-col tax-tree-posts">{{ partial "num.html" .totals.posts }}</div>
+      <div class="tax-tree-col tax-tree-dist">
+        {{ if gt .totals.distance_mi 0 }}{{ partial "num.html" .totals.distance_mi }} mi <span class="tax-tree-km">({{ partial "num.html" .totals.distance_km }} km)</span>{{ else }}<span class="tax-tree-dash">—</span>{{ end }}
+      </div>
+      <div class="tax-tree-col tax-tree-ascent">
+        {{ if gt .totals.ascent_m 0 }}{{ partial "num.html" .totals.ascent_m }} m{{ else }}<span class="tax-tree-dash">—</span>{{ end }}
+      </div>
+    </div>
+    {{ if $hasChildren }}
+      <div class="tax-tree-children" aria-hidden="true" style="--parent-depth:{{ .depth }};">
+        <div class="tax-tree-children-inner">
+          {{ partial "taxonomy-tree-nodes.html" (dict "nodes" .children) }}
+        </div>
+      </div>
+    {{ end }}
+  </div>
+{{ end }}
