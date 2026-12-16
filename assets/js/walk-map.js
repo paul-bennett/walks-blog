@@ -1796,20 +1796,44 @@
             }
 
             if (yearFilterEl && years.length >= 1) {
-              const pills = [
-                `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +
-                  `All years <span class="pill-count">(${gj.features.length})</span></button>`,
-              ];
+              const decades = [];
+              const seenDec = new Set();
               years.forEach(function (y) {
-                pills.push(
-                  `<button type="button" class="map-filter-pill" data-year="${y}" aria-pressed="false">` +
-                    `${y} <span class="pill-count">(${yearCounts.get(y)})</span></button>`
-                );
+                const dec = Math.floor(parseInt(y, 10) / 10) * 10;
+                if (!isNaN(dec) && !seenDec.has(dec)) {
+                  seenDec.add(dec);
+                  decades.push(dec);
+                }
               });
-              yearFilterEl.innerHTML = pills.join("");
+              decades.sort((a, b) => b - a);
+
+              const gridCells = [];
+              decades.forEach(function (dec) {
+                for (let offset = 9; offset >= 0; offset--) {
+                  const yStr = String(dec + offset);
+                  const cnt = yearCounts.get(yStr);
+                  if (cnt) {
+                    gridCells.push(
+                      `<button type="button" class="map-filter-pill" data-year="${yStr}" aria-pressed="false" title="${yStr}: ${cnt} ${cnt === 1 ? "walk" : "walks"}">` +
+                        `${yStr} <span class="pill-count">(${cnt})</span></button>`
+                    );
+                  } else {
+                    gridCells.push(
+                      `<button type="button" class="map-filter-pill is-empty" disabled aria-disabled="true">${yStr}</button>`
+                    );
+                  }
+                }
+              });
+
+              yearFilterEl.innerHTML =
+                `<div class="map-year-all-row">` +
+                  `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +
+                    `All years <span class="pill-count">(${gj.features.length})</span></button>` +
+                `</div>` +
+                `<div class="map-year-grid">${gridCells.join("")}</div>`;
               yearFilterEl.addEventListener("click", function (ev) {
-                const btn = ev.target.closest(".map-filter-pill");
-                if (!btn) return;
+                const btn = ev.target.closest(".map-filter-pill[data-year]");
+                if (!btn || btn.disabled) return;
                 const y = btn.dataset.year;
                 if (y === "all") {
                   selectedYears.clear();
