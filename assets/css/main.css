@@ -896,28 +896,15 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
 .map-year-grid .map-filter-pill {
   width: 100%;
   justify-content: center;
-  align-items: baseline;
-  gap: 0.25rem;
-  padding: 0.26rem 0.2rem;
-  border-radius: 4px;
-  font-size: 0.78rem;
+  padding: 0.24rem 0.2rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .map-year-grid--single .map-filter-pill {
   width: auto;
   min-width: 3.6rem;
-  padding: 0.26rem 0.6rem;
-}
-.map-year-grid .pill-count {
-  font-size: 0.68rem;
-  font-weight: 400;
-  color: var(--text-muted);
-  opacity: 0.65;
-}
-.map-year-grid .map-filter-pill.is-active .pill-count {
-  color: #1a1a1a;
-  opacity: 0.72;
+  padding: 0.24rem 0.7rem;
 }
 .map-filter-pill.is-empty {
   background: transparent;

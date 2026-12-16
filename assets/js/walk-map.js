@@ -2046,8 +2046,7 @@
                   const cnt = yearCounts.get(yStr);
                   if (cnt) {
                     gridCells.push(
-                      `<button type="button" class="map-filter-pill" data-year="${yStr}" aria-pressed="false" title="${yStr}: ${cnt} ${cnt === 1 ? "walk" : "walks"}">` +
-                        `${yStr}<span class="pill-count">${cnt}</span></button>`
+                      `<button type="button" class="map-filter-pill" data-year="${yStr}" aria-pressed="false" title="${yStr}: ${cnt} ${cnt === 1 ? "walk" : "walks"}">${yStr}</button>`
                     );
                   } else {
                     gridCells.push(
