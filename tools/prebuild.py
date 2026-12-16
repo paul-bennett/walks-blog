@@ -2045,21 +2045,27 @@ def main():
 
         total_walk_mi = round(sum(s["distance_mi"] for s in ordered_stages), 2)
         total_walk_km = round(sum(s["distance_km"] for s in ordered_stages), 2)
-        # Running totals are chronological (total walked up to that stage's date),
-        # even when stages of a long-distance trail were walked out of geographic order.
+        # Running totals are tracked both chronologically (total walked up to that stage's date)
+        # and geographically along the route chain (route_cum_mi/km).
         chrono_cum_mi: Dict[str, float] = {}
         chrono_cum_km: Dict[str, float] = {}
+        chrono_num: Dict[str, int] = {}
         run_mi = 0.0
         run_km = 0.0
-        for cs in sorted(ordered_stages, key=lambda x: (x["date"], x["url"])):
+        for cidx, cs in enumerate(sorted(ordered_stages, key=lambda x: (x["date"], x["url"])), 1):
             run_mi = round(run_mi + cs["distance_mi"], 2)
             run_km = round(run_km + cs["distance_km"], 2)
             chrono_cum_mi[cs["url"]] = run_mi
             chrono_cum_km[cs["url"]] = run_km
+            chrono_num[cs["url"]] = cidx
+        route_run_mi = 0.0
+        route_run_km = 0.0
         stage_rows = []
         walk_features = []
 
         for idx, s in enumerate(ordered_stages, 1):
+            route_run_mi = round(route_run_mi + s["distance_mi"], 2)
+            route_run_km = round(route_run_km + s["distance_km"], 2)
             cum_mi = chrono_cum_mi[s["url"]]
             cum_km = chrono_cum_km[s["url"]]
             ss, sname = canon_place(s["start"])
@@ -2078,6 +2084,8 @@ def main():
                 "stage_total": len(ordered_stages),
                 "cum_mi": cum_mi,
                 "cum_km": cum_km,
+                "route_cum_mi": route_run_mi,
+                "route_cum_km": route_run_km,
                 "total_mi": total_walk_mi,
                 "total_km": total_walk_km,
                 "start_slug": ss,
@@ -2098,6 +2106,7 @@ def main():
             stage_rows.append(
                 {
                     "stage_num": idx,
+                    "chrono_num": chrono_num[s["url"]],
                     "title": s["title"],
                     "url": None if s["unpublished"] else s["url"],
                     "unpublished": s["unpublished"],
@@ -2110,6 +2119,8 @@ def main():
                     "distance_km": s["distance_km"],
                     "cum_mi": cum_mi,
                     "cum_km": cum_km,
+                    "route_cum_mi": route_run_mi,
+                    "route_cum_km": route_run_km,
                     "ascent_m": s["ascent_m"],
                     "duration": s["duration"],
                 }
@@ -2134,6 +2145,7 @@ def main():
             "slug": wslug,
             "totals": finalize_bucket(bucket),
             "stage_count": len(stage_rows),
+            "out_of_order": any(r["route_cum_mi"] != r["cum_mi"] for r in stage_rows),
             "has_map": bool(walk_features),
             "stages": stage_rows,
             "essays": [{"title": e["title"], "url": e["url"], "date": e["date_ymd"]} for e in essays if not e["unpublished"]],

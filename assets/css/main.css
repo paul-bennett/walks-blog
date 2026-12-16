@@ -228,6 +228,18 @@ blockquote {
   border-color: rgba(26, 26, 26, 0.55);
 }
 .post-nearby { margin-top: 1.25rem; }
+.stages-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 1.25rem 0 0.6rem;
+}
+.stages-order-toggle {
+  display: inline-flex;
+  gap: 0.3rem;
+}
 .post-nearby-title { margin: 0 0 0.5rem; color: var(--brand); }
 .post-nearby-list { list-style: none; margin: 0; padding: 0; }
 .post-nearby-list li { margin: 0 0 0.35rem; }
