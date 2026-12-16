@@ -14,13 +14,16 @@
         {{- $dec := mul (div $yInt 10) 10 -}}
         {{- if not (in $decades $dec) }}{{ $decades = $decades | append $dec }}{{ end -}}
       {{- end -}}
-      <div class="archive-year-grid" role="navigation" aria-label="Year calendars by decade">
+      {{- $singleRow := eq (len $decades) 1 -}}
+      <div class="archive-year-grid{{ if $singleRow }} archive-year-grid--single{{ end }}" role="navigation" aria-label="Year calendars by decade">
         {{- range $dec := $decades -}}
           {{- range $offset := seq 9 -1 0 -}}
             {{- $yVal := add $dec $offset -}}
             {{- $yr := printf "%d" $yVal -}}
             {{- if or (gt $yVal $maxYear) (lt $yVal $minYear) -}}
-              <span class="archive-year-spacer" aria-hidden="true"></span>
+              {{- if not $singleRow -}}
+                <span class="archive-year-spacer" aria-hidden="true"></span>
+              {{- end -}}
             {{- else if index $activeSet $yr -}}
               <a class="archive-year-pill" href="{{ printf "/%s/" $yr | relURL }}">{{ $yr }}</a>
             {{- else -}}

@@ -826,6 +826,10 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   gap: 0.35rem;
   margin: 0.75rem 0 1.25rem;
 }
+.archive-year-grid--single {
+  display: flex;
+  flex-wrap: wrap;
+}
 .archive-year-pill {
   display: block;
   text-align: center;
@@ -836,6 +840,10 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--link);
+}
+.archive-year-grid--single .archive-year-pill {
+  min-width: 3.6rem;
+  padding: 0.24rem 0.65rem;
 }
 .archive-year-pill:hover {
   border-color: var(--brand);
@@ -865,13 +873,36 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 0.3rem;
 }
+.map-year-grid--single {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
 .map-year-grid .map-filter-pill {
   width: 100%;
-  text-align: center;
-  padding: 0.22rem 0.15rem;
-  font-size: 0.76rem;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0.25rem;
+  padding: 0.26rem 0.2rem;
+  border-radius: 4px;
+  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.map-year-grid--single .map-filter-pill {
+  width: auto;
+  min-width: 3.6rem;
+  padding: 0.26rem 0.6rem;
+}
+.map-year-grid .pill-count {
+  font-size: 0.68rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  opacity: 0.65;
+}
+.map-year-grid .map-filter-pill.is-active .pill-count {
+  color: #1a1a1a;
+  opacity: 0.72;
 }
 .map-filter-pill.is-empty {
   background: transparent;
@@ -884,8 +915,8 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   color: rgba(255, 255, 255, 0.18);
 }
 @media (max-width: 620px) {
-  .archive-year-grid,
-  .map-year-grid {
+  .archive-year-grid:not(.archive-year-grid--single),
+  .map-year-grid:not(.map-year-grid--single) {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
