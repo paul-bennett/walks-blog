@@ -1809,12 +1809,15 @@
 
               const maxYear = parseInt(years[0], 10);
               const minYear = parseInt(years[years.length - 1], 10);
+              const singleRow = decades.length === 1;
               const gridCells = [];
               decades.forEach(function (dec) {
                 for (let offset = 9; offset >= 0; offset--) {
                   const yVal = dec + offset;
                   if (yVal > maxYear || yVal < minYear) {
-                    gridCells.push(`<span class="map-year-spacer" aria-hidden="true"></span>`);
+                    if (!singleRow) {
+                      gridCells.push(`<span class="map-year-spacer" aria-hidden="true"></span>`);
+                    }
                     continue;
                   }
                   const yStr = String(yVal);
@@ -1822,7 +1825,7 @@
                   if (cnt) {
                     gridCells.push(
                       `<button type="button" class="map-filter-pill" data-year="${yStr}" aria-pressed="false" title="${yStr}: ${cnt} ${cnt === 1 ? "walk" : "walks"}">` +
-                        `${yStr} <span class="pill-count">(${cnt})</span></button>`
+                        `${yStr}<span class="pill-count">${cnt}</span></button>`
                     );
                   } else {
                     gridCells.push(
@@ -1837,7 +1840,7 @@
                   `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +
                     `All years <span class="pill-count">(${gj.features.length})</span></button>` +
                 `</div>` +
-                `<div class="map-year-grid">${gridCells.join("")}</div>`;
+                `<div class="map-year-grid${singleRow ? " map-year-grid--single" : ""}">${gridCells.join("")}</div>`;
               yearFilterEl.addEventListener("click", function (ev) {
                 const btn = ev.target.closest(".map-filter-pill[data-year]");
                 if (!btn || btn.disabled) return;
