@@ -26,22 +26,32 @@
       {{ end }}
 
       {{ if $walkData.stages }}
-        <h2>Stages ({{ partial "num.html" (len $walkData.stages) }})</h2>
-        <table class="data-table">
+        <div class="stages-header">
+          <h2 style="margin:0;">Stages ({{ partial "num.html" (len $walkData.stages) }})</h2>
+          {{ if $walkData.out_of_order }}
+          <div class="stages-order-toggle" id="stages-order-toggle" role="group" aria-label="Stage order">
+            <button type="button" class="map-filter-pill is-active" data-order="route" aria-pressed="true">By route</button>
+            <button type="button" class="map-filter-pill" data-order="date" aria-pressed="false">By date</button>
+          </div>
+          {{ end }}
+        </div>
+        <table class="data-table" id="walk-stages-table">
           <thead>
             <tr>
-              <th>#</th>
+              <th id="stages-num-col">#</th>
               <th>Stage</th>
               <th>Date</th>
               <th>Distance</th>
-              <th>Cumulative</th>
+              <th id="stages-cum-col">Along route</th>
               <th>Ascent</th>
             </tr>
           </thead>
           <tbody>
             {{ range $walkData.stages }}
-            <tr>
-              <td>{{ partial "num.html" .stage_num }}</td>
+            {{- $routeCum := cond (gt .route_cum_mi 0) (printf "%s mi" (partial "num.html" .route_cum_mi)) "—" -}}
+            {{- $chronoCum := cond (gt .cum_mi 0) (printf "%s mi" (partial "num.html" .cum_mi)) "—" -}}
+            <tr data-route-num="{{ .stage_num }}" data-chrono-num="{{ .chrono_num }}">
+              <td class="stage-num-cell">{{ partial "num.html" .stage_num }}</td>
               <td>
                 {{ if .url }}
                   <a href="{{ .url }}">{{ .title }}</a>
@@ -49,14 +59,49 @@
                   <span class="unlinked-stage">{{ .title }} (unpublished)</span>
                 {{ end }}
               </td>
-              <td>{{ .date }}</td>
-              <td>{{ if gt .distance_mi 0 }}{{ partial "num.html" .distance_mi }} mi{{ else }}—{{ end }}</td>
-              <td>{{ if gt .cum_mi 0 }}{{ partial "num.html" .cum_mi }} mi{{ else }}—{{ end }}</td>
-              <td>{{ if gt .ascent_m 0 }}{{ partial "num.html" .ascent_m }} m{{ else }}—{{ end }}</td>
+              <td style="white-space:nowrap;">{{ .date }}</td>
+              <td style="white-space:nowrap;">{{ if gt .distance_mi 0 }}{{ partial "num.html" .distance_mi }} mi{{ else }}—{{ end }}</td>
+              <td class="stage-cum-cell" style="white-space:nowrap;" data-route-cum="{{ $routeCum }}" data-chrono-cum="{{ $chronoCum }}">{{ $routeCum }}</td>
+              <td style="white-space:nowrap;">{{ if gt .ascent_m 0 }}{{ partial "num.html" .ascent_m }} m{{ else }}—{{ end }}</td>
             </tr>
             {{ end }}
           </tbody>
         </table>
+        {{ if $walkData.out_of_order }}
+        <script>
+        (function () {
+          const toggle = document.getElementById("stages-order-toggle");
+          const table = document.getElementById("walk-stages-table");
+          if (!toggle || !table) return;
+          const tbody = table.querySelector("tbody");
+          const cumTh = document.getElementById("stages-cum-col");
+          const numTh = document.getElementById("stages-num-col");
+          toggle.addEventListener("click", function (ev) {
+            const btn = ev.target.closest("button[data-order]");
+            if (!btn) return;
+            const byDate = btn.dataset.order === "date";
+            const rows = Array.from(tbody.querySelectorAll("tr"));
+            rows.sort(function (a, b) {
+              const ka = parseInt(byDate ? a.dataset.chronoNum : a.dataset.routeNum, 10) || 0;
+              const kb = parseInt(byDate ? b.dataset.chronoNum : b.dataset.routeNum, 10) || 0;
+              return ka - kb;
+            });
+            rows.forEach(function (tr) {
+              const cumTd = tr.querySelector(".stage-cum-cell");
+              if (cumTd) cumTd.textContent = byDate ? cumTd.dataset.chronoCum : cumTd.dataset.routeCum;
+              tbody.appendChild(tr);
+            });
+            if (cumTh) cumTh.textContent = byDate ? "Walked to date" : "Along route";
+            if (numTh) numTh.title = byDate ? "Geographic stage number" : "Stage number along route";
+            toggle.querySelectorAll("button[data-order]").forEach(function (b) {
+              const on = b === btn;
+              b.classList.toggle("is-active", on);
+              b.setAttribute("aria-pressed", on ? "true" : "false");
+            });
+          });
+        })();
+        </script>
+        {{ end }}
       {{ end }}
 
       {{ if $walkData.essays }}
