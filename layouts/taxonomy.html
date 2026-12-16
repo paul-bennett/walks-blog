@@ -1,20 +1,105 @@
 {{ define "main" }}
   {{ $treeData := index (hugo.Data.generated.taxonomy_tree | default dict) .Data.Plural }}
   <div class="panel">
-    <h1 class="post-title">{{ .Title }}</h1>
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Posts</th>
-          <th>Distance</th>
-          <th>Ascent</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{ if and $treeData $treeData.tree }}
-          {{ partial "taxonomy-tree-rows.html" (dict "nodes" $treeData.tree) }}
-        {{ else }}
+    {{ if and $treeData $treeData.tree }}
+      <div class="tax-tree-header">
+        <h1 class="post-title">{{ .Title }}</h1>
+        <button type="button" class="map-filter-pill tax-tree-expand-all" id="tax-tree-expand-all" aria-expanded="false">
+          <svg class="tax-tree-expand-icon" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+            <path d="M4 2.25 8.5 6 4 9.75Z" fill="currentColor"/>
+          </svg>
+          <span class="tax-tree-expand-label">Expand all</span>
+        </button>
+      </div>
+      <div class="tax-tree" id="tax-tree" role="tree" aria-label="{{ .Title }} hierarchy">
+        <div class="tax-tree-head" aria-hidden="true">
+          <div>Name</div>
+          <div class="tax-tree-col">Posts</div>
+          <div class="tax-tree-col">Distance</div>
+          <div class="tax-tree-col">Ascent</div>
+        </div>
+        <div class="tax-tree-body">
+          {{ partial "taxonomy-tree-nodes.html" (dict "nodes" $treeData.tree) }}
+        </div>
+      </div>
+      <script>
+      (function () {
+        const tree = document.getElementById("tax-tree");
+        const expandAllBtn = document.getElementById("tax-tree-expand-all");
+        if (!tree) return;
+        const branches = Array.from(tree.querySelectorAll(".tax-tree-node.is-branch"));
+        const expandLabel = expandAllBtn ? expandAllBtn.querySelector(".tax-tree-expand-label") : null;
+
+        function setBranchOpen(node, open) {
+          node.classList.toggle("is-open", open);
+          const btn = node.querySelector(":scope > .tax-tree-row .tax-tree-toggle");
+          const children = node.querySelector(":scope > .tax-tree-children");
+          if (btn) {
+            btn.setAttribute("aria-expanded", open ? "true" : "false");
+            const nameLink = node.querySelector(":scope > .tax-tree-row .tax-tree-link");
+            const label = nameLink ? nameLink.textContent.trim() : "section";
+            btn.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + label);
+          }
+          if (children) {
+            children.setAttribute("aria-hidden", open ? "false" : "true");
+          }
+        }
+
+        function syncExpandAllState() {
+          if (!expandAllBtn || !branches.length) return;
+          const allOpen = branches.every(function (n) { return n.classList.contains("is-open"); });
+          expandAllBtn.setAttribute("aria-expanded", allOpen ? "true" : "false");
+          expandAllBtn.classList.toggle("is-all-open", allOpen);
+          if (expandLabel) expandLabel.textContent = allOpen ? "Collapse all" : "Expand all";
+        }
+
+        tree.addEventListener("click", function (ev) {
+          const toggle = ev.target.closest(".tax-tree-toggle");
+          if (toggle) {
+            const node = toggle.closest(".tax-tree-node.is-branch");
+            if (node) {
+              setBranchOpen(node, !node.classList.contains("is-open"));
+              syncExpandAllState();
+            }
+            return;
+          }
+          // Allow clicking empty space on a branch row to toggle it, without intercepting links
+          if (ev.target.closest("a")) return;
+          const row = ev.target.closest(".tax-tree-row[data-branch-row]");
+          if (row) {
+            const node = row.closest(".tax-tree-node.is-branch");
+            if (node) {
+              setBranchOpen(node, !node.classList.contains("is-open"));
+              syncExpandAllState();
+            }
+          }
+        });
+
+        if (expandAllBtn) {
+          if (!branches.length) {
+            expandAllBtn.style.display = "none";
+          } else {
+            expandAllBtn.addEventListener("click", function () {
+              const allOpen = branches.every(function (n) { return n.classList.contains("is-open"); });
+              branches.forEach(function (n) { setBranchOpen(n, !allOpen); });
+              syncExpandAllState();
+            });
+          }
+        }
+      })();
+      </script>
+    {{ else }}
+      <h1 class="post-title">{{ .Title }}</h1>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Posts</th>
+            <th>Distance</th>
+            <th>Ascent</th>
+          </tr>
+        </thead>
+        <tbody>
           {{ $statsMap := index (hugo.Data.generated.stats | default dict) .Data.Plural | default dict }}
           {{ range .Data.Terms.Alphabetical }}
             {{ $s := index $statsMap (.Page.Title | urlize | replaceRE "[/-]+" "-") }}
@@ -25,8 +110,8 @@
               <td>{{ if and $s (gt $s.ascent_m 0) }}{{ partial "num.html" $s.ascent_m }} m{{ else }}—{{ end }}</td>
             </tr>
           {{ end }}
-        {{ end }}
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    {{ end }}
   </div>
 {{ end }}
