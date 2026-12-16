@@ -1807,10 +1807,17 @@
               });
               decades.sort((a, b) => b - a);
 
+              const maxYear = parseInt(years[0], 10);
+              const minYear = parseInt(years[years.length - 1], 10);
               const gridCells = [];
               decades.forEach(function (dec) {
                 for (let offset = 9; offset >= 0; offset--) {
-                  const yStr = String(dec + offset);
+                  const yVal = dec + offset;
+                  if (yVal > maxYear || yVal < minYear) {
+                    gridCells.push(`<span class="map-year-spacer" aria-hidden="true"></span>`);
+                    continue;
+                  }
+                  const yStr = String(yVal);
                   const cnt = yearCounts.get(yStr);
                   if (cnt) {
                     gridCells.push(
