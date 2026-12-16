@@ -18,6 +18,7 @@ import calendar
 import collections
 import csv
 from datetime import date as dt_date, datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -395,18 +396,307 @@ def _gap_record(prev_pt: Tuple, next_pt: Tuple) -> Dict:
 
 
 def format_track_gap_note(track_gaps: List[Dict]) -> Optional[str]:
-    """Return a concise reader-facing note when one or more intra-file GPS gaps were detected."""
-    if not track_gaps:
+    """Return a concise reader-facing note when one or more non-ferry intra-file GPS gaps were detected."""
+    gps_gaps = [g for g in (track_gaps or []) if not g.get("is_ferry")]
+    if not gps_gaps:
         return None
-    if len(track_gaps) == 1:
-        g = track_gaps[0]
+    if len(gps_gaps) == 1:
+        g = gps_gaps[0]
         parts = [f"~{float(g['gap_km']):.1f} km est."]
         if g.get("gap_min") and g["gap_min"] >= 1:
             mins = int(g["gap_min"])
             parts.append(f"{mins // 60}h {mins % 60:02d}m" if mins >= 60 else f"{mins}m")
         return f"Note: An unrecorded GPS gap ({', '.join(parts)}) is shown as a dotted line on the elevation chart."
-    total_km = sum(float(g.get("gap_km") or 0.0) for g in track_gaps)
-    return f"Note: {len(track_gaps)} unrecorded GPS gaps (totalling ~{total_km:.1f} km est.) are shown as dotted lines on the elevation chart."
+    total_km = sum(float(g.get("gap_km") or 0.0) for g in gps_gaps)
+    return f"Note: {len(gps_gaps)} unrecorded GPS gaps (totalling ~{total_km:.1f} km est.) are shown as dotted lines on the elevation chart."
+
+
+def _normalize_ferry_coords(raw_coords) -> List[List[float]]:
+    """Convert YAML [[lat, lon], ...] coordinates to GeoJSON [[lon, lat], ...]."""
+    out: List[List[float]] = []
+    if not isinstance(raw_coords, list):
+        return out
+    for item in raw_coords:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            try:
+                lat, lon = float(item[0]), float(item[1])
+                out.append([round(lon, 5), round(lat, 5)])
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def _ferry_coords_distance_m(coords: List[List[float]]) -> float:
+    total = 0.0
+    for i in range(1, len(coords)):
+        total += haversine_m(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0])
+    return total
+
+
+def _ferry_name_from_spec(spec: Dict, fallback: str = "Ferry crossing") -> str:
+    name = str(spec.get("name") or "").strip()
+    if name:
+        return name
+    fr = str(spec.get("from") or "").strip()
+    to = str(spec.get("to") or "").strip()
+    if fr and to:
+        return f"{fr} → {to} ferry"
+    return fallback
+
+
+def _extract_ferries_from_segments(
+    segments: List[List[Tuple]],
+    ferry_specs: List,
+    ferry_files: List[Path],
+    track_gaps: List[Dict],
+) -> Tuple[List[List[Tuple]], List[Dict], List[Optional[str]], List[Dict]]:
+    """Apply post-level ferry annotations (gap, segment, start_km/end_km, coords) and ferry-*.gpx/fit files.
+
+    Returns (walk_segments, ferry_crossings, gap_ferry_labels, updated_track_gaps).
+    """
+    work_segs = [list(s) for s in segments if s]
+    updated_gaps = [dict(g) for g in (track_gaps or [])]
+    ferries_out: List[Dict] = []
+
+    # Map gap index (0-based, between work_segs[i] and work_segs[i+1]) -> ferry name
+    gap_label_map: Dict[int, str] = {}
+
+    # 1. Process explicit ferry-*.gpx / ferry-*.fit files in bundle
+    for ff in ferry_files:
+        parsed = parse_track(ff).get("raw_segments") or []
+        stem = re.sub(r"^ferry[-_ ]*", "", ff.stem, flags=re.IGNORECASE).replace("-", " ").replace("_", " ").strip()
+        fname = stem.title() if stem else "Ferry crossing"
+        for seg in parsed:
+            if len(seg) >= 2:
+                coords = [[round(pt[1], 5), round(pt[0], 5)] for pt in seg]
+                ferries_out.append(
+                    {
+                        "name": fname,
+                        "coords": coords,
+                        "distance_m": round(_ferry_coords_distance_m(coords)),
+                    }
+                )
+
+    specs = [s for s in (ferry_specs or []) if isinstance(s, dict)]
+
+    # 2. Process `gap: N` (1-based inter-segment gap index) before mutating segments
+    for spec in specs:
+        if spec.get("gap") is not None:
+            try:
+                gidx = int(spec["gap"]) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= gidx < len(work_segs) - 1:
+                p1 = work_segs[gidx][-1]
+                p2 = work_segs[gidx + 1][0]
+                fname = _ferry_name_from_spec(spec)
+                coords = _normalize_ferry_coords(spec.get("coords")) or [
+                    [round(p1[1], 5), round(p1[0], 5)],
+                    [round(p2[1], 5), round(p2[0], 5)],
+                ]
+                entry: Dict = {
+                    "name": fname,
+                    "coords": coords,
+                    "distance_m": round(_ferry_coords_distance_m(coords)),
+                }
+                if spec.get("from"):
+                    entry["from"] = str(spec["from"]).strip()
+                if spec.get("to"):
+                    entry["to"] = str(spec["to"]).strip()
+                ferries_out.append(entry)
+                gap_label_map[gidx] = fname
+                if gidx < len(updated_gaps):
+                    updated_gaps[gidx]["is_ferry"] = True
+                    updated_gaps[gidx]["ferry_name"] = fname
+
+    # 3. Process `segment: N` (1-based segment index) — remove whole segment from walking track
+    removed_seg_indices: set = set()
+    for spec in specs:
+        if spec.get("segment") is not None:
+            try:
+                sidx = int(spec["segment"]) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= sidx < len(work_segs) and sidx not in removed_seg_indices:
+                seg = work_segs[sidx]
+                fname = _ferry_name_from_spec(spec)
+                coords = _normalize_ferry_coords(spec.get("coords")) or [
+                    [round(pt[1], 5), round(pt[0], 5)] for pt in seg
+                ]
+                entry = {
+                    "name": fname,
+                    "coords": coords,
+                    "distance_m": round(_ferry_coords_distance_m(coords)),
+                }
+                if spec.get("from"):
+                    entry["from"] = str(spec["from"]).strip()
+                if spec.get("to"):
+                    entry["to"] = str(spec["to"]).strip()
+                ferries_out.append(entry)
+                removed_seg_indices.add(sidx)
+                # Mark adjacent gap label if this was an interior segment
+                if 0 < sidx < len(work_segs) - 1:
+                    gap_label_map[sidx - 1] = fname
+
+    if removed_seg_indices:
+        new_segs: List[List[Tuple]] = []
+        new_gap_labels: Dict[int, str] = {}
+        for i, seg in enumerate(work_segs):
+            if i in removed_seg_indices:
+                if new_segs:
+                    new_gap_labels[len(new_segs) - 1] = gap_label_map.get(i - 1, "Ferry crossing")
+                continue
+            if i in gap_label_map and new_segs:
+                new_gap_labels[len(new_segs) - 1] = gap_label_map[i]
+            new_segs.append(seg)
+        work_segs = new_segs
+        gap_label_map = new_gap_labels
+
+    # 4. Process `start_km` / `end_km` slices (recorded ferry inside a continuous walking track)
+    km_slices = []
+    for spec in specs:
+        if spec.get("start_km") is not None and spec.get("end_km") is not None:
+            try:
+                s_km = float(spec["start_km"])
+                e_km = float(spec["end_km"])
+                if e_km > s_km >= 0:
+                    km_slices.append((s_km, e_km, spec))
+            except (TypeError, ValueError):
+                continue
+    if km_slices and work_segs:
+        km_slices.sort(key=lambda x: x[0])
+        # Compute cumulative km per point across work_segs
+        cum_km = 0.0
+        out_segs: List[List[Tuple]] = []
+        out_gap_labels: Dict[int, str] = {}
+        slice_pts: Dict[int, List[Tuple]] = {idx: [] for idx in range(len(km_slices))}
+
+        for si, seg in enumerate(work_segs):
+            if si > 0 and out_segs and (si - 1) in gap_label_map:
+                out_gap_labels[len(out_segs) - 1] = gap_label_map[si - 1]
+            cur_walk: List[Tuple] = []
+            prev_in_slice: Optional[int] = None
+            for pi, pt in enumerate(seg):
+                if pi > 0:
+                    cum_km += haversine_m(seg[pi - 1][0], seg[pi - 1][1], pt[0], pt[1]) / 1000.0
+                in_slice: Optional[int] = None
+                for idx, (s_km, e_km, _sp) in enumerate(km_slices):
+                    if s_km <= cum_km <= e_km:
+                        in_slice = idx
+                        break
+                if in_slice is not None:
+                    if prev_in_slice is None and cur_walk:
+                        # Include boundary point so ferry connects cleanly to walking track
+                        slice_pts[in_slice].append(cur_walk[-1])
+                        out_segs.append(cur_walk)
+                        out_gap_labels[len(out_segs) - 1] = _ferry_name_from_spec(km_slices[in_slice][2])
+                        cur_walk = []
+                    slice_pts[in_slice].append(pt)
+                else:
+                    if prev_in_slice is not None:
+                        slice_pts[prev_in_slice].append(pt)
+                    cur_walk.append(pt)
+                prev_in_slice = in_slice
+            if cur_walk:
+                out_segs.append(cur_walk)
+
+        for idx, (_s_km, _e_km, spec) in enumerate(km_slices):
+            pts = slice_pts[idx]
+            if len(pts) >= 2:
+                fname = _ferry_name_from_spec(spec)
+                coords = _normalize_ferry_coords(spec.get("coords")) or [
+                    [round(pt[1], 5), round(pt[0], 5)] for pt in pts
+                ]
+                entry = {
+                    "name": fname,
+                    "coords": coords,
+                    "distance_m": round(_ferry_coords_distance_m(coords)),
+                }
+                if spec.get("from"):
+                    entry["from"] = str(spec["from"]).strip()
+                if spec.get("to"):
+                    entry["to"] = str(spec["to"]).strip()
+                ferries_out.append(entry)
+
+        work_segs = out_segs
+        gap_label_map = out_gap_labels
+
+    # 5. Process standalone explicit `coords` entries (not already handled by gap/segment/km)
+    for spec in specs:
+        if (
+            spec.get("coords")
+            and spec.get("gap") is None
+            and spec.get("segment") is None
+            and spec.get("start_km") is None
+        ):
+            coords = _normalize_ferry_coords(spec.get("coords"))
+            if len(coords) >= 2:
+                entry = {
+                    "name": _ferry_name_from_spec(spec),
+                    "coords": coords,
+                    "distance_m": round(_ferry_coords_distance_m(coords)),
+                }
+                if spec.get("from"):
+                    entry["from"] = str(spec["from"]).strip()
+                if spec.get("to"):
+                    entry["to"] = str(spec["to"]).strip()
+                ferries_out.append(entry)
+
+    num_gaps = max(0, len(work_segs) - 1)
+    gap_labels: List[Optional[str]] = [gap_label_map.get(i) for i in range(num_gaps)]
+    return work_segs, ferries_out, gap_labels, updated_gaps
+
+
+def load_trail_ferries(root: Path) -> List[Dict]:
+    """Load trail-level ferry crossings from data/ferries.yaml and category _index.md frontmatter."""
+    out: List[Dict] = []
+
+    def _add_entry(item: Dict, default_trail: Optional[str] = None) -> None:
+        if not isinstance(item, dict):
+            return
+        coords = _normalize_ferry_coords(item.get("coords"))
+        if len(coords) < 2:
+            return
+        trails_raw = item.get("trails")
+        if trails_raw is None and item.get("trail"):
+            trails_raw = [item.get("trail")]
+        if trails_raw is None and default_trail:
+            trails_raw = [default_trail]
+        trails = [slugify(str(t)) for t in (trails_raw or []) if str(t).strip()]
+        out.append(
+            {
+                "name": _ferry_name_from_spec(item),
+                "from": str(item.get("from") or "").strip(),
+                "to": str(item.get("to") or "").strip(),
+                "trails": trails,
+                "after_stage": str(item.get("after_stage") or "").strip(),
+                "coords": coords,
+                "distance_m": round(_ferry_coords_distance_m(coords)),
+            }
+        )
+
+    ferries_yaml = root / "data" / "ferries.yaml"
+    if ferries_yaml.exists():
+        try:
+            raw = yaml.safe_load(ferries_yaml.read_text(encoding="utf-8"))
+            items = raw.get("ferries", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            for it in items:
+                _add_entry(it)
+        except Exception as e:
+            print(f"Warning: could not parse {ferries_yaml}: {e}")
+
+    cat_dir = root / "content" / "categories"
+    if cat_dir.exists():
+        for idx_md in sorted(cat_dir.glob("*/_index.md")):
+            try:
+                fm, _ = read_front_matter(idx_md)
+                cat_slug = slugify(str(fm.get("title") or idx_md.parent.name))
+                for it in (fm.get("ferries") or []):
+                    _add_entry(it, default_trail=cat_slug)
+            except Exception:
+                continue
+
+    return out
 
 
 def clean_and_group_tracks(
@@ -1259,20 +1549,26 @@ def main():
         track_color, track_color_label = resolve_track_color(fm, post_cats)
 
         # Check for GPX or Garmin FIT tracks in page bundle (prefer GPX if both formats exist)
-        gpx_files = sorted(
+        all_gpx = sorted(
             [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() == ".gpx"],
             key=lambda f: f.name.lower(),
         )
-        fit_files = sorted(
+        all_fit = sorted(
             [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() == ".fit"],
             key=lambda f: f.name.lower(),
         )
+        ferry_files = [f for f in (all_gpx + all_fit) if f.name.lower().startswith("ferry")]
+        gpx_files = [f for f in all_gpx if not f.name.lower().startswith("ferry")]
+        fit_files = [f for f in all_fit if not f.name.lower().startswith("ferry")]
         track_files = gpx_files if gpx_files else fit_files
+        ferry_specs = fm.get("ferries") or []
         gpx_rel = None
         gpx_data = None
         pub_gpx_data = None
         clean_gpx_name = None
         track_gaps: List[Dict] = []
+        post_ferries: List[Dict] = []
+        elev_gap_labels: List[Optional[str]] = []
         hills = [int(h) for h in (fm.get("hills") or [])]
 
         if track_files:
@@ -1281,12 +1577,23 @@ def main():
             gpx_rel = tf_names[0] if len(tf_names) == 1 else ", ".join(tf_names)
             route_json_path = gen_static / "routes" / f"{route_key}.json"
             clean_gpx_path = gen_static / "routes" / f"{route_key}.gpx"
-            max_input_mtime = max([global_track_input_mtime] + [tf.stat().st_mtime for tf in track_files])
+            ferries_sig = hashlib.sha1(
+                json.dumps({"fm": ferry_specs, "files": [f.name for f in ferry_files]}, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()[:12]
+            max_input_mtime = max(
+                [global_track_input_mtime]
+                + [tf.stat().st_mtime for tf in track_files]
+                + [ff.stat().st_mtime for ff in ferry_files]
+            )
 
             used_cache = False
             if not args.rebuild_routes and not strip_loc:
                 cached_meta = track_cache.get(route_key)
-                if isinstance(cached_meta, dict) and cached_meta.get("track_files") == tf_names:
+                if (
+                    isinstance(cached_meta, dict)
+                    and cached_meta.get("track_files") == tf_names
+                    and cached_meta.get("ferries_sig", "") == ferries_sig
+                ):
                     if cached_meta.get("trimmed_all"):
                         if track_cache_path.exists() and track_cache_path.stat().st_mtime >= max_input_mtime:
                             gpx_data = {
@@ -1339,6 +1646,8 @@ def main():
                 cached_meta = track_cache[route_key]
                 new_track_cache[route_key] = cached_meta
                 track_gaps = list(cached_meta.get("track_gaps") or [])
+                post_ferries = list(cached_meta.get("ferries") or [])
+                elev_gap_labels = list(cached_meta.get("elevation_gap_labels") or [])
                 if dobih_hills:
                     cached_hill_order = cached_meta.get("hill_order") or {}
                     if not fm.get("hills_reviewed"):
@@ -1391,6 +1700,10 @@ def main():
                 routes_rebuilt += 1
                 parsed_files = [(tf.name, parse_track(tf).get("raw_segments") or []) for tf in track_files]
                 raw_segments, track_gaps = clean_and_group_tracks(parsed_files)
+                if ferry_specs or ferry_files:
+                    raw_segments, post_ferries, elev_gap_labels, track_gaps = _extract_ferries_from_segments(
+                        raw_segments, ferry_specs, ferry_files, track_gaps
+                    )
                 gpx_data = _summarize_track_segments(raw_segments, fm_dist_km=d_km)
                 if len(track_gaps) == 1 and len(gpx_data.get("elevation_gaps") or []) == 1:
                     track_gaps[0]["gap_km"] = gpx_data["elevation_gaps"][0]
@@ -1452,6 +1765,7 @@ def main():
                 if not strip_loc:
                     new_track_cache[route_key] = {
                         "track_files": tf_names,
+                        "ferries_sig": ferries_sig,
                         "raw_distance_km": gpx_data["distance_km"],
                         "raw_ascent_m": gpx_data["ascent_m"],
                         "raw_descent_m": gpx_data["descent_m"],
@@ -1460,6 +1774,8 @@ def main():
                         "near_misses": raw_nears,
                         "privacy_events": raw_privacy_events,
                         "track_gaps": track_gaps,
+                        "ferries": post_ferries,
+                        "elevation_gap_labels": elev_gap_labels,
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
                     }
 
@@ -1480,7 +1796,6 @@ def main():
                             "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                         }
                     )
-
             if d_mi == 0 and gpx_data["distance_km"] > 0:
                 d_km = gpx_data["distance_km"]
                 d_mi = d_km / KM_PER_MILE
@@ -1505,6 +1820,30 @@ def main():
                     )
             if ascent_m == 0 and gpx_data["ascent_m"] > 0:
                 ascent_m = gpx_data["ascent_m"]
+        elif (ferry_specs or ferry_files) and not strip_loc:
+            _, post_ferries, _, _ = _extract_ferries_from_segments([], ferry_specs, ferry_files, [])
+
+        if post_ferries and not strip_loc:
+            for fc in post_ferries:
+                fprops = {
+                    "kind": "ferry",
+                    "title": fc["name"],
+                    "url": url,
+                    "date": date_ymd,
+                    "categories": post_cats,
+                    "color_label": track_color_label,
+                }
+                if fc.get("from"):
+                    fprops["from"] = fc["from"]
+                if fc.get("to"):
+                    fprops["to"] = fc["to"]
+                all_route_features.append(
+                    {
+                        "type": "Feature",
+                        "properties": fprops,
+                        "geometry": {"type": "LineString", "coordinates": fc["coords"]},
+                    }
+                )
 
         # Scan bundle images for EXIF GPS markers (or record for EXIF stripping if strip_location / in exclusion zone)
         bundle_imgs = sorted(
@@ -1749,7 +2088,9 @@ def main():
                 "elevation": pub_gpx_data["elevation"] if (not strip_loc and pub_gpx_data) else None,
                 "elevation_segments": pub_gpx_data["elevation_segments"] if (not strip_loc and pub_gpx_data) else None,
                 "elevation_gaps": pub_gpx_data["elevation_gaps"] if (not strip_loc and pub_gpx_data) else [],
+                "elevation_gap_labels": elev_gap_labels if not strip_loc else [],
                 "track_gaps": track_gaps if not strip_loc else [],
+                "ferries": post_ferries if not strip_loc else [],
                 "duration_min": dur_min,
                 "duration": fm.get("duration") or "",
                 "moving_duration_min": moving_min,
@@ -1922,10 +2263,11 @@ def main():
                     )
 
         has_track = bool(p["coord_segments"])
+        has_ferries = bool(p.get("ferries"))
         has_photos = bool(p["photos"])
         has_places = bool(place_markers)
         has_hills = bool(hill_markers)
-        if has_track or has_photos or has_places or has_hills:
+        if has_track or has_ferries or has_photos or has_places or has_hills:
             rkey = p["route_key"]
             gap_note = format_track_gap_note(p.get("track_gaps") or [])
             routes_index[p["url"]] = {
@@ -1934,6 +2276,7 @@ def main():
                 "photo_count": len(p["photos"]),
                 "place_count": len(place_markers),
                 "hill_count": len(hill_markers),
+                **({"ferry_count": len(p["ferries"])} if has_ferries else {}),
                 **({"track_gap_note": gap_note} if gap_note else {}),
             }
             props: Dict = {
@@ -1957,6 +2300,10 @@ def main():
                     props["elevation_segments"] = p["elevation_segments"]
                 if p.get("elevation_gaps"):
                     props["elevation_gaps"] = p["elevation_gaps"]
+                if any(p.get("elevation_gap_labels") or []):
+                    props["elevation_gap_labels"] = p["elevation_gap_labels"]
+            if has_ferries:
+                props["ferries"] = p["ferries"]
             if has_photos:
                 props["photos"] = p["photos"]
             if has_places:
@@ -1988,6 +2335,20 @@ def main():
     )
 
     # 2. Walk chaining + per-walk stats + walk GeoJSON
+    trail_ferries = load_trail_ferries(root)
+    for tf in trail_ferries:
+        fprops = {"kind": "ferry", "title": tf["name"]}
+        if tf.get("from"):
+            fprops["from"] = tf["from"]
+        if tf.get("to"):
+            fprops["to"] = tf["to"]
+        all_route_features.append(
+            {
+                "type": "Feature",
+                "properties": fprops,
+                "geometry": {"type": "LineString", "coordinates": tf["coords"]},
+            }
+        )
     walks_data: Dict[str, Dict] = {}
     post_walk_nav: Dict[str, Dict[str, Dict]] = collections.defaultdict(dict)  # post_url -> walk_slug -> nav info
     walk_link_index: Dict[str, Dict] = {"starts": {}, "ends": {}}
@@ -2103,28 +2464,30 @@ def main():
             }
             post_walk_nav[s["url"]][wslug] = nav
 
-            stage_rows.append(
-                {
-                    "stage_num": idx,
-                    "chrono_num": chrono_num[s["url"]],
-                    "title": s["title"],
-                    "url": None if s["unpublished"] else s["url"],
-                    "unpublished": s["unpublished"],
-                    "date": s["date_ymd"],
-                    "start": sname,
-                    "start_slug": ss,
-                    "end": ename,
-                    "end_slug": es,
-                    "distance_mi": s["distance_mi"],
-                    "distance_km": s["distance_km"],
-                    "cum_mi": cum_mi,
-                    "cum_km": cum_km,
-                    "route_cum_mi": route_run_mi,
-                    "route_cum_km": route_run_km,
-                    "ascent_m": s["ascent_m"],
-                    "duration": s["duration"],
-                }
-            )
+            stage_slug = s["url"].strip("/").split("/")[-1] if s.get("url") else ""
+            stage_row = {
+                "stage_num": idx,
+                "chrono_num": chrono_num[s["url"]],
+                "title": s["title"],
+                "url": None if s["unpublished"] else s["url"],
+                "unpublished": s["unpublished"],
+                "date": s["date_ymd"],
+                "start": sname,
+                "start_slug": ss,
+                "end": ename,
+                "end_slug": es,
+                "distance_mi": s["distance_mi"],
+                "distance_km": s["distance_km"],
+                "cum_mi": cum_mi,
+                "cum_km": cum_km,
+                "route_cum_mi": route_run_mi,
+                "route_cum_km": route_run_km,
+                "ascent_m": s["ascent_m"],
+                "duration": s["duration"],
+            }
+            if stage_slug:
+                stage_row["slug"] = stage_slug
+            stage_rows.append(stage_row)
             if s["coord_segments"]:
                 walk_features.append(
                     {
@@ -2133,6 +2496,47 @@ def main():
                         "geometry": track_geometry(s["coord_segments"]),
                     }
                 )
+            for fc in s.get("ferries") or []:
+                fprops = {"kind": "ferry", "title": fc["name"], "url": s["url"], "stage": idx}
+                if fc.get("from"):
+                    fprops["from"] = fc["from"]
+                if fc.get("to"):
+                    fprops["to"] = fc["to"]
+                walk_features.append(
+                    {
+                        "type": "Feature",
+                        "properties": fprops,
+                        "geometry": {"type": "LineString", "coordinates": fc["coords"]},
+                    }
+                )
+
+        # Attach trail-level ferries (from data/ferries.yaml or category _index.md)
+        trail_ferries_for_walk = [tf for tf in trail_ferries if wslug in tf.get("trails", [])]
+        for tf in trail_ferries_for_walk:
+            fprops = {"kind": "ferry", "title": tf["name"]}
+            if tf.get("from"):
+                fprops["from"] = tf["from"]
+            if tf.get("to"):
+                fprops["to"] = tf["to"]
+            walk_features.append(
+                {
+                    "type": "Feature",
+                    "properties": fprops,
+                    "geometry": {"type": "LineString", "coordinates": tf["coords"]},
+                }
+            )
+            after = tf.get("after_stage")
+            if after:
+                for sr in stage_rows:
+                    if sr.get("slug") == after or sr.get("url", "").strip("/").endswith(f"/{after}"):
+                        sr.setdefault("ferries_after", []).append(
+                            {
+                                "name": tf["name"],
+                                "from": tf.get("from") or "",
+                                "to": tf.get("to") or "",
+                            }
+                        )
+                        break
 
         if walk_features:
             (gen_static / "walks" / f"{wslug}.geojson").write_text(

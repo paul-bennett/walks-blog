@@ -175,7 +175,7 @@
       .replace(/"/g, "&quot;");
   }
 
-  function renderElevation(container, pts, map, trackLines, elevSegments, elevGaps, hills, root) {
+  function renderElevation(container, pts, map, trackLines, elevSegments, elevGaps, hills, root, elevGapLabels) {
     if (!container || !pts || pts.length < 2) return;
     const hillList = Array.isArray(hills) ? hills.filter((h) => h && h.lat != null && h.lon != null) : [];
     const rootPrefix = root || "";
@@ -185,6 +185,7 @@
         : [pts];
     const isMultiSeg = rawSegs.length > 1;
     const gapsKm = Array.isArray(elevGaps) ? elevGaps : [];
+    const gapLabels = Array.isArray(elevGapLabels) ? elevGapLabels : [];
 
     const maxDistKm = pts[pts.length - 1][0] || 0.01;
     let minE = Infinity, maxE = -Infinity;
@@ -390,6 +391,7 @@
               eleStart: s[s.length - 1][1],
               eleEnd: nextS[0][1],
               gapKm: gapsKm[si] != null ? gapsKm[si] : null,
+              ferryName: gapLabels[si] || null,
               timeGapSec,
               broken: true,
             });
@@ -428,6 +430,7 @@
               eleStart: prevS[prevS.length - 1][1],
               eleEnd: s[0][1],
               gapKm: gapsKm[si - 1] != null ? gapsKm[si - 1] : null,
+              ferryName: gapLabels[si - 1] || null,
               timeGapSec,
               broken: false,
             });
@@ -525,21 +528,29 @@
           } else {
             breakGlyph = `<line x1="${g.pxStart.toFixed(1)}" y1="${baseY}" x2="${g.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>`;
           }
+          const isFerry = Boolean(g.ferryName);
+          const bandFill = isFerry ? "rgba(56,189,248,0.10)" : "rgba(255,255,255,0.04)";
+          const edgeCol = isFerry ? "rgba(56,189,248,0.45)" : "#555";
+          const lineCol = isFerry ? "#38bdf8" : "#cc9933";
           let dottedConn = "";
           if (g.eleStart != null && g.eleEnd != null) {
             const y1 = yForEleM(g.eleStart).toFixed(1);
             const y2 = yForEleM(g.eleEnd).toFixed(1);
             dottedConn =
               `<line x1="${g.pxStart.toFixed(1)}" y1="${y1}" x2="${g.pxEnd.toFixed(1)}" y2="${y2}" ` +
-              `stroke="#cc9933" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.85"/>` +
-              `<circle cx="${g.pxEnd.toFixed(1)}" cy="${y2}" r="2.2" fill="#cc9933"/>`;
+              `stroke="${lineCol}" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.88"/>` +
+              `<circle cx="${g.pxEnd.toFixed(1)}" cy="${y2}" r="2.2" fill="${lineCol}"/>`;
           }
+          const ferryBadge = isFerry
+            ? `<text x="${midX.toFixed(1)}" y="${(padT + 12).toFixed(1)}" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="600" aria-label="${escapeHtml(g.ferryName)}">~</text>`
+            : "";
           return (
-            `<rect x="${g.pxStart.toFixed(1)}" y="${padT}" width="${gw.toFixed(1)}" height="${plotH}" fill="rgba(255,255,255,0.04)"/>` +
-            `<line x1="${g.pxStart.toFixed(1)}" y1="${padT}" x2="${g.pxStart.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>` +
-            `<line x1="${g.pxEnd.toFixed(1)}" y1="${padT}" x2="${g.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#555" stroke-dasharray="3 3" stroke-width="1"/>` +
+            `<rect x="${g.pxStart.toFixed(1)}" y="${padT}" width="${gw.toFixed(1)}" height="${plotH}" fill="${bandFill}"/>` +
+            `<line x1="${g.pxStart.toFixed(1)}" y1="${padT}" x2="${g.pxStart.toFixed(1)}" y2="${baseY}" stroke="${edgeCol}" stroke-dasharray="3 3" stroke-width="1"/>` +
+            `<line x1="${g.pxEnd.toFixed(1)}" y1="${padT}" x2="${g.pxEnd.toFixed(1)}" y2="${baseY}" stroke="${edgeCol}" stroke-dasharray="3 3" stroke-width="1"/>` +
             breakGlyph +
-            dottedConn
+            dottedConn +
+            ferryBadge
           );
         })
         .join("");
@@ -1088,10 +1099,10 @@
             hoverG.style.display = "none";
             hoverExtra.innerHTML = "";
             updateMapMarker(null, null);
-            const parts = ["Track gap"];
+            const parts = [g.ferryName ? `~ ${escapeHtml(g.ferryName)}` : "Track gap"];
             if (g.gapKm != null) {
-              if (activeXMode === "km") parts.push(`${g.gapKm.toFixed(1)} km apart`);
-              else parts.push(`${(g.gapKm / KM_PER_MILE).toFixed(1)} mi apart`);
+              if (activeXMode === "km") parts.push(`${g.gapKm.toFixed(1)} km${g.ferryName ? "" : " apart"}`);
+              else parts.push(`${(g.gapKm / KM_PER_MILE).toFixed(1)} mi${g.ferryName ? "" : " apart"}`);
             }
             if (g.timeGapSec != null && g.timeGapSec >= 60) {
               parts.push(formatElapsed(g.timeGapSec));
@@ -1364,16 +1375,45 @@
       }
       if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
         gj.features.forEach(function (f) {
+          if (f && f.properties && f.properties.kind === "ferry") return;
           const col = f && f.properties && f.properties.color ? f.properties.color : DEFAULT_TRACK_COLOR;
           pushGeom(f && f.geometry, col);
         });
       } else if (gj.type === "Feature") {
-        const col = gj.properties && gj.properties.color ? gj.properties.color : DEFAULT_TRACK_COLOR;
-        pushGeom(gj.geometry, col);
+        if (!(gj.properties && gj.properties.kind === "ferry")) {
+          const col = gj.properties && gj.properties.color ? gj.properties.color : DEFAULT_TRACK_COLOR;
+          pushGeom(gj.geometry, col);
+        }
       } else {
         pushGeom(gj, DEFAULT_TRACK_COLOR);
       }
       return tracks;
+    }
+
+    function extractGeoJsonFerries(gj) {
+      const ferries = [];
+      function pushCoords(coords, meta) {
+        if (!Array.isArray(coords) || coords.length < 2) return;
+        const latLngs = coords.map(function (c) { return L.latLng(c[1], c[0]); });
+        ferries.push({ latLngs, bounds: L.latLngBounds(latLngs), meta: meta || {} });
+      }
+      if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
+        gj.features.forEach(function (f) {
+          if (!f || !f.properties || f.properties.kind !== "ferry" || !f.geometry) return;
+          if (f.geometry.type === "LineString") {
+            pushCoords(f.geometry.coordinates, f.properties);
+          } else if (f.geometry.type === "MultiLineString" && Array.isArray(f.geometry.coordinates)) {
+            f.geometry.coordinates.forEach(function (part) { pushCoords(part, f.properties); });
+          }
+        });
+      } else if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.ferries)) {
+        gj.properties.ferries.forEach(function (fc) {
+          if (fc && Array.isArray(fc.coords) && fc.coords.length >= 2) {
+            pushCoords(fc.coords, fc);
+          }
+        });
+      }
+      return ferries;
     }
 
     // Smoothly blend from solid line (0) when viewport >= 22 km wide to full chevrons (1) when <= 9 km wide
@@ -1446,6 +1486,9 @@
         const lineOpacity = 0.88 - 0.63 * blend;
         const lineWeight = 3.0 - 1.0 * blend;
         this._baseLayer.setStyle(function (feature) {
+          if (feature && feature.properties && feature.properties.kind === "ferry") {
+            return { color: "#0284c7", weight: 14, opacity: 0 };
+          }
           const col =
             feature && feature.properties && feature.properties.color
               ? feature.properties.color
@@ -1566,6 +1609,148 @@
       },
     });
 
+    const FERRY_COLOR = "#0284c7";
+    const FerryTildeLayer = L.Layer.extend({
+      initialize: function (ferries, options) {
+        this._ferries = ferries || [];
+        this._step = (options && options.step) || 13;
+      },
+      setTracks: function (ferries) {
+        this._ferries = ferries || [];
+        this._reset();
+      },
+      onAdd: function (map) {
+        this._map = map;
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("class", "leaflet-zoom-hide map-ferry-layer");
+        svg.style.position = "absolute";
+        svg.style.pointerEvents = "none";
+
+        const halo = document.createElementNS(ns, "path");
+        halo.setAttribute("fill", "none");
+        halo.setAttribute("stroke", "#ffffff");
+        halo.setAttribute("stroke-width", "4.2");
+        halo.setAttribute("stroke-opacity", "0.86");
+        halo.setAttribute("stroke-linecap", "round");
+        halo.setAttribute("stroke-linejoin", "round");
+
+        const wave = document.createElementNS(ns, "path");
+        wave.setAttribute("fill", "none");
+        wave.setAttribute("stroke", FERRY_COLOR);
+        wave.setAttribute("stroke-width", "2.2");
+        wave.setAttribute("stroke-opacity", "0.95");
+        wave.setAttribute("stroke-linecap", "round");
+        wave.setAttribute("stroke-linejoin", "round");
+
+        svg.appendChild(halo);
+        svg.appendChild(wave);
+        this._svg = svg;
+        this._halo = halo;
+        this._wave = wave;
+
+        map.getPanes().overlayPane.appendChild(svg);
+        map.on("viewreset zoomend moveend", this._reset, this);
+        this._reset();
+      },
+      onRemove: function (map) {
+        map.off("viewreset zoomend moveend", this._reset, this);
+        if (this._svg && this._svg.parentNode) {
+          this._svg.parentNode.removeChild(this._svg);
+        }
+      },
+      _reset: function () {
+        if (!this._map || !this._svg) return;
+        const map = this._map;
+        const pad = 48;
+        const size = map.getSize();
+        const topLeft = map.containerPointToLayerPoint([-pad, -pad]);
+        const w = size.x + pad * 2;
+        const h = size.y + pad * 2;
+
+        L.DomUtil.setPosition(this._svg, topLeft);
+        this._svg.setAttribute("width", String(w));
+        this._svg.setAttribute("height", String(h));
+        this._svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+        const viewBounds = map.getBounds().pad(0.15);
+        const step = this._step;
+        const hw = 4.2;
+        const amp = 2.6;
+        const parts = [];
+
+        function pushTilde(x, y, ux, uy) {
+          if (x < -16 || x > w + 16 || y < -16 || y > h + 16) return;
+          // Keep tilde oriented left-to-right visually
+          const tx = ux < 0 ? -ux : ux;
+          const ty = ux < 0 ? -uy : uy;
+          const nx = -ty;
+          const ny = tx;
+          const p0x = x - tx * hw;
+          const p0y = y - ty * hw;
+          const c1x = x - tx * (hw * 0.42) - nx * (amp * 1.65);
+          const c1y = y - ty * (hw * 0.42) - ny * (amp * 1.65);
+          const c2x = x + tx * (hw * 0.42) + nx * (amp * 1.65);
+          const c2y = y + ty * (hw * 0.42) + ny * (amp * 1.65);
+          const p1x = x + tx * hw;
+          const p1y = y + ty * hw;
+          parts.push(
+            `M${p0x.toFixed(1)},${p0y.toFixed(1)}C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)}`
+          );
+        }
+
+        for (let fi = 0; fi < this._ferries.length; fi++) {
+          const fr = this._ferries[fi];
+          const line = fr.latLngs;
+          if (!line || line.length < 2) continue;
+          if (fr.bounds && !viewBounds.intersects(fr.bounds)) continue;
+
+          const pts = line.map(function (ll) {
+            const lp = map.latLngToLayerPoint(ll);
+            return { x: lp.x - topLeft.x, y: lp.y - topLeft.y };
+          });
+          let totalLen = 0;
+          for (let i = 1; i < pts.length; i++) {
+            totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          }
+          if (totalLen < 2.5) continue;
+
+          if (totalLen < step) {
+            // Short crossing on zoomed-out map: draw one centred tilde
+            const p0 = pts[0];
+            const p1 = pts[pts.length - 1];
+            const dx = p1.x - p0.x;
+            const dy = p1.y - p0.y;
+            const len = Math.hypot(dx, dy) || 1;
+            pushTilde((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, dx / len, dy / len);
+            continue;
+          }
+
+          let carry = step * 0.5;
+          for (let i = 1; i < pts.length; i++) {
+            const px = pts[i - 1].x;
+            const py = pts[i - 1].y;
+            const dx = pts[i].x - px;
+            const dy = pts[i].y - py;
+            const segLen = Math.hypot(dx, dy);
+            if (segLen < 0.01) continue;
+            const ux = dx / segLen;
+            const uy = dy / segLen;
+            let dist = carry;
+            while (dist <= segLen) {
+              pushTilde(px + ux * dist, py + uy * dist, ux, uy);
+              dist += step;
+            }
+            carry = dist - segLen;
+          }
+        }
+
+        const d = parts.join("");
+        this._halo.setAttribute("d", d);
+        this._wave.setAttribute("d", d);
+      },
+    });
+
     const expandIconSvg =
       '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
       '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
@@ -1658,14 +1843,29 @@
           const allBounds = L.latLngBounds([]);
 
           const featureStyle = function (feature) {
+            if (feature && feature.properties && feature.properties.kind === "ferry") {
+              return { color: FERRY_COLOR, weight: 14, opacity: 0 };
+            }
             const col =
               feature && feature.properties && feature.properties.color
                 ? feature.properties.color
                 : DEFAULT_TRACK_COLOR;
             return { color: col, weight: 3, opacity: 0.88 };
           };
+          const formatFerryPopup = function (p) {
+            const label = p.title || p.name || "Ferry crossing";
+            const href = resolveRootUrl(root, p.url);
+            const routePart = p.from && p.to ? `<br><span style="color:#666;">${escapeHtml(p.from)} → ${escapeHtml(p.to)}</span>` : "";
+            const datePart = p.date ? ` <span style="color:#666;">(${escapeHtml(p.date)})</span>` : "";
+            return `<strong>~ ${href ? `<a href="${href}">${escapeHtml(label)}</a>` : escapeHtml(label)}</strong>${datePart}${routePart}`;
+          };
           const bindFeaturePopup = function (feature, lyr) {
             const p = feature.properties || {};
+            if (p.kind === "ferry") {
+              lyr.bindPopup(formatFerryPopup(p));
+              lyr.bindTooltip(`~ ${p.title || "Ferry crossing"}`, { sticky: true });
+              return;
+            }
             if (p.title) {
               const href = resolveRootUrl(root, p.url);
               const datePart = p.date ? ` <span style="color:#666;">(${escapeHtml(p.date)})</span>` : "";
@@ -1678,6 +1878,7 @@
           let trackLines = [];
           let routeLayer = null;
           let chevronLayer = null;
+          let ferryLayer = null;
           if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
             routeLayer = L.geoJSON(gj, {
               style: featureStyle,
@@ -1693,6 +1894,20 @@
             }
           }
 
+          const ferryItems = extractGeoJsonFerries(gj);
+          if (ferryItems.length) {
+            ferryLayer = new FerryTildeLayer(ferryItems, { step: 13 }).addTo(map);
+            if (gj.type === "Feature") {
+              // Individual post map: add invisible hit-target polylines for tooltips/popups and bounds
+              ferryItems.forEach(function (fr) {
+                const hit = L.polyline(fr.latLngs, { color: FERRY_COLOR, weight: 14, opacity: 0 }).addTo(map);
+                hit.bindPopup(formatFerryPopup(fr.meta || {}));
+                hit.bindTooltip(`~ ${(fr.meta && fr.meta.name) || "Ferry crossing"}`, { sticky: true });
+                if (fr.bounds && fr.bounds.isValid()) allBounds.extend(fr.bounds);
+              });
+            }
+          }
+
           // Optional year filter pills (e.g. on /map/)
           if ((el.dataset.yearFilterId || el.dataset.catFilterId) && gj.type === "FeatureCollection" && Array.isArray(gj.features) && gj.features.length) {
             const yearFilterEl = el.dataset.yearFilterId ? document.getElementById(el.dataset.yearFilterId) : null;
@@ -1702,8 +1917,11 @@
 
             const yearCounts = new Map();
             const catInfo = new Map(); // label -> { color, count }
+            let walkFeatureCount = 0;
             gj.features.forEach(function (f) {
               const fp = (f && f.properties) || {};
+              if (fp.kind === "ferry") return;
+              walkFeatureCount += 1;
               const d = fp.date ? String(fp.date) : "";
               const y = /^\d{4}/.test(d) ? d.slice(0, 4) : "";
               if (y) yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
@@ -1731,6 +1949,7 @@
                   if (!selectedYears.has(d.slice(0, 4))) return false;
                 }
                 if (!allCats) {
+                  if (fp.kind === "ferry" && !fp.color_label) return false;
                   const lbl = fp.color_label ? String(fp.color_label) : "Other walks";
                   if (!selectedCats.has(lbl)) return false;
                 }
@@ -1745,6 +1964,9 @@
               if (chevronLayer) {
                 chevronLayer.setBaseLayer(routeLayer);
                 chevronLayer.setTracks(extractGeoJsonLines(filteredFc));
+              }
+              if (ferryLayer) {
+                ferryLayer.setTracks(extractGeoJsonFerries(filteredFc));
               }
               if (routeLayer.getBounds().isValid()) {
                 map.fitBounds(routeLayer.getBounds(), { padding: [24, 24], maxZoom: 15 });
@@ -1770,7 +1992,7 @@
             if (catFilterEl && catEntries.length >= 2) {
               const cpills = [
                 `<button type="button" class="map-filter-pill is-active" data-cat="all" aria-pressed="true">` +
-                  `All trails <span class="pill-count">(${gj.features.length})</span></button>`,
+                  `All trails <span class="pill-count">(${walkFeatureCount})</span></button>`,
               ];
               catEntries.forEach(function ([lbl, info]) {
                 cpills.push(
@@ -1838,7 +2060,7 @@
               yearFilterEl.innerHTML =
                 `<div class="map-year-all-row">` +
                   `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +
-                    `All years <span class="pill-count">(${gj.features.length})</span></button>` +
+                    `All years <span class="pill-count">(${walkFeatureCount})</span></button>` +
                 `</div>` +
                 `<div class="map-year-grid${singleRow ? " map-year-grid--single" : ""}">${gridCells.join("")}</div>`;
               yearFilterEl.addEventListener("click", function (ev) {
@@ -1948,7 +2170,7 @@
           }
           if (props.elevation && el.dataset.elevationId) {
             const chartEl = document.getElementById(el.dataset.elevationId);
-            renderElevation(chartEl, props.elevation, map, trackLines, props.elevation_segments, props.elevation_gaps, props.hills, root);
+            renderElevation(chartEl, props.elevation, map, trackLines, props.elevation_segments, props.elevation_gaps, props.hills, root, props.elevation_gap_labels);
           }
         })
         .catch(() => {});
