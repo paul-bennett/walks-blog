@@ -9,6 +9,7 @@
       This page is only built on staging.
     </p>
     {{ if $items }}
+    <div class="table-scroll">
     <table class="data-table" data-sortable>
       <thead>
         <tr>
@@ -16,7 +17,7 @@
           <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
           <th tabindex="0" aria-sort="none" data-sort-type="text">Kind</th>
           <th tabindex="0" aria-sort="none" data-sort-type="text">Broken target</th>
-          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+          <th class="no-sort maint-src-col" aria-label="Source"></th>
         </tr>
       </thead>
       <tbody>
@@ -26,11 +27,12 @@
           <td><a href="{{ .post_url | relURL }}">{{ .post_title }}</a></td>
           <td><code>{{ .kind }}</code></td>
           <td><code>{{ .target }}</code></td>
-          <td><code>content/{{ .rel_path }}/index.md</code></td>
+          <td class="maint-src-col">{{ partial "maint-source-btn.html" .source }}</td>
         </tr>
         {{ end }}
       </tbody>
     </table>
+    </div>
     {{ else }}
     <p>No broken internal links found.</p>
     {{ end }}

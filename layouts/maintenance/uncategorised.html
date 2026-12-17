@@ -21,6 +21,7 @@
       Add <code>maintenance_ignore: [unknown-category]</code> in front matter to dismiss a post.
     </p>
     {{ if $unknown }}
+    <div class="table-scroll">
     <table class="data-table" data-sortable>
       <thead>
         <tr>
@@ -28,7 +29,7 @@
           <th tabindex="0" aria-sort="none" data-sort-type="text">Title</th>
           <th tabindex="0" aria-sort="none" data-sort-type="text">Unknown</th>
           <th tabindex="0" aria-sort="none" data-sort-type="text">All categories</th>
-          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+          <th class="no-sort maint-src-col" aria-label="Source"></th>
         </tr>
       </thead>
       <tbody>
@@ -41,11 +42,12 @@
           </td>
           <td>{{ range (.unknown_categories | default slice) }}<span class="badge badge-warn">{{ . }}</span>{{ end }}</td>
           <td>{{ delimit (.categories | default slice) ", " }}</td>
-          <td><code>content/{{ .rel_path }}/index.md</code></td>
+          <td class="maint-src-col">{{ partial "maint-source-btn.html" .source }}</td>
         </tr>
         {{ end }}
       </tbody>
     </table>
+    </div>
     {{ else }}
     <p>All post categories are listed in <code>data/taxonomy_tree.yaml</code>.</p>
     {{ end }}
@@ -56,6 +58,7 @@
       Add <code>maintenance_ignore: [uncategorised]</code> in front matter to dismiss a post.
     </p>
     {{ if $uncat }}
+    <div class="table-scroll">
     <table class="data-table" data-sortable>
       <thead>
         <tr>
@@ -82,6 +85,7 @@
         {{ end }}
       </tbody>
     </table>
+    </div>
     {{ else }}
     <p>All posts have at least one category.</p>
     {{ end }}

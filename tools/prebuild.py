@@ -3433,6 +3433,127 @@ def main():
             low = u.lower()
             return low.startswith(("http://", "https://", "mailto:", "tel:", "javascript:", "data:"))
 
+        _file_lines_cache: Dict[str, List[str]] = {}
+
+        def _get_file_lines(md_path: Path) -> List[str]:
+            key = str(md_path)
+            if key not in _file_lines_cache:
+                try:
+                    _file_lines_cache[key] = md_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                except Exception:
+                    _file_lines_cache[key] = []
+            return _file_lines_cache[key]
+
+        def _fm_end_line(lines: List[str]) -> int:
+            """Return 1-based line number of closing YAML front matter delimiter `---`, or 0."""
+            if not lines or lines[0].strip() != "---":
+                return 0
+            for idx in range(1, len(lines)):
+                if lines[idx].strip() == "---":
+                    return idx + 1
+            return 0
+
+        def _clip_line_around(text: str, hl: Optional[List[int]], max_len: int = 140) -> Tuple[str, Optional[List[int]]]:
+            if len(text) <= max_len:
+                return text, hl
+            if hl and len(hl) == 2:
+                s, e = hl
+                win_start = max(0, s - 45)
+                win_end = min(len(text), max(e + 45, win_start + max_len))
+                if win_end - win_start < max_len:
+                    win_start = max(0, win_end - max_len)
+                prefix = "…" if win_start > 0 else ""
+                suffix = "…" if win_end < len(text) else ""
+                clipped = prefix + text[win_start:win_end] + suffix
+                shift = len(prefix) - win_start
+                return clipped, [max(0, s + shift), min(len(clipped), e + shift)]
+            return text[: max_len - 1] + "…", None
+
+        def _build_source_context(
+            rel_path_str: str,
+            *,
+            line_num: Optional[int] = None,
+            match_text: Optional[str] = None,
+            frontmatter_keys: Optional[List[str]] = None,
+            search_in_fm_only: bool = False,
+            context_lines: int = 2,
+            hint: Optional[str] = None,
+        ) -> Optional[Dict]:
+            md_path = root / "content" / rel_path_str / "index.md"
+            lines = _get_file_lines(md_path)
+            if not lines:
+                return None
+            rel_file = f"content/{rel_path_str}/index.md"
+            fm_end = _fm_end_line(lines)
+            target_line: Optional[int] = line_num
+            hl_span: Optional[List[int]] = None
+
+            if target_line is not None and 1 <= target_line <= len(lines):
+                if match_text:
+                    pos = lines[target_line - 1].find(match_text)
+                    if pos >= 0:
+                        hl_span = [pos, pos + len(match_text)]
+            elif match_text:
+                limit = fm_end if (search_in_fm_only and fm_end > 0) else len(lines)
+                for idx in range(limit):
+                    pos = lines[idx].find(match_text)
+                    if pos >= 0:
+                        target_line = idx + 1
+                        hl_span = [pos, pos + len(match_text)]
+                        break
+
+            if target_line is None and frontmatter_keys and fm_end > 1:
+                for key in frontmatter_keys:
+                    pat = re.compile(rf"^(\s*{re.escape(key)}\s*:)(.*)$")
+                    for idx in range(1, fm_end - 1):
+                        m = pat.match(lines[idx])
+                        if m:
+                            target_line = idx + 1
+                            val_part = m.group(2).strip()
+                            if val_part:
+                                vpos = lines[idx].find(val_part, len(m.group(1)))
+                                hl_span = [vpos, vpos + len(val_part)]
+                            else:
+                                hl_span = [0, len(lines[idx])]
+                            break
+                    if target_line is not None:
+                        break
+
+            if target_line is None:
+                target_line = fm_end if fm_end > 0 else 1
+                ln_txt = lines[target_line - 1]
+                hl_span = [0, len(ln_txt)] if ln_txt else None
+
+            if hl_span is None:
+                ln_txt = lines[target_line - 1]
+                stripped = ln_txt.strip()
+                if stripped:
+                    p0 = ln_txt.find(stripped)
+                    hl_span = [p0, p0 + len(stripped)]
+
+            lo = max(1, target_line - context_lines)
+            hi = min(len(lines), target_line + context_lines)
+            excerpt: List[Dict] = []
+            for ln in range(lo, hi + 1):
+                raw_t = lines[ln - 1]
+                if ln == target_line:
+                    t_clipped, hl_clipped = _clip_line_around(raw_t, hl_span)
+                    row: Dict = {"n": ln, "t": t_clipped}
+                    if hl_clipped:
+                        row["hl"] = hl_clipped
+                    excerpt.append(row)
+                else:
+                    t_clipped, _ = _clip_line_around(raw_t, None)
+                    excerpt.append({"n": ln, "t": t_clipped})
+
+            ctx: Dict = {"file": rel_file, "line": target_line, "lines": excerpt}
+            if hint:
+                ctx["hint"] = hint
+            return ctx
+
+        def _blank_preserve_newlines(m: re.Match) -> str:
+            return re.sub(r"[^\n]", " ", m.group(0))
+
         broken_links: List[Dict] = []
         seen_broken: set = set()
 
@@ -3449,24 +3570,43 @@ def main():
             if should_ignore_maintenance(fm_p, "broken-links"):
                 continue
 
-            cleaned = _INLINE_CODE_RE.sub("", _FENCE_RE.sub("", body_p or ""))
+            raw_lines = _get_file_lines(md_path)
+            fm_end_ln = _fm_end_line(raw_lines)
+            # Determine exact 1-based line number where body_p begins in index.md
+            raw_full = "\n".join(raw_lines)
+            body_start_line = fm_end_ln + 1 if fm_end_ln > 0 else 1
+            if body_p and fm_end_ln > 0:
+                after_fm_idx = sum(len(raw_lines[i]) + 1 for i in range(fm_end_ln))
+                b_pos = raw_full.find(body_p[:60], after_fm_idx)
+                if b_pos >= 0:
+                    body_start_line = raw_full.count("\n", 0, b_pos) + 1
+
+            cleaned = _INLINE_CODE_RE.sub(_blank_preserve_newlines, _FENCE_RE.sub(_blank_preserve_newlines, body_p or ""))
             bfiles = post_bundle_files.get(p["url"], set())
 
-            def _record_broken(kind: str, target: str) -> None:
+            def _record_broken(kind: str, target: str, match_offset: int) -> None:
                 key = (p["url"], target)
                 if key in seen_broken:
                     return
                 seen_broken.add(key)
-                broken_links.append(
-                    {
-                        "date": p["date_ymd"],
-                        "post_title": p["title"],
-                        "post_url": p["url"],
-                        "rel_path": p["rel_path"],
-                        "kind": kind,
-                        "target": target,
-                    }
+                ln_num = body_start_line + cleaned.count("\n", 0, match_offset)
+                src = _build_source_context(
+                    p["rel_path"],
+                    line_num=ln_num,
+                    match_text=target,
+                    hint=f"Broken {kind}: {target}",
                 )
+                entry: Dict = {
+                    "date": p["date_ymd"],
+                    "post_title": p["title"],
+                    "post_url": p["url"],
+                    "rel_path": p["rel_path"],
+                    "kind": kind,
+                    "target": target,
+                }
+                if src:
+                    entry["source"] = src
+                broken_links.append(entry)
 
             # 1. Hugo relref / ref shortcodes
             for m in _RELREF_RE.finditer(cleaned):
@@ -3480,20 +3620,20 @@ def main():
                     and f"/{t_low}" not in relref_targets
                     and f"posts/{t_low}" not in relref_targets
                 ):
-                    _record_broken("relref", raw_t)
+                    _record_broken("relref", raw_t, m.start(2))
 
             # 2. Markdown links & images
-            candidates: List[Tuple[str, str]] = []
+            candidates: List[Tuple[str, str, int]] = []
             for m in _MD_LINK_RE.finditer(cleaned):
                 kind = "image" if m.group(1) == "!" else "link"
-                candidates.append((kind, m.group(2).strip()))
+                candidates.append((kind, m.group(2).strip(), m.start(2)))
 
             # 3. HTML <a href> & <img src>
             for m in _HTML_LINK_RE.finditer(cleaned):
                 kind = "image" if m.group(1).lower() == "img" else "link"
-                candidates.append((kind, m.group(3).strip()))
+                candidates.append((kind, m.group(3).strip(), m.start(3)))
 
-            for kind, raw_u in candidates:
+            for kind, raw_u, offset in candidates:
                 if _is_external_or_skip(raw_u):
                     continue
                 u_clean = urllib.parse.unquote(raw_u.split("#", 1)[0].split("?", 1)[0].strip())
@@ -3501,7 +3641,7 @@ def main():
                     continue
                 if u_clean.startswith("/"):
                     if u_clean.lower() not in valid_paths:
-                        _record_broken(kind, raw_u)
+                        _record_broken(kind, raw_u, offset)
                 else:
                     # Relative to page bundle or post URL
                     rel_norm = u_clean[2:] if u_clean.startswith("./") else u_clean
@@ -3509,9 +3649,77 @@ def main():
                         continue
                     joined = urllib.parse.urljoin(p["url"].rstrip("/") + "/", u_clean)
                     if joined.lower() not in valid_paths:
-                        _record_broken(kind, raw_u)
+                        _record_broken(kind, raw_u, offset)
 
         broken_links.sort(key=lambda x: (x["date"], x["post_url"], x["target"]), reverse=True)
+
+        # Attach source context excerpts to all other staging maintenance lists
+        for item in distance_discrepancies:
+            src = _build_source_context(
+                item["rel_path"],
+                frontmatter_keys=["distance_mi", "distance_km", "walk_legs"],
+                hint=f"Front matter {item['front_matter_mi']:.2f} mi vs track {item['track_mi']:.2f} mi",
+            )
+            if src:
+                item["source"] = src
+
+        for item in missing_subtitle_posts:
+            src = _build_source_context(
+                item["rel_path"],
+                frontmatter_keys=["subtitle", "walk_legs", "title"],
+                hint=item.get("note") or "Missing subtitle",
+            )
+            if src:
+                item["source"] = src
+
+        for item in missing_track_posts:
+            src = _build_source_context(
+                item["rel_path"],
+                frontmatter_keys=["categories", "title"],
+                hint="No .gpx or .fit track file in page bundle",
+            )
+            if src:
+                item["source"] = src
+
+        for item in missing_walk_data_posts:
+            miss_str = ", ".join(item.get("missing") or [])
+            src = _build_source_context(
+                item["rel_path"],
+                frontmatter_keys=["distance_mi", "distance_km", "ascent_m", "duration", "title"],
+                hint=f"Missing front matter: {miss_str}" if miss_str else "Missing walk data",
+            )
+            if src:
+                item["source"] = src
+
+        for item in unknown_category_posts:
+            unk = (item.get("unknown_categories") or [""])[0]
+            src = _build_source_context(
+                item["rel_path"],
+                match_text=unk or None,
+                frontmatter_keys=["categories"],
+                search_in_fm_only=True,
+                hint=f"Unknown category: {unk}" if unk else "Unknown category",
+            )
+            if src:
+                item["source"] = src
+
+        for item in dobih_near_misses:
+            src = _build_source_context(
+                item["rel_path"],
+                frontmatter_keys=["hills", "title"],
+                hint=f"Near miss: {item['hill_name']} (DoBIH #{item['hill_id']}, {item['dist_m']} m)",
+            )
+            if src:
+                item["source"] = src
+
+        for item in unpublished_posts:
+            src = _build_source_context(
+                item["rel_path"],
+                frontmatter_keys=["unpublished", "build", "title"],
+                hint="Unpublished walk entry",
+            )
+            if src:
+                item["source"] = src
 
         (gen_data / "maintenance.json").write_text(
             json.dumps(
