@@ -4,15 +4,9 @@
   {{ $drafts := where $allPosts ".Draft" true }}
   {{ $future := where $allPosts ".Date" "gt" now }}
   {{ $unpub := $m.unpublished_posts | default slice }}
-  {{ $missingSub := $m.missing_subtitle_posts | default slice }}
-  {{ $missingTracks := $m.missing_track_posts | default slice }}
-  {{ $missingWalkData := $m.missing_walk_data_posts | default slice }}
-  {{ $distDisc := $m.distance_discrepancies | default slice }}
-  {{ $nearMisses := $m.dobih_near_misses | default slice }}
-  {{ $uncatCount := partialCached "uncat-count.html" . }}
-  {{ $unknownCat := $m.unknown_category_posts | default slice }}
-  {{ $catIssueCount := add $uncatCount (len $unknownCat) }}
-  {{ $brokenLinks := $m.broken_links | default slice }}
+  {{ $lintPosts := $m.lint_posts | default slice }}
+  {{ $lintSummary := $m.lint_summary | default dict }}
+  {{ $lintErrors := $lintSummary.errors | default 0 }}
   {{ $igCount := 0 }}
   {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
@@ -23,6 +17,13 @@
   <div class="sidebar-widget sidebar-maintenance">
     <h3>Maintenance</h3>
     <ul>
+      <li>
+        <a href="{{ "/maintenance/lint/" | relURL }}">Site lint</a>
+        <span class="tree-count">({{ partial "num.html" (len $lintPosts) }})</span>
+        {{ if gt (int $lintErrors) 0 }}
+          <span class="badge badge-warn" title="{{ $lintErrors }} lint error(s)">{{ $lintErrors }}</span>
+        {{ end }}
+      </li>
       <li>
         <a href="{{ "/maintenance/software/" | relURL }}">Software updates</a>
         {{ if and $m (gt (int $m.software_updates) 0) }}
@@ -46,34 +47,6 @@
       <li>
         <a href="{{ "/maintenance/unpublished/" | relURL }}">Unpublished walks</a>
         <span class="tree-count">({{ partial "num.html" (len $unpub) }})</span>
-      </li>
-      <li>
-        <a href="{{ "/maintenance/missing-subtitles/" | relURL }}">Missing subtitles</a>
-        <span class="tree-count">({{ partial "num.html" (len $missingSub) }})</span>
-      </li>
-      <li>
-        <a href="{{ "/maintenance/missing-tracks/" | relURL }}">Missing tracks</a>
-        <span class="tree-count">({{ partial "num.html" (len $missingTracks) }})</span>
-      </li>
-      <li>
-        <a href="{{ "/maintenance/missing-walk-data/" | relURL }}">Missing walk data</a>
-        <span class="tree-count">({{ partial "num.html" (len $missingWalkData) }})</span>
-      </li>
-      <li>
-        <a href="{{ "/maintenance/distance-discrepancies/" | relURL }}">Distance discrepancies</a>
-        <span class="tree-count">({{ partial "num.html" (len $distDisc) }})</span>
-      </li>
-      <li>
-        <a href="{{ "/maintenance/near-misses/" | relURL }}">DoBIH near misses</a>
-        <span class="tree-count">({{ partial "num.html" (len $nearMisses) }})</span>
-      </li>
-      <li>
-        <a href="{{ "/maintenance/uncategorised/" | relURL }}">Category issues</a>
-        <span class="tree-count">({{ partial "num.html" $catIssueCount }})</span>
-      </li>
-      <li>
-        <a href="{{ "/maintenance/broken-links/" | relURL }}">Broken links</a>
-        <span class="tree-count">({{ partial "num.html" (len $brokenLinks) }})</span>
       </li>
       <li>
         <a href="{{ "/maintenance/photo-map/" | relURL }}">Photo map</a>
