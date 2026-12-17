@@ -101,6 +101,17 @@ MAINTENANCE_IGNORE_ALIASES = {
     "unknown-category": {"unknown-category", "unknown-categories"},
     "location-warning": {"location-warning", "location-warnings"},
     "broken-links": {"broken-links", "broken-link", "dead-links", "dead-link"},
+    "unknown-frontmatter-key": {"unknown-frontmatter-key", "unknown-frontmatter-keys", "unknown-key", "unknown-keys"},
+    "invalid-frontmatter-type": {"invalid-frontmatter-type", "frontmatter-type", "invalid-type"},
+    "invalid-maintenance-ignore": {"invalid-maintenance-ignore", "unknown-ignore"},
+    "implausible-walk-stats": {"implausible-walk-stats", "walk-stats", "pace", "duration-mismatch"},
+    "ascent-discrepancy": {"ascent-discrepancy", "ascent-discrepancies", "ascent"},
+    "invalid-ferry-spec": {"invalid-ferry-spec", "ferry-spec", "ferries"},
+    "duplicate-permalink": {"duplicate-permalink", "duplicate-slug", "duplicate-url"},
+    "unused-bundle-file": {"unused-bundle-file", "unused-bundle-files", "unused-image", "unused-images"},
+    "missing-image-alt": {"missing-image-alt", "missing-alt", "image-alt", "alt"},
+    "oversized-image": {"oversized-image", "oversized-images", "large-image"},
+    "legacy-self-links": {"legacy-self-links", "legacy-self-link", "legacy-links"},
 }
 
 
@@ -1523,18 +1534,27 @@ def main():
         url = f"/{year}/{month}/{day}/{slug}/"
         unpublished = bool(fm.get("unpublished", False))
 
+        def _safe_float(val, default=0.0):
+            if val is None or isinstance(val, bool):
+                return default
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                return default
+
         # Parse distance (accept either distance_mi or distance_km)
         if "distance_mi" in fm and fm["distance_mi"] is not None:
-            d_mi = float(fm["distance_mi"])
+            d_mi = _safe_float(fm["distance_mi"], 0.0)
             d_km = d_mi * KM_PER_MILE
         elif "distance_km" in fm and fm["distance_km"] is not None:
-            d_km = float(fm["distance_km"])
+            d_km = _safe_float(fm["distance_km"], 0.0)
             d_mi = d_km / KM_PER_MILE
         else:
             d_mi, d_km = 0.0, 0.0
 
-        ascent_m = int(round(float(fm.get("ascent_m") or 0)))
-        walk_legs = fm.get("walk_legs") or []
+        ascent_m = int(round(_safe_float(fm.get("ascent_m"), 0.0)))
+        raw_walk_legs = fm.get("walk_legs")
+        walk_legs = raw_walk_legs if isinstance(raw_walk_legs, list) else []
         leg_count = len(walk_legs)
         moving_min = duration_to_minutes(fm.get("moving_duration"))
         elapsed_min = duration_to_minutes(fm.get("elapsed_duration"))
@@ -1552,7 +1572,13 @@ def main():
             parts = title.split("→", 1)
             start, end = parts[0].strip(), parts[1].strip()
 
-        post_cats = fm.get("categories") or []
+        raw_cats = fm.get("categories")
+        if isinstance(raw_cats, list):
+            post_cats = raw_cats
+        elif isinstance(raw_cats, str) and raw_cats.strip():
+            post_cats = [raw_cats.strip()]
+        else:
+            post_cats = []
         strip_loc = bool(fm.get("strip_location", False))
         track_color, track_color_label = resolve_track_color(fm, post_cats)
 
@@ -1569,7 +1595,8 @@ def main():
         gpx_files = [f for f in all_gpx if not f.name.lower().startswith("ferry")]
         fit_files = [f for f in all_fit if not f.name.lower().startswith("ferry")]
         track_files = gpx_files if gpx_files else fit_files
-        ferry_specs = fm.get("ferries") or []
+        raw_ferries = fm.get("ferries")
+        ferry_specs = raw_ferries if isinstance(raw_ferries, list) else []
         gpx_rel = None
         gpx_data = None
         pub_gpx_data = None
@@ -1577,7 +1604,15 @@ def main():
         track_gaps: List[Dict] = []
         post_ferries: List[Dict] = []
         elev_gap_labels: List[Optional[str]] = []
-        hills = [int(h) for h in (fm.get("hills") or [])]
+        raw_hills = fm.get("hills")
+        hills = []
+        if isinstance(raw_hills, list):
+            for _h in raw_hills:
+                if not isinstance(_h, bool):
+                    try:
+                        hills.append(int(_h))
+                    except (TypeError, ValueError):
+                        pass
 
         if track_files:
             route_key = f"{year}-{month}-{day}-{slug}"
@@ -1957,7 +1992,8 @@ def main():
 
         # Any category marked `chained: true` in taxonomy_tree.yaml (plus any legacy `walks:`) gets linear stage chaining
         post_walks = [c for c in post_cats if slugify(c) in chained_slugs]
-        for w in fm.get("walks") or []:
+        raw_walks = fm.get("walks")
+        for w in (raw_walks if isinstance(raw_walks, list) else []):
             if w not in post_walks:
                 post_walks.append(w)
 
@@ -2085,13 +2121,15 @@ def main():
                 "unpublished": unpublished,
                 "strip_location": strip_loc,
                 "categories": post_cats,
-                "tags": fm.get("tags") or [],
+                "tags": fm.get("tags") if isinstance(fm.get("tags"), list) else [],
                 "walks": post_walks,
                 "start": start,
                 "end": end,
                 "distance_mi": round(d_mi, 2),
                 "distance_km": round(d_km, 2),
                 "ascent_m": ascent_m,
+                "gpx_ascent_m": gpx_data["ascent_m"] if gpx_data else 0,
+                "gpx_distance_km": gpx_data["distance_km"] if gpx_data else 0.0,
                 "descent_m": gpx_data["descent_m"] if gpx_data else 0,
                 "elevation": pub_gpx_data["elevation"] if (not strip_loc and pub_gpx_data) else None,
                 "elevation_segments": pub_gpx_data["elevation_segments"] if (not strip_loc and pub_gpx_data) else None,
@@ -2108,8 +2146,8 @@ def main():
                 "hills": hills,
                 "gpx": gpx_rel,
                 "track_color": track_color,
-                "fm_lat": float(fm["lat"]) if fm.get("lat") is not None else None,
-                "fm_lon": float(fm["lon"]) if fm.get("lon") is not None else None,
+                "fm_lat": _safe_float(fm.get("lat"), None) if fm.get("lat") is not None else None,
+                "fm_lon": _safe_float(fm.get("lon"), None) if fm.get("lon") is not None else None,
                 "coords": pub_gpx_data["coords"] if (not strip_loc and pub_gpx_data) else None,
                 "coord_segments": pub_gpx_data["coord_segments"] if (not strip_loc and pub_gpx_data) else None,
                 "photos": photo_markers,
@@ -3734,14 +3772,26 @@ def main():
             "broken-links": {"severity": "error", "label": "Broken link"},
             "unknown-category": {"severity": "error", "label": "Unknown category"},
             "uncategorised": {"severity": "error", "label": "Uncategorised"},
+            "unknown-frontmatter-key": {"severity": "error", "label": "Unknown front-matter key"},
+            "invalid-frontmatter-type": {"severity": "error", "label": "Invalid front-matter type"},
+            "invalid-ferry-spec": {"severity": "error", "label": "Invalid ferry spec"},
+            "duplicate-permalink": {"severity": "error", "label": "Duplicate permalink"},
             "distance-discrepancy": {"severity": "warning", "label": "Distance discrepancy"},
+            "ascent-discrepancy": {"severity": "warning", "label": "Ascent discrepancy"},
+            "implausible-walk-stats": {"severity": "warning", "label": "Implausible walk stats"},
             "missing-walk-data": {"severity": "warning", "label": "Missing walk data"},
             "missing-subtitle": {"severity": "warning", "label": "Missing subtitle"},
             "location-warning": {"severity": "warning", "label": "Location warning"},
+            "invalid-maintenance-ignore": {"severity": "warning", "label": "Unknown ignore rule"},
+            "legacy-self-links": {"severity": "warning", "label": "Legacy self-link"},
             "missing-track": {"severity": "info", "label": "Missing track"},
             "near-misses": {"severity": "info", "label": "DoBIH near miss"},
+            "unused-bundle-file": {"severity": "info", "label": "Unused bundle image"},
+            "missing-image-alt": {"severity": "info", "label": "Missing image alt"},
+            "oversized-image": {"severity": "info", "label": "Oversized image"},
         }
         posts_by_url = {p["url"]: p for p in posts}
+        posts_by_rel = {p["rel_path"]: p for p in posts}
         lint_bucket: Dict[str, List[Dict]] = collections.defaultdict(list)
 
         def _add_lint_diag(
@@ -3775,7 +3825,21 @@ def main():
                 diag["fix"] = fix
             if fix_snippet:
                 diag["fix_snippet"] = fix_snippet
-            lint_bucket[post_url].append(diag)
+            bucket_key = None
+            if source and isinstance(source.get("file"), str):
+                sf = source["file"]
+                if sf.startswith("content/") and sf.endswith("/index.md"):
+                    cand = sf[len("content/") : -len("/index.md")]
+                    if cand in posts_by_rel:
+                        bucket_key = cand
+            if bucket_key is None:
+                if post_url in posts_by_rel:
+                    bucket_key = post_url
+                elif post_url in posts_by_url:
+                    bucket_key = posts_by_url[post_url]["rel_path"]
+            if bucket_key is None:
+                return
+            lint_bucket[bucket_key].append(diag)
 
         for item in broken_links:
             _add_lint_diag(
@@ -3906,14 +3970,418 @@ def main():
                 fix_snippet=f"hills: [{item['hill_id']}]",
             )
 
+        # Extended Site Lint rules (schema/types, walk sanity, media hygiene, legacy self-links)
+        lint_cfg = (hugo_cfg.get("params") or {}).get("lint") or {}
+        extra_fm_keys = {str(k).strip() for k in (lint_cfg.get("extraKeys") or []) if str(k).strip()}
+        KNOWN_FM_KEYS = {
+            # Standard Hugo keys
+            "title", "date", "lastmod", "publishDate", "expiryDate", "draft",
+            "slug", "url", "aliases", "summary", "description", "keywords",
+            "weight", "type", "layout", "outputs", "build", "resources",
+            "params", "markup", "series", "categories", "tags",
+            # walks-blog keys
+            "author", "subtitle", "start", "end", "distance_mi", "distance_km",
+            "ascent_m", "duration", "moving_duration", "elapsed_duration",
+            "walk_legs", "walks", "hills", "hills_reviewed", "ferries",
+            "lat", "lon", "color", "map_color", "track_color",
+            "strip_location", "unpublished", "maintenance_ignore",
+            "mt_id", "source", "approximate",
+        } | extra_fm_keys
+        LIST_FM_KEYS = {"categories", "tags", "hills", "aliases", "ferries", "walk_legs", "walks", "series", "keywords"}
+        NUM_FM_KEYS = {"distance_mi", "distance_km", "ascent_m", "lat", "lon", "mt_id", "weight"}
+        DUR_FM_KEYS = {"duration", "moving_duration", "elapsed_duration"}
+        ALL_IGNORE_TOKENS = {"all", "*"} | {tok for al in MAINTENANCE_IGNORE_ALIASES.values() for tok in al}
+        IMG_BUNDLE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".avif"}
+        max_img_mb = float(lint_cfg.get("maxImageMB") or 4.0)
+        max_img_bytes = int(max_img_mb * 1024 * 1024)
+
+        legacy_hosts: set = set()
+        for h in (lint_cfg.get("legacyHosts") or []):
+            hs = str(h).strip().lower()
+            if hs:
+                legacy_hosts.add(hs)
+        prelaunch_host = str(((hugo_cfg.get("params") or {}).get("prelaunch") or {}).get("host") or "").strip().lower()
+        if prelaunch_host:
+            legacy_hosts.add(prelaunch_host)
+        base_url_host = urllib.parse.urlparse(str(hugo_cfg.get("baseURL") or "")).netloc.lower()
+        if base_url_host and base_url_host not in ("example.org", "localhost", "127.0.0.1"):
+            legacy_hosts.add(base_url_host)
+
+        _MD_IMG_FULL_RE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+        _HTML_IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE)
+        _ATTR_SRC_RE = re.compile(r'\bsrc\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
+        _ATTR_ALT_RE = re.compile(r'\balt\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
+        _GALLERY_SC_RE = re.compile(r"\{\{[<%]\s*gallery\b([^>%]*)([>%])\}\}", re.IGNORECASE)
+        _ABS_HTTP_RE = re.compile(r"https?://([A-Za-z0-9.-]+)(/[^\s)\"'<>]*)?", re.IGNORECASE)
+
+        def _norm_alt_token(s: str) -> str:
+            s = s.strip()
+            if s.startswith("[") and s.endswith("]"):
+                s = s[1:-1].strip()
+            return re.sub(r"[\s._-]+", "", s).lower()
+
+        def _is_missing_or_filename_alt(alt: str, src: str) -> bool:
+            a_norm = _norm_alt_token(alt)
+            if not a_norm:
+                return True
+            fname = urllib.parse.unquote(Path(src.split("?", 1)[0].split("#", 1)[0]).name)
+            fstem = Path(fname).stem
+            return a_norm in (_norm_alt_token(fname), _norm_alt_token(fstem))
+
+        # Duplicate permalink check
+        url_groups: Dict[str, List[Dict]] = collections.defaultdict(list)
+        for p in posts:
+            if not p["unpublished"]:
+                url_groups[p["url"].lower()].append(p)
+        for _u_low, grp in url_groups.items():
+            if len(grp) > 1:
+                others_str = ", ".join(f"`content/{g['rel_path']}/index.md`" for g in grp)
+                for p in grp:
+                    md_path = root / "content" / p["rel_path"] / "index.md"
+                    fm_d = read_front_matter(md_path)[0] if md_path.is_file() else {}
+                    if should_ignore_maintenance(fm_d, "duplicate-permalink"):
+                        continue
+                    src_d = _build_source_context(p["rel_path"], frontmatter_keys=["slug", "url", "title"])
+                    _add_lint_diag(
+                        p["url"],
+                        "duplicate-permalink",
+                        f"Duplicate permalink `{p['url']}` shared by: {others_str}",
+                        source=src_d,
+                        fix="Give one post a unique `slug`",
+                    )
+
+        for p in posts:
+            if p["unpublished"]:
+                continue
+            md_path = root / "content" / p["rel_path"] / "index.md"
+            if not md_path.is_file():
+                continue
+            try:
+                fm_p, body_p = read_front_matter(md_path)
+            except Exception:
+                continue
+
+            raw_lines = _get_file_lines(md_path)
+            fm_end_ln = _fm_end_line(raw_lines)
+            raw_full = "\n".join(raw_lines)
+            body_start_line = fm_end_ln + 1 if fm_end_ln > 0 else 1
+            if body_p and fm_end_ln > 0:
+                after_fm_idx = sum(len(raw_lines[i]) + 1 for i in range(fm_end_ln))
+                b_pos = raw_full.find(body_p[:60], after_fm_idx)
+                if b_pos >= 0:
+                    body_start_line = raw_full.count("\n", 0, b_pos) + 1
+            cleaned_body = _INLINE_CODE_RE.sub(_blank_preserve_newlines, _FENCE_RE.sub(_blank_preserve_newlines, body_p or ""))
+
+            # 1. unknown-frontmatter-key
+            if not should_ignore_maintenance(fm_p, "unknown-frontmatter-key"):
+                for k in fm_p.keys():
+                    if str(k) not in KNOWN_FM_KEYS:
+                        src_k = _build_source_context(p["rel_path"], frontmatter_keys=[str(k)], search_in_fm_only=True)
+                        _add_lint_diag(
+                            p["url"],
+                            "unknown-frontmatter-key",
+                            f"Unknown front-matter key `{k}`",
+                            source=src_k,
+                            fix=f"Fix typo or add `{k}` to `[params.lint] extraKeys` in `hugo.toml`",
+                        )
+
+            # 2. invalid-frontmatter-type
+            if not should_ignore_maintenance(fm_p, "invalid-frontmatter-type"):
+                for k in LIST_FM_KEYS:
+                    if k in fm_p and fm_p[k] is not None and not isinstance(fm_p[k], list):
+                        src_t = _build_source_context(p["rel_path"], frontmatter_keys=[k], search_in_fm_only=True)
+                        _add_lint_diag(
+                            p["url"],
+                            "invalid-frontmatter-type",
+                            f"`{k}` should be a YAML list, not `{type(fm_p[k]).__name__}`",
+                            source=src_t,
+                            fix=f"Change `{k}` to a list, e.g. `{k}: [{fm_p[k]}]`",
+                        )
+                for k in NUM_FM_KEYS:
+                    if k in fm_p and fm_p[k] is not None:
+                        v = fm_p[k]
+                        if isinstance(v, bool) or not isinstance(v, (int, float)):
+                            src_t = _build_source_context(p["rel_path"], frontmatter_keys=[k], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "invalid-frontmatter-type",
+                                f"`{k}` should be a number, got `{v!r}`",
+                                source=src_t,
+                                fix=f"Use a plain numeric value for `{k}` (without units or quotes)",
+                            )
+                for k in DUR_FM_KEYS:
+                    if k in fm_p and fm_p[k] is not None and str(fm_p[k]).strip() != "":
+                        if duration_to_minutes(fm_p[k]) <= 0:
+                            src_t = _build_source_context(p["rel_path"], frontmatter_keys=[k], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "invalid-frontmatter-type",
+                                f"`{k}` value `{fm_p[k]}` could not be parsed as a duration",
+                                source=src_t,
+                                fix=f"Use `'H:MM'` (quoted), e.g. `{k}: '3:45'`",
+                            )
+                if "date" not in fm_p or not fm_p.get("date"):
+                    src_t = _build_source_context(p["rel_path"], frontmatter_keys=["title"], search_in_fm_only=True)
+                    _add_lint_diag(p["url"], "invalid-frontmatter-type", "Missing `date` in front matter", source=src_t)
+                else:
+                    d_raw = fm_p["date"]
+                    if not isinstance(d_raw, (datetime, dt_date)):
+                        try:
+                            datetime.fromisoformat(str(d_raw).replace("Z", "+00:00"))
+                        except ValueError:
+                            src_t = _build_source_context(p["rel_path"], frontmatter_keys=["date"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "invalid-frontmatter-type",
+                                f"Invalid ISO-8601 `date`: `{d_raw}`",
+                                source=src_t,
+                                fix="Use ISO-8601 format, e.g. `date: '2025-05-01T17:00:00Z'`",
+                            )
+                if isinstance(fm_p.get("hills"), list):
+                    for hval in fm_p["hills"]:
+                        try:
+                            hid = int(hval)
+                        except (TypeError, ValueError):
+                            src_t = _build_source_context(p["rel_path"], match_text=str(hval), frontmatter_keys=["hills"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "invalid-frontmatter-type",
+                                f"Non-integer DoBIH hill ID in `hills`: `{hval}`",
+                                source=src_t,
+                                fix="Use integer DoBIH hill numbers in `hills: [...]`",
+                            )
+                            continue
+                        if dobih_hills and hid not in dobih_hills:
+                            src_t = _build_source_context(p["rel_path"], match_text=str(hid), frontmatter_keys=["hills"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "invalid-frontmatter-type",
+                                f"DoBIH hill ID `{hid}` not found in loaded DoBIH database",
+                                source=src_t,
+                                fix="Verify the DoBIH hill number on hill-bagging.co.uk",
+                            )
+
+            # 3. invalid-maintenance-ignore
+            if not should_ignore_maintenance(fm_p, "invalid-maintenance-ignore") and fm_p.get("maintenance_ignore"):
+                raw_ig = fm_p.get("maintenance_ignore")
+                if raw_ig is not True:
+                    ig_items = [raw_ig] if isinstance(raw_ig, str) else (list(raw_ig) if isinstance(raw_ig, list) else [])
+                    for tok in ig_items:
+                        norm_tok = str(tok).strip().lower().replace("_", "-")
+                        if norm_tok and norm_tok not in ALL_IGNORE_TOKENS:
+                            src_ig = _build_source_context(p["rel_path"], match_text=str(tok), frontmatter_keys=["maintenance_ignore"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "invalid-maintenance-ignore",
+                                f"Unrecognised rule `{tok}` in `maintenance_ignore`",
+                                source=src_ig,
+                                fix="Check the rule name spelling (e.g. `broken-links`, `missing-subtitle`)",
+                            )
+
+            # 4. invalid-ferry-spec
+            if not should_ignore_maintenance(fm_p, "invalid-ferry-spec") and isinstance(fm_p.get("ferries"), list):
+                for fi, fspec in enumerate(fm_p["ferries"]):
+                    if not isinstance(fspec, dict):
+                        src_f = _build_source_context(p["rel_path"], frontmatter_keys=["ferries"], search_in_fm_only=True)
+                        _add_lint_diag(p["url"], "invalid-ferry-spec", f"`ferries[{fi}]` must be a mapping", source=src_f)
+                        continue
+                    has_sel = any(fspec.get(k) is not None for k in ("gap", "segment", "start_km", "coords"))
+                    if not has_sel:
+                        src_f = _build_source_context(p["rel_path"], match_text=str(fspec.get("name") or ""), frontmatter_keys=["ferries"], search_in_fm_only=True)
+                        _add_lint_diag(
+                            p["url"],
+                            "invalid-ferry-spec",
+                            f"Ferry entry `{fspec.get('name') or fi}` needs `gap`, `segment`, `start_km`/`end_km`, or `coords`",
+                            source=src_f,
+                        )
+                    if fspec.get("start_km") is not None or fspec.get("end_km") is not None:
+                        try:
+                            sk, ek = float(fspec.get("start_km")), float(fspec.get("end_km"))
+                            if ek <= sk or sk < 0:
+                                raise ValueError()
+                        except (TypeError, ValueError):
+                            src_f = _build_source_context(p["rel_path"], frontmatter_keys=["ferries"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "invalid-ferry-spec",
+                                f"Invalid ferry `start_km`/`end_km`: {fspec.get('start_km')} → {fspec.get('end_km')}",
+                                source=src_f,
+                                fix="Ensure `0 <= start_km < end_km`",
+                            )
+                    if fspec.get("coords") is not None and len(_normalize_ferry_coords(fspec.get("coords"))) < 2:
+                        src_f = _build_source_context(p["rel_path"], frontmatter_keys=["ferries"], search_in_fm_only=True)
+                        _add_lint_diag(
+                            p["url"],
+                            "invalid-ferry-spec",
+                            "Ferry `coords` must contain at least 2 `[lat, lon]` pairs",
+                            source=src_f,
+                        )
+
+            # 5. implausible-walk-stats
+            if not should_ignore_maintenance(fm_p, "implausible-walk-stats"):
+                mv = p.get("moving_duration_min") or 0
+                el = p.get("elapsed_duration_min") or 0
+                if mv > 0 and el > 0 and mv > el:
+                    src_w = _build_source_context(p["rel_path"], frontmatter_keys=["moving_duration", "elapsed_duration"], search_in_fm_only=True)
+                    _add_lint_diag(
+                        p["url"],
+                        "implausible-walk-stats",
+                        f"`moving_duration` ({mv} min) exceeds `elapsed_duration` ({el} min)",
+                        source=src_w,
+                        fix="Check whether `moving_duration` and `elapsed_duration` were swapped",
+                    )
+                fm_d_mi = 0.0
+                if isinstance(fm_p.get("distance_mi"), (int, float)) and not isinstance(fm_p.get("distance_mi"), bool):
+                    fm_d_mi = float(fm_p["distance_mi"])
+                elif isinstance(fm_p.get("distance_km"), (int, float)) and not isinstance(fm_p.get("distance_km"), bool):
+                    fm_d_mi = float(fm_p["distance_km"]) / KM_PER_MILE
+                dur_m = p.get("duration_min") or 0
+                if fm_d_mi >= 0.5 and dur_m >= 15:
+                    mph = fm_d_mi / (dur_m / 60.0)
+                    if mph < 0.5 or mph > 6.5:
+                        src_w = _build_source_context(p["rel_path"], frontmatter_keys=["distance_mi", "distance_km", "duration"], search_in_fm_only=True)
+                        _add_lint_diag(
+                            p["url"],
+                            "implausible-walk-stats",
+                            f"Implied walking pace is {mph:.2f} mph ({fm_d_mi:.2f} mi in {dur_m} min)",
+                            source=src_w,
+                            fix="Check for a decimal-point typo in distance or duration, or add `maintenance_ignore: [implausible-walk-stats]`",
+                        )
+
+            # 6. ascent-discrepancy
+            if not should_ignore_maintenance(fm_p, "ascent-discrepancy"):
+                fm_asc = fm_p.get("ascent_m")
+                gpx_asc = p.get("gpx_ascent_m") or 0
+                if isinstance(fm_asc, (int, float)) and not isinstance(fm_asc, bool) and fm_asc > 0 and gpx_asc > 0:
+                    diff_a = abs(float(fm_asc) - float(gpx_asc))
+                    if diff_a > 150 and diff_a / float(fm_asc) > 0.5:
+                        src_a = _build_source_context(p["rel_path"], frontmatter_keys=["ascent_m"], search_in_fm_only=True)
+                        _add_lint_diag(
+                            p["url"],
+                            "ascent-discrepancy",
+                            f"Front matter `ascent_m: {int(fm_asc)}` vs track `{int(gpx_asc)} m` (diff {int(diff_a)} m)",
+                            source=src_a,
+                            fix="Verify `ascent_m` is in metres (not feet) or add `maintenance_ignore: [ascent-discrepancy]`",
+                        )
+
+            # 7. missing-image-alt (empty OR filename-only alt text)
+            if not should_ignore_maintenance(fm_p, "missing-image-alt"):
+                for m in _MD_IMG_FULL_RE.finditer(cleaned_body):
+                    alt_txt, src_txt = m.group(1), m.group(2).strip()
+                    if _is_missing_or_filename_alt(alt_txt, src_txt):
+                        ln_n = body_start_line + cleaned_body.count("\n", 0, m.start())
+                        src_i = _build_source_context(p["rel_path"], line_num=ln_n, match_text=m.group(0))
+                        reason = "repeats filename" if alt_txt.strip() else "is empty"
+                        _add_lint_diag(
+                            p["url"],
+                            "missing-image-alt",
+                            f"Image `{src_txt}` alt text {reason}",
+                            source=src_i,
+                            fix="Add descriptive alt text inside `![...]` or add `maintenance_ignore: [missing-image-alt]`",
+                        )
+                for m in _HTML_IMG_TAG_RE.finditer(cleaned_body):
+                    attrs = m.group(1)
+                    msrc = _ATTR_SRC_RE.search(attrs)
+                    if not msrc:
+                        continue
+                    src_txt = msrc.group(1).strip()
+                    malt = _ATTR_ALT_RE.search(attrs)
+                    alt_txt = malt.group(1) if malt else ""
+                    if _is_missing_or_filename_alt(alt_txt, src_txt):
+                        ln_n = body_start_line + cleaned_body.count("\n", 0, m.start())
+                        src_i = _build_source_context(p["rel_path"], line_num=ln_n, match_text=m.group(0))
+                        reason = "repeats filename" if alt_txt.strip() else "is missing"
+                        _add_lint_diag(
+                            p["url"],
+                            "missing-image-alt",
+                            f"HTML `<img>` `{src_txt}` alt attribute {reason}",
+                            source=src_i,
+                            fix="Add a descriptive `alt=\"...\"` attribute or `maintenance_ignore: [missing-image-alt]`",
+                        )
+
+            # 8. unused-bundle-file & 9. oversized-image (images only; .gpx/.fit are auto-compiled!)
+            bdir = md_path.parent
+            if bdir.is_dir():
+                check_unused = not should_ignore_maintenance(fm_p, "unused-bundle-file")
+                check_oversized = not should_ignore_maintenance(fm_p, "oversized-image")
+                # Collect all referenced filenames in index.md (Markdown, HTML, gallery shortcodes, frontmatter)
+                referenced_names: set = set()
+                if check_unused:
+                    for m in _MD_LINK_RE.finditer(body_p or ""):
+                        referenced_names.add(urllib.parse.unquote(Path(m.group(2).split("?", 1)[0].split("#", 1)[0]).name).lower())
+                    for m in _HTML_LINK_RE.finditer(body_p or ""):
+                        referenced_names.add(urllib.parse.unquote(Path(m.group(3).split("?", 1)[0].split("#", 1)[0]).name).lower())
+                    for m in _GALLERY_SC_RE.finditer(body_p or ""):
+                        # Any filenames listed in gallery shortcode attributes
+                        for tok in re.findall(r"[\w.-]+\.(?:jpe?g|png|gif|webp|svg|avif)", m.group(1), re.IGNORECASE):
+                            referenced_names.add(tok.lower())
+                    # Check if a bare {{< gallery >}} shortcode without explicit image list auto-includes all bundle images
+                    has_auto_gallery = any(
+                        not re.search(r'\bimages\s*=', m.group(1), re.IGNORECASE)
+                        for m in _GALLERY_SC_RE.finditer(body_p or "")
+                    )
+                else:
+                    has_auto_gallery = True
+
+                for bf in sorted(bdir.iterdir(), key=lambda f: f.name.lower()):
+                    if not bf.is_file():
+                        continue
+                    ext = bf.suffix.lower()
+                    if ext not in IMG_BUNDLE_EXTS:
+                        continue
+                    if check_unused and not has_auto_gallery and bf.name.lower() not in referenced_names:
+                        src_u = _build_source_context(p["rel_path"], frontmatter_keys=["title"], search_in_fm_only=True)
+                        _add_lint_diag(
+                            p["url"],
+                            "unused-bundle-file",
+                            f"Image `{bf.name}` in bundle is not referenced in `index.md`",
+                            source=src_u,
+                            fix=f"Reference `{bf.name}` in the post, remove the file, or add `maintenance_ignore: [unused-bundle-file]`",
+                        )
+                    if check_oversized:
+                        try:
+                            sz = bf.stat().st_size
+                        except OSError:
+                            sz = 0
+                        if sz > max_img_bytes:
+                            mb = sz / (1024 * 1024)
+                            src_o = _build_source_context(p["rel_path"], match_text=bf.name, frontmatter_keys=["title"])
+                            _add_lint_diag(
+                                p["url"],
+                                "oversized-image",
+                                f"Image `{bf.name}` is {mb:.1f} MB (threshold {max_img_mb:.1f} MB)",
+                                source=src_o,
+                                fix="Resize/compress the image or add `maintenance_ignore: [oversized-image]`",
+                            )
+
+            # 10. legacy-self-links
+            if legacy_hosts and not should_ignore_maintenance(fm_p, "legacy-self-links"):
+                seen_leg: set = set()
+                for m in _ABS_HTTP_RE.finditer(cleaned_body):
+                    host = m.group(1).lower()
+                    if host in legacy_hosts:
+                        full_u = m.group(0)
+                        if full_u in seen_leg:
+                            continue
+                        seen_leg.add(full_u)
+                        ln_n = body_start_line + cleaned_body.count("\n", 0, m.start())
+                        src_l = _build_source_context(p["rel_path"], line_num=ln_n, match_text=full_u)
+                        _add_lint_diag(
+                            p["url"],
+                            "legacy-self-links",
+                            f"Hardcoded self/legacy URL `{full_u}`",
+                            source=src_l,
+                            fix="Replace with an internal `{{< relref \"...\" >}}` or root-relative link",
+                        )
+
         # Build unified hunked source view per post
         lint_posts: List[Dict] = []
         rule_counts: Dict[str, int] = collections.Counter()
         sev_counts: Dict[str, int] = collections.Counter()
         sev_rank = {"error": 0, "warning": 1, "info": 2}
 
-        for pu, diags in lint_bucket.items():
-            p_ref = posts_by_url.get(pu)
+        for rp, diags in lint_bucket.items():
+            p_ref = posts_by_rel.get(rp)
             if not p_ref:
                 continue
             diags.sort(key=lambda d: (d["line"], sev_rank.get(d["severity"], 9), d["rule"]))
