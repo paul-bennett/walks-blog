@@ -69,7 +69,7 @@ When nothing has changed on GitHub, `git ls-remote` matches the saved commit SHA
 `host-pull.sh` preserves `.htaccess` and `.htpasswd` in `STAGING_DIR` so your password protection is never overwritten by deploys. Store `.htpasswd` **outside** the web root so Apache can never serve it:
 
 ```bash
-htpasswd -c ~/.staging.htpasswd paul
+htpasswd -c ~/.staging.htpasswd admin
 chmod 600 ~/.staging.htpasswd
 ```
 

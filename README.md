@@ -5,11 +5,11 @@ A Hugo theme and Python pre/post-build pipeline for walking, long-distance trail
 ## Features
 
 - **Chained long-distance walks:** Define hierarchical walk categories in `data/taxonomy_tree.yaml` with `chained: true` (automatic prev/next stage navigation and cumulative distance) and `completed: true` (shows `Stage X of Y` totals on finished trails while keeping ongoing walks incremental-build friendly).
-- **GPX & Garmin FIT tracks:** Drop a `.gpx` or `.fit` file in a post bundle to render an interactive Leaflet map, elevation profile, track-derived start/end markers, and a sanitised GPX download (location, altitude, and time only).
-- **Photo EXIF GPS markers & location privacy:** Automatically plots geotagged bundle photos on post maps with clickable thumbnail popups, and supports geographic exclusion zones (`data/location_exclusions.yaml` with strip and warning radii) plus per-post `strip_location: true` front matter to omit map locations and losslessly strip EXIF/XMP GPS metadata from published photos via `tools/postbuild.py`.
-- **UK hill-bagging (DoBIH):** Tracks Munros, Corbetts, Marilyns, County Tops, etc., auto-matches hills from GPX/FIT tracks, and renders progress bars, interactive maps, sortable tables, and hill-bagging.co.uk CSV exports.
-- **Selective incremental builds:** Renders the dynamic sidebar once into `/sidebar.html` and uses stable minified CSS/JS filenames so adding a post only updates genuinely impacted pages.
-- **Calendar archives, staging preview & pull-based hosting:** Year/month/day calendar archives, staging-only Maintenance dashboard, and zero-credential pull-based deployment ([`docs/HOSTING.md`](docs/HOSTING.md)).
+- **GPX & Garmin FIT tracks + ferry crossings:** Drop `.gpx` or `.fit` files in a post bundle to render an interactive Leaflet map (with zoom-responsive direction chevrons, full-window expand, and ocean-blue `~` ferry crossings), interactive elevation/temperature profile, track-derived start/end markers, and a sanitised GPX download.
+- **Photo EXIF GPS markers & location privacy:** Automatically plots geotagged bundle photos on post maps with clickable thumbnail popups and lightbox zoom, and supports geographic exclusion zones (`data/location_exclusions.yaml` with strip and warning radii) plus per-post `strip_location: true` front matter to omit map locations and losslessly strip EXIF/XMP GPS metadata from published photos via `tools/postbuild.py`.
+- **UK hill-bagging (DoBIH):** Tracks Munros, Corbetts, Marilyns, County Tops, etc., auto-matches hills from GPX/FIT tracks, and renders progress bars, interactive maps, sortable tables, elevation summit markers, and hill-bagging.co.uk CSV exports.
+- **Full-text search & selective incremental builds:** Static [Pagefind](https://pagefind.app/) search index built by `postbuild.py`, single-render `/sidebar.html` fragment, and content-fingerprinted minified CSS/JS assets.
+- **Calendar archives, Site Lint & pull-based hosting:** Decade-aligned calendar archives, staging-only Maintenance & Site Lint dashboard ([`docs/LINTING.md`](docs/LINTING.md)), and zero-credential pull-based deployment ([`docs/HOSTING.md`](docs/HOSTING.md)).
 
 ---
 
@@ -133,7 +133,7 @@ python3 themes/walks-blog/tools/postbuild.py public
 
 `postbuild.py` losslessly strips EXIF/XMP GPS metadata from published photographs belonging to `strip_location: true` posts without modifying your source files in `content/posts/`.
 
-For automated GitHub Actions builds and zero-credential pull-based hosting, see [`docs/HOSTING.md`](docs/HOSTING.md). For Site Lint rules and configuration, see [`docs/LINTING.md`](docs/LINTING.md). For front-matter conventions and importers, see [`docs/IMPORTING.md`](docs/IMPORTING.md).
+For full front-matter, `hugo.toml`, ferry, shortcode, and CLI reference, see [`docs/REFERENCE.md`](docs/REFERENCE.md). For Site Lint rules and configuration, see [`docs/LINTING.md`](docs/LINTING.md). For automated GitHub Actions builds and pull-based hosting, see [`docs/HOSTING.md`](docs/HOSTING.md). For privacy setup and importers, see [`docs/IMPORTING.md`](docs/IMPORTING.md).
 
 ---
 
