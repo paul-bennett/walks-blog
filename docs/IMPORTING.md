@@ -89,7 +89,7 @@ Install the new release into `data/dobih/hillcsv.csv` (and optionally import any
 
 ## 4. GPX / Garmin FIT tracks, durations & gazetteer (`tools/prebuild.py`)
 
-- **Track logs (`.gpx` or `.fit`):** drop any `*.gpx` or Garmin `*.fit` file into a post's bundle folder (`content/posts/YYYY/MM/DD/<slug>/`) — no front matter changes needed. Raw `.gpx`/`.fit` files in `content/posts/` are never published directly; instead `tools/prebuild.py` generates a sanitized GPX download (location, altitude, and UTC timestamp only — no heart rate or sensor extensions), simplifies the track to GeoJSON, builds the elevation profile, fills in missing distance/ascent, adds it to the walk map and site-wide `/map/`, matches DoBIH summits within 25 m (reporting 25–100 m near misses), and removes any matching `(dobih, date)` entry from `data/ascents_extra.yaml` once the post is published. Set `hills_reviewed: true` in front matter if you want to override auto-matched hills or silence near-miss warnings.
+- **Track logs (`.gpx` or `.fit`):** drop any `*.gpx` or Garmin `*.fit` file into a post's bundle folder (`content/posts/YYYY/MM/DD/<slug>/`) — no front matter changes needed. Raw `.gpx`/`.fit` files in `content/posts/` are never published directly; instead `tools/prebuild.py` generates a sanitized GPX download (location, altitude, and UTC timestamp only — no heart rate or sensor extensions), simplifies the track to GeoJSON, builds the elevation profile, fills in missing distance/ascent, adds it to the walk map and site-wide `/map/`, matches DoBIH summits within 25 m (reporting 25–100 m near misses), and removes any matching `(dobih, date)` entry from `data/ascents_extra.yaml` once the post is published. Set `maintenance_ignore: [near-misses]` (legacy `hills_reviewed: true` also works) in front matter to dismiss near-miss warnings. See [`docs/REFERENCE.md`](REFERENCE.md#ferry-crossings-ferries) for multi-file tracks, GPS gap handling, and ferry crossings (`ferries:` / `tools/find_ferries.py`).
 - **Walk durations:** posts (and individual `walk_legs` entries) support `duration`, `moving_duration`, and `elapsed_duration` (in `"H:MM"` format). When `moving_duration` and/or `elapsed_duration` are provided, both are displayed in the walk summary box and aggregated in `/stats/` and long-distance walk landing pages.
 - **Gazetteer coordinates:** place coordinates and aliases are cached in `data/gazetteer.yaml` (hand-editable). To look up newly added place names online (OS Names API if `OS_API_KEY` is set, otherwise Nominatim):
 
@@ -149,16 +149,16 @@ Run `tools/postbuild.py <public_dir>` immediately after `hugo`:
 - Losslessly and deterministically removes the TIFF `GPSInfo` IFD (`0x8825`, zeroing GPS data bytes in place without recompressing pixels) and `exif:GPS*` XMP tags from JPEGs, and drops `eXIf`/GPS XMP chunks from PNGs.
 - Only modifies files inside `<public_dir>` — original source photos in `content/posts/` are never mutated.
 
-### Staging Maintenance reports (`/maintenance/photo-map/`, `/maintenance/missing-subtitles/`)
+### Staging Maintenance reports (`/maintenance/lint/`, `/maintenance/photo-map/`)
 
 On staging builds (`params.staging = true`), the Maintenance sidebar includes:
-- **Photo map (N)** (with a warning badge when any photos or tracks trigger a location warning), combining:
+- **Site lint (N)** (`/maintenance/lint/`): unified compiler-style audit covering all 20 content, front-matter, walk-data, GPS, privacy, and media rules (see [`docs/LINTING.md`](LINTING.md)).
+- **Photo map (N)** (`/maintenance/photo-map/`, with a warning badge when any photos or tracks trigger a location warning), combining:
   - A clustered Leaflet map of all non-stripped geotagged photographs (with clickable thumbnail popups linking to each post, amber markers for nearby-warning photos, red circles for exclusion zones, and dashed amber circles for warning zones).
   - The **Exclusion Zones** list (label, postcode, strip radius, warning radius, track policy).
   - **Tracks in Exclusion / Warning Zones** (trimmed or flagged GPX/FIT tracks with post links and details).
   - **Nearby Warnings** (photos between `strip_radius_m` and `warn_radius_m`).
   - **Stripped Images** (all stripped photos with post links and reasons).
-- **Missing subtitles (N)** (`/maintenance/missing-subtitles/`): lists published walk posts that are missing a `subtitle` in front matter or in one or more `walk_legs` entries.
 
 Neither these maintenance pages, nor `static/generated/all_photos.json`, nor `data/location_exclusions.yaml` is ever built on the live site.
 
