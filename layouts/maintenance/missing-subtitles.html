@@ -10,6 +10,7 @@
       This page is only built on staging.
     </p>
     {{ if $items }}
+    <div class="table-scroll">
     <table class="data-table" data-sortable>
       <thead>
         <tr>
@@ -17,7 +18,7 @@
           <th tabindex="0" aria-sort="none" data-sort-type="text">Title</th>
           <th tabindex="0" aria-sort="none" data-sort-type="text">Categories</th>
           <th tabindex="0" aria-sort="none" data-sort-type="text">Details</th>
-          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+          <th class="no-sort maint-src-col" aria-label="Source"></th>
         </tr>
       </thead>
       <tbody>
@@ -27,11 +28,12 @@
           <td><a href="{{ .url | relURL }}">{{ .title }}</a></td>
           <td>{{ delimit (.categories | default slice) ", " }}</td>
           <td>{{ .note }}</td>
-          <td><code>content/{{ .rel_path }}/index.md</code></td>
+          <td class="maint-src-col">{{ partial "maint-source-btn.html" .source }}</td>
         </tr>
         {{ end }}
       </tbody>
     </table>
+    </div>
     {{ else }}
     <p>All walk posts have subtitles.</p>
     {{ end }}

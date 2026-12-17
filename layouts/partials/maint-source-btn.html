@@ -1,0 +1,7 @@
+{{- /* Compact source-inspector trigger button for staging maintenance tables. */ -}}
+{{- with . -}}
+<button type="button" class="maint-src-btn" data-maint-source="{{ . | jsonify }}" aria-haspopup="dialog" aria-expanded="false" title="Inspect source ({{ .file }}{{ with .line }}:{{ . }}{{ end }})">
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M5.25 4.25 1.75 8l3.5 3.75M10.75 4.25 14.25 8l-3.5 3.75M9.25 2.75 6.75 13.25"/></svg>
+  {{- with .line }}<span>L{{ . }}</span>{{ end -}}
+</button>
+{{- end -}}

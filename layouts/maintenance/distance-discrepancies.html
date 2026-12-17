@@ -10,6 +10,7 @@
       (for example, a partial GPS recording). This page is only built on staging.
     </p>
     {{ if $items }}
+    <div class="table-scroll">
     <table class="data-table" data-sortable>
       <thead>
         <tr>
@@ -19,7 +20,7 @@
           <th tabindex="0" aria-sort="none" data-sort-type="num">Track</th>
           <th tabindex="0" aria-sort="none" data-sort-type="num">Difference</th>
           <th tabindex="0" aria-sort="none" data-sort-type="text">Track file(s)</th>
-          <th tabindex="0" aria-sort="none" data-sort-type="text">Path</th>
+          <th class="no-sort maint-src-col" aria-label="Source"></th>
         </tr>
       </thead>
       <tbody>
@@ -34,11 +35,12 @@
             <span style="color:var(--text-muted);font-size:0.85em;">({{ printf "%.0f" .pct_diff }}%)</span>
           </td>
           <td><code>{{ .track_files }}</code></td>
-          <td><code>content/{{ .rel_path }}/index.md</code></td>
+          <td class="maint-src-col">{{ partial "maint-source-btn.html" .source }}</td>
         </tr>
         {{ end }}
       </tbody>
     </table>
+    </div>
     {{ else }}
     <p>No distance discrepancies found.</p>
     {{ end }}

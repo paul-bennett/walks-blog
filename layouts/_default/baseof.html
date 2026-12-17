@@ -18,6 +18,10 @@
   <script defer src="{{ $js.RelPermalink }}"></script>
   {{ $galleryJs := resources.Get "js/gallery.js" | minify | fingerprint }}
   <script defer src="{{ $galleryJs.RelPermalink }}"></script>
+  {{ if .Site.Params.staging }}
+  {{ $maintJs := resources.Get "js/maintenance.js" | minify | fingerprint }}
+  <script defer src="{{ $maintJs.RelPermalink }}"></script>
+  {{ end }}
 </head>
 <body>
   {{ if .Site.Params.staging }}

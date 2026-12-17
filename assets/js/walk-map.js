@@ -2403,6 +2403,7 @@
       }
 
       headers.forEach(function (th, colIdx) {
+        if (th.classList.contains("no-sort")) return;
         th.addEventListener("click", function () { sortBy(colIdx, th); });
         th.addEventListener("keydown", function (ev) {
           if (ev.key === "Enter" || ev.key === " ") {
@@ -2411,6 +2412,15 @@
           }
         });
       });
+    });
+
+    // Ensure every data-table scrolls horizontally inside its panel rather than overlapping the sidebar
+    document.querySelectorAll("table.data-table").forEach(function (table) {
+      if (table.closest(".table-scroll")) return;
+      const wrap = document.createElement("div");
+      wrap.className = "table-scroll";
+      table.parentNode.insertBefore(wrap, table);
+      wrap.appendChild(table);
     });
   });
 
