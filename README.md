@@ -95,7 +95,7 @@ Write your walk report here and embed photos from the same folder:
 ```
 
 - **Chained walks, categories & map colours:** Edit `data/taxonomy_tree.yaml` to define your category tree. Set `chained: true` on linear walks, `completed: true` on finished trails, and `color: "#hex"` (with optional `color_priority: <int>`, higher wins when a post belongs to multiple categories) to colour tracks on maps. All three inherit down the tree; individual posts can override their colour via `map_color: "#hex"` in front matter.
-- **Staging maintenance checks & suppression:** Staging builds emit `/maintenance/*` pages for missing subtitles, missing GPX/FIT tracks, missing walk data (distance/ascent/duration for posts under Walks), distance discrepancies, DoBIH near misses, uncategorised posts and unknown categories (not listed in `data/taxonomy_tree.yaml`), and location privacy warnings. To dismiss known advisory warnings on an individual post, add `maintenance_ignore` in its front matter (e.g. `maintenance_ignore: [distance-discrepancy, near-misses]`, or `maintenance_ignore: all`). Supported flags: `distance-discrepancy`, `near-misses` (legacy `hills_reviewed: true` also works), `missing-subtitle`, `missing-track`, `missing-walk-data`, `uncategorised`, `unknown-category`, `location-warning` (advisory warnings only — actual privacy stripping inside `strip_radius_m` is never disabled), and `all`.
+- **Site Lint & staging maintenance checks:** Staging builds run 20 automated checks across front matter, links, taxonomy, walk stats, GPS tracks, privacy, and bundle media, presented in a unified compiler-style inspector at `/maintenance/lint/` (and on the command line via `prebuild.py --staging --lint`). Any rule can be dismissed per post with `maintenance_ignore` (e.g. `maintenance_ignore: [distance-discrepancy, near-misses]` or `maintenance_ignore: all`). See [`docs/LINTING.md`](docs/LINTING.md) for the complete rule reference, example infractions and fixes, and `[params.lint]` configuration options.
 - **Geographic exclusion zones & per-post privacy (optional):** Create `data/location_exclusions.yaml` with `default_strip_radius_m: 250`, `default_warn_radius_m: 1000`, and a `zones:` list (`label`, `postcode` and/or `lat`/`lon`, optional `strip_radius_m` and `warn_radius_m`). Run `python3 themes/walks-blog/tools/prebuild.py --lookup-exclusions` once to resolve UK postcodes via `postcodes.io` and cache their coordinates. Any geotagged photo within `strip_radius_m` (or in a post with `strip_location: true` in front matter) is omitted from post maps and stripped of EXIF/XMP GPS by `postbuild.py`; photos between `strip_radius_m` and `warn_radius_m`, along with a clustered map of all geotagged photos and zone circles, are shown on staging at `/maintenance/photo-map/`.
 - **Place coordinates:** Run `python3 themes/walks-blog/tools/prebuild.py --lookup-gazetteer` to populate `data/gazetteer.yaml` automatically (set `OS_API_KEY` to use Ordnance Survey Names API first, otherwise OpenStreetMap Nominatim is used).
 - **UK hill-bagging (optional):** Fetch the latest DoBIH database into `data/dobih/` with:
@@ -116,6 +116,9 @@ hugo server
 python3 themes/walks-blog/tools/prebuild.py --staging
 hugo server --config hugo.toml,config/staging/hugo.toml
 
+# Print compiler-style Site Lint diagnostics to the terminal
+python3 themes/walks-blog/tools/prebuild.py --staging --lint
+
 # Force re-parsing all GPX/FIT tracks (bypassing timestamp-based route cache)
 python3 themes/walks-blog/tools/prebuild.py --rebuild-routes
 ```
@@ -130,7 +133,7 @@ python3 themes/walks-blog/tools/postbuild.py public
 
 `postbuild.py` losslessly strips EXIF/XMP GPS metadata from published photographs belonging to `strip_location: true` posts without modifying your source files in `content/posts/`.
 
-For automated GitHub Actions builds and zero-credential pull-based hosting, see [`docs/HOSTING.md`](docs/HOSTING.md). For front-matter conventions and importers, see [`docs/IMPORTING.md`](docs/IMPORTING.md).
+For automated GitHub Actions builds and zero-credential pull-based hosting, see [`docs/HOSTING.md`](docs/HOSTING.md). For Site Lint rules and configuration, see [`docs/LINTING.md`](docs/LINTING.md). For front-matter conventions and importers, see [`docs/IMPORTING.md`](docs/IMPORTING.md).
 
 ---
 
