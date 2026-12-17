@@ -721,6 +721,285 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   background: rgba(239, 68, 68, 0.14);
   border-radius: 2px;
 }
+.maint-squiggle--warning {
+  text-decoration-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+.maint-squiggle--info {
+  text-decoration-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+}
+
+/* Unified Site Lint page (/maintenance/lint/) */
+.lint-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.5rem;
+}
+.lint-subtitle {
+  margin: 0 0 0.45rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+.lint-sev-text.is-error { color: #f87171; font-weight: 600; }
+.lint-sev-text.is-warning { color: #fbbf24; font-weight: 600; }
+.lint-sev-text.is-info { color: #38bdf8; font-weight: 600; }
+.lint-search-wrap {
+  flex: 0 1 240px;
+}
+.lint-search-input {
+  width: 100%;
+  padding: 0.36rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+.lint-search-input:focus {
+  outline: none;
+  border-color: var(--brand);
+}
+.lint-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0.85rem;
+}
+.lint-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.lint-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.lint-dot.is-error { background: #ef4444; }
+.lint-dot.is-warning { background: #f59e0b; }
+.lint-dot.is-info { background: #38bdf8; }
+.lint-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.lint-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: 4px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  line-height: 1.35;
+}
+.lint-chip.is-error {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.32);
+}
+.lint-chip.is-warning {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(245, 158, 11, 0.32);
+}
+.lint-chip.is-info {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.3);
+}
+.lint-chip-cnt {
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compiler-style Lint Source Inspector Modal */
+html.has-lint-modal,
+html.has-lint-modal body {
+  overflow: hidden;
+}
+.lint-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+.lint-modal {
+  width: min(920px, 100%);
+  max-height: calc(100vh - 2.5rem);
+  display: flex;
+  flex-direction: column;
+  background: #1b1b1b;
+  border: 1px solid rgba(204, 153, 51, 0.45);
+  border-radius: 10px;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+}
+.lint-modal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.7rem 0.95rem;
+  background: #242424;
+  border-bottom: 1px solid var(--border);
+}
+.lint-modal-title-wrap {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.lint-modal-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem 0.75rem;
+  margin-bottom: 0.2rem;
+}
+.lint-modal-post-link {
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--text);
+}
+.lint-modal-post-link:hover {
+  color: var(--brand);
+}
+.lint-modal-date {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.lint-modal-counts {
+  font-size: 0.8rem;
+}
+.lint-modal-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+.lint-modal-pos {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-right: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.lint-modal-controls button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.lint-modal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.95rem;
+  background: #1f1f1f;
+  border-bottom: 1px solid var(--border);
+}
+.lint-modal-kbd-hint {
+  margin-left: auto;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.lint-modal-body {
+  overflow-y: auto;
+  flex: 1 1 auto;
+  background: #141414;
+}
+.lint-code {
+  padding: 0.65rem 0 0.85rem;
+}
+.lint-code-gap {
+  display: flex;
+  align-items: center;
+  padding: 0.28rem 0.75rem 0.28rem 0;
+  color: rgba(255, 255, 255, 0.36);
+  background: rgba(255, 255, 255, 0.025);
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.08);
+  margin: 0.25rem 0;
+  font-size: 0.74rem;
+}
+.maint-code-line.is-diag-line.is-sev-error { background: rgba(239, 68, 68, 0.12); }
+.maint-code-line.is-diag-line.is-sev-warning { background: rgba(245, 158, 11, 0.10); }
+.maint-code-line.is-diag-line.is-sev-info { background: rgba(56, 189, 248, 0.10); }
+.maint-code-line.is-diag-line.is-sev-error .maint-code-ln { color: #f87171; font-weight: 600; }
+.maint-code-line.is-diag-line.is-sev-warning .maint-code-ln { color: #fbbf24; font-weight: 600; }
+.maint-code-line.is-diag-line.is-sev-info .maint-code-ln { color: #38bdf8; font-weight: 600; }
+.lint-diag-callout {
+  margin: 0.15rem 0.9rem 0.45rem 3.1rem;
+  padding: 0.42rem 0.7rem;
+  border-radius: 5px;
+  border-left: 3px solid #ef4444;
+  background: rgba(239, 68, 68, 0.09);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  white-space: normal;
+}
+.lint-diag-callout.is-sev-warning {
+  border-left-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.09);
+}
+.lint-diag-callout.is-sev-info {
+  border-left-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.09);
+}
+.lint-diag-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.lint-diag-tag.is-error { color: #f87171; }
+.lint-diag-tag.is-warning { color: #fbbf24; }
+.lint-diag-tag.is-info { color: #38bdf8; }
+.lint-diag-msg { color: #e5e5e5; }
+.lint-diag-msg code,
+.lint-diag-fix code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.77rem;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+}
+.lint-diag-fix {
+  margin-top: 0.2rem;
+  color: var(--text-muted);
+  font-size: 0.77rem;
+}
+.lint-diag-fix-lbl {
+  color: #86efac;
+  font-weight: 600;
+}
+.lint-inline-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  margin-left: 0.35rem;
+  padding: 0.08rem 0.4rem;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: #2c2c2c;
+  color: var(--text);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.lint-inline-copy:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
 
 /* Sidebar */
 .sidebar-widget {

@@ -1,0 +1,110 @@
+{{ define "main" }}
+  {{ $m := hugo.Data.generated.maintenance }}
+  {{ $summary := $m.lint_summary | default dict }}
+  {{ $posts := $m.lint_posts | default slice }}
+  <div class="panel">
+    <div class="lint-header">
+      <div>
+        <h1 class="post-title" style="margin-bottom:0.25rem;">{{ .Title }}</h1>
+        <p class="lint-subtitle">
+          <span id="lint-visible-posts">{{ partial "num.html" (len $posts) }}</span>
+          {{ if eq (len $posts) 1 }}post{{ else }}posts{{ end }} with issues
+          {{ with $summary.errors }}{{ if gt . 0 }} · <span class="lint-sev-text is-error">{{ partial "num.html" . }} {{ if eq . 1 }}error{{ else }}errors{{ end }}</span>{{ end }}{{ end }}
+          {{ with $summary.warnings }}{{ if gt . 0 }} · <span class="lint-sev-text is-warning">{{ partial "num.html" . }} {{ if eq . 1 }}warning{{ else }}warnings{{ end }}</span>{{ end }}{{ end }}
+          {{ with $summary.infos }}{{ if gt . 0 }} · <span class="lint-sev-text is-info">{{ partial "num.html" . }} info</span>{{ end }}{{ end }}
+        </p>
+      </div>
+      <div class="lint-search-wrap">
+        <input type="search" id="lint-search" class="lint-search-input" placeholder="Filter by title, date, or path…" aria-label="Filter lint posts">
+      </div>
+    </div>
+
+    <p style="color:var(--text-muted);font-size:0.88rem;margin-top:0;">
+      Click any post's <strong>Inspect</strong> button to view its source with all diagnostics interspersed inline like compiler warnings, and use <code>←</code>/<code>→</code> (or <code>j</code>/<code>k</code>) to step through posts one at a time.
+      Dismiss false positives with <code>maintenance_ignore: [&lt;rule&gt;]</code> in front matter.
+      This page is only built on staging.
+    </p>
+
+    {{ if $posts }}
+    <div class="lint-filters" id="lint-filters">
+      <div class="lint-filter-row" id="lint-sev-filters" role="group" aria-label="Filter by severity">
+        <button type="button" class="map-filter-pill is-active" data-sev="all" aria-pressed="true">
+          All <span class="pill-count">({{ partial "num.html" (len $posts) }})</span>
+        </button>
+        {{ if gt ($summary.errors | default 0) 0 }}
+        <button type="button" class="map-filter-pill lint-pill-error" data-sev="error" aria-pressed="false">
+          <span class="lint-dot is-error"></span>Errors <span class="pill-count">({{ partial "num.html" $summary.errors }})</span>
+        </button>
+        {{ end }}
+        {{ if gt ($summary.warnings | default 0) 0 }}
+        <button type="button" class="map-filter-pill lint-pill-warning" data-sev="warning" aria-pressed="false">
+          <span class="lint-dot is-warning"></span>Warnings <span class="pill-count">({{ partial "num.html" $summary.warnings }})</span>
+        </button>
+        {{ end }}
+        {{ if gt ($summary.infos | default 0) 0 }}
+        <button type="button" class="map-filter-pill lint-pill-info" data-sev="info" aria-pressed="false">
+          <span class="lint-dot is-info"></span>Info <span class="pill-count">({{ partial "num.html" $summary.infos }})</span>
+        </button>
+        {{ end }}
+      </div>
+
+      {{ with $summary.rules }}
+      <div class="lint-filter-row" id="lint-rule-filters" role="group" aria-label="Filter by rule">
+        <button type="button" class="map-filter-pill is-active" data-rule="all" aria-pressed="true">All rules</button>
+        {{ range . }}
+        <button type="button" class="map-filter-pill" data-rule="{{ .rule }}" aria-pressed="false" title="{{ .label }} ({{ .posts }} {{ if eq .posts 1 }}post{{ else }}posts{{ end }})">
+          <span class="lint-dot is-{{ .severity }}"></span>{{ .rule }} <span class="pill-count">({{ partial "num.html" .count }})</span>
+        </button>
+        {{ end }}
+      </div>
+      {{ end }}
+    </div>
+
+    <div class="table-scroll">
+    <table class="data-table" id="lint-table" data-sortable>
+      <thead>
+        <tr>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Date</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="text">Post</th>
+          <th tabindex="0" aria-sort="none" data-sort-type="num" data-sort-default="desc">Issues</th>
+          <th class="no-sort maint-src-col" aria-label="Inspect"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $idx, $p := $posts }}
+        <tr data-lint-idx="{{ $idx }}"
+            data-sevs="{{ delimit $p.severities "," }}"
+            data-rules="{{ delimit $p.rules "," }}"
+            data-search="{{ lower (printf "%s %s %s %s" $p.date $p.title $p.file (delimit $p.rules " ")) }}">
+          <td style="white-space:nowrap;">{{ $p.date }}</td>
+          <td>
+            <a href="{{ $p.url | relURL }}">{{ $p.title }}</a>
+            {{ if $p.draft }}<span class="badge badge-warn">Draft</span>{{ end }}
+          </td>
+          <td data-sort="{{ add (mul $p.errors 10000) (add (mul $p.warnings 100) $p.infos) }}">
+            <div class="lint-chip-list">
+              {{ range $p.chips }}
+              <span class="lint-chip is-{{ .severity }}" data-rule-chip="{{ .rule }}">
+                {{ .label }}{{ if gt .count 1 }} <span class="lint-chip-cnt">×{{ .count }}</span>{{ end }}
+              </span>
+              {{ end }}
+            </div>
+          </td>
+          <td class="maint-src-col">
+            <button type="button" class="maint-src-btn lint-inspect-btn" data-lint-open="{{ $idx }}" aria-haspopup="dialog" title="Inspect all {{ $p.total }} {{ if eq $p.total 1 }}issue{{ else }}issues{{ end }} in {{ $p.file }}">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M5.25 4.25 1.75 8l3.5 3.75M10.75 4.25 14.25 8l-3.5 3.75M9.25 2.75 6.75 13.25"/></svg>
+              <span>{{ $p.total }}</span>
+            </button>
+          </td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    </div>
+    <p id="lint-empty-filter" style="display:none;color:var(--text-muted);">No posts match the current filters.</p>
+    <script type="application/json" id="lint-data">{{ $posts | jsonify | safeJS }}</script>
+    {{ else }}
+    <p>All clear — no lint issues found across any posts.</p>
+    {{ end }}
+  </div>
+{{ end }}

@@ -1283,11 +1283,18 @@ def main():
     ap.add_argument("--lookup-exclusions", action="store_true", help="Resolve UK postcodes in data/location_exclusions.yaml via postcodes.io")
     ap.add_argument("--staging", action="store_true", help="Include draft posts in generated data")
     ap.add_argument(
+        "--lint",
+        action="store_true",
+        help="Run staging site lint audit and print compiler-style diagnostics (file:line:col: severity[rule]: message)",
+    )
+    ap.add_argument(
         "--rebuild-routes",
         action="store_true",
         help="Force re-parsing all GPX/FIT tracks and rebuilding cached route files",
     )
     args = ap.parse_args()
+    if args.lint:
+        args.staging = True
 
     root = Path(args.root).resolve()
     posts_dir = root / "content" / "posts"
@@ -3327,6 +3334,7 @@ def main():
             "/maintenance/missing-subtitles/", "/maintenance/missing-tracks/",
             "/maintenance/missing-walk-data/", "/maintenance/distance-discrepancies/",
             "/maintenance/near-misses/", "/maintenance/photo-map/", "/maintenance/broken-links/",
+            "/maintenance/lint/",
         }
 
         def _add_valid(path_str: str) -> None:
@@ -3721,6 +3729,329 @@ def main():
             if src:
                 item["source"] = src
 
+        # Unified per-post Site Lint aggregation (/maintenance/lint/)
+        LINT_RULES = {
+            "broken-links": {"severity": "error", "label": "Broken link"},
+            "unknown-category": {"severity": "error", "label": "Unknown category"},
+            "uncategorised": {"severity": "error", "label": "Uncategorised"},
+            "distance-discrepancy": {"severity": "warning", "label": "Distance discrepancy"},
+            "missing-walk-data": {"severity": "warning", "label": "Missing walk data"},
+            "missing-subtitle": {"severity": "warning", "label": "Missing subtitle"},
+            "location-warning": {"severity": "warning", "label": "Location warning"},
+            "missing-track": {"severity": "info", "label": "Missing track"},
+            "near-misses": {"severity": "info", "label": "DoBIH near miss"},
+        }
+        posts_by_url = {p["url"]: p for p in posts}
+        lint_bucket: Dict[str, List[Dict]] = collections.defaultdict(list)
+
+        def _add_lint_diag(
+            post_url: str,
+            rule: str,
+            message: str,
+            *,
+            source: Optional[Dict] = None,
+            fix: Optional[str] = None,
+            fix_snippet: Optional[str] = None,
+        ) -> None:
+            meta = LINT_RULES[rule]
+            line_num = 1
+            hl = None
+            if source:
+                line_num = int(source.get("line") or 1)
+                for row in source.get("lines") or []:
+                    if int(row.get("n") or 0) == line_num and row.get("hl"):
+                        hl = row["hl"]
+                        break
+            diag: Dict = {
+                "rule": rule,
+                "severity": meta["severity"],
+                "label": meta["label"],
+                "line": line_num,
+                "message": message,
+            }
+            if hl:
+                diag["hl"] = hl
+            if fix:
+                diag["fix"] = fix
+            if fix_snippet:
+                diag["fix_snippet"] = fix_snippet
+            lint_bucket[post_url].append(diag)
+
+        for item in broken_links:
+            _add_lint_diag(
+                item["post_url"],
+                "broken-links",
+                f"Dead internal {item['kind']}: `{item['target']}`",
+                source=item.get("source"),
+                fix="Fix the target path or add `maintenance_ignore: [broken-links]`",
+            )
+
+        for item in unknown_category_posts:
+            unks = item.get("unknown_categories") or []
+            _add_lint_diag(
+                item["url"],
+                "unknown-category",
+                f"Unknown categor{'y' if len(unks) == 1 else 'ies'}: {', '.join(unks)}",
+                source=item.get("source"),
+                fix="Add to `data/taxonomy_tree.yaml` or fix the category name",
+            )
+
+        for p in posts:
+            if p["unpublished"] or p["categories"]:
+                continue
+            md_path = root / "content" / p["rel_path"] / "index.md"
+            if not md_path.is_file():
+                continue
+            try:
+                fm_u, _ = read_front_matter(md_path)
+            except Exception:
+                continue
+            if should_ignore_maintenance(fm_u, "uncategorised"):
+                continue
+            src_u = _build_source_context(
+                p["rel_path"],
+                frontmatter_keys=["categories", "title"],
+                hint="Post has no categories assigned",
+            )
+            _add_lint_diag(
+                p["url"],
+                "uncategorised",
+                "Post has no assigned categories",
+                source=src_u,
+                fix="Add `categories: [...]` or `maintenance_ignore: [uncategorised]`",
+            )
+
+        for item in distance_discrepancies:
+            sign = "+" if item["diff_mi"] > 0 else ""
+            _add_lint_diag(
+                item["post_url"],
+                "distance-discrepancy",
+                f"Front matter {item['front_matter_mi']:.2f} mi vs track {item['track_mi']:.2f} mi ({sign}{item['diff_mi']:.2f} mi / {item['pct_diff']:.0f}%)",
+                source=item.get("source"),
+                fix="Update `distance_mi`/`distance_km` or add `maintenance_ignore: [distance-discrepancy]`",
+            )
+
+        for item in missing_walk_data_posts:
+            miss = ", ".join(item.get("missing") or [])
+            _add_lint_diag(
+                item["url"],
+                "missing-walk-data",
+                f"Missing walk front matter: {miss}",
+                source=item.get("source"),
+                fix="Add missing distance/ascent/duration fields or `maintenance_ignore: [missing-walk-data]`",
+            )
+
+        for item in missing_subtitle_posts:
+            _add_lint_diag(
+                item["url"],
+                "missing-subtitle",
+                item.get("note") or "Walk post is missing a `subtitle`",
+                source=item.get("source"),
+                fix="Add `subtitle: ...` or `maintenance_ignore: [missing-subtitle]`",
+            )
+
+        for w in location_warnings:
+            pu = w.get("post_url")
+            if pu and pu in posts_by_url:
+                p_ref = posts_by_url[pu]
+                src_w = _build_source_context(
+                    p_ref["rel_path"],
+                    match_text=w.get("file"),
+                    frontmatter_keys=["strip_location", "title"],
+                    hint=f"Photo {w.get('file')} is {w.get('distance_m')} m from {w.get('zone')}",
+                )
+                _add_lint_diag(
+                    pu,
+                    "location-warning",
+                    f"Photo `{w.get('file')}` is {w.get('distance_m')} m from exclusion zone ({w.get('zone')})",
+                    source=src_w,
+                    fix="Set `strip_location: true` or add `maintenance_ignore: [location-warning]`",
+                )
+
+        for ev in track_privacy_events:
+            if ev.get("action") != "warn":
+                continue
+            pu = ev.get("post_url")
+            if pu and pu in posts_by_url:
+                p_ref = posts_by_url[pu]
+                src_t = _build_source_context(
+                    p_ref["rel_path"],
+                    frontmatter_keys=["strip_location", "title"],
+                    hint=f"Track `{ev.get('file')}`: {ev.get('details')}",
+                )
+                _add_lint_diag(
+                    pu,
+                    "location-warning",
+                    f"Track `{ev.get('file')}`: {ev.get('details')}",
+                    source=src_t,
+                    fix="Trim track, set `strip_location: true`, or add `maintenance_ignore: [location-warning]`",
+                )
+
+        for item in missing_track_posts:
+            _add_lint_diag(
+                item["url"],
+                "missing-track",
+                "Walk post has no `.gpx` or `.fit` track file in its bundle",
+                source=item.get("source"),
+                fix="Add a `.gpx`/`.fit` track or `maintenance_ignore: [missing-track]`",
+            )
+
+        for item in dobih_near_misses:
+            _add_lint_diag(
+                item["post_url"],
+                "near-misses",
+                f"Passed {item['dist_m']} m from {item['hill_name']} ({item['metres']} m, DoBIH #{item['hill_id']} — {item['details']})",
+                source=item.get("source"),
+                fix=f"Claim summit with `hills: [{item['hill_id']}]` or dismiss with `maintenance_ignore: [near-misses]`",
+                fix_snippet=f"hills: [{item['hill_id']}]",
+            )
+
+        # Build unified hunked source view per post
+        lint_posts: List[Dict] = []
+        rule_counts: Dict[str, int] = collections.Counter()
+        sev_counts: Dict[str, int] = collections.Counter()
+        sev_rank = {"error": 0, "warning": 1, "info": 2}
+
+        for pu, diags in lint_bucket.items():
+            p_ref = posts_by_url.get(pu)
+            if not p_ref:
+                continue
+            diags.sort(key=lambda d: (d["line"], sev_rank.get(d["severity"], 9), d["rule"]))
+            md_path = root / "content" / p_ref["rel_path"] / "index.md"
+            raw_lines = _get_file_lines(md_path)
+            fm_end = _fm_end_line(raw_lines)
+            rel_file = f"content/{p_ref['rel_path']}/index.md"
+
+            diags_by_line: Dict[int, List[Dict]] = collections.defaultdict(list)
+            for d in diags:
+                diags_by_line[d["line"]].append(d)
+
+            # Determine line ranges to display (front matter if any diag is in FM, plus +/-2 context around each diag)
+            ranges: List[Tuple[int, int]] = []
+            if fm_end > 0 and any(d["line"] <= fm_end for d in diags):
+                ranges.append((1, min(len(raw_lines), fm_end)))
+            for ln in diags_by_line:
+                ranges.append((max(1, ln - 2), min(len(raw_lines), ln + 2)))
+            ranges.sort()
+            merged_ranges: List[Tuple[int, int]] = []
+            for lo, hi in ranges:
+                if merged_ranges and lo <= merged_ranges[-1][1] + 2:
+                    merged_ranges[-1] = (merged_ranges[-1][0], max(merged_ranges[-1][1], hi))
+                else:
+                    merged_ranges.append((lo, hi))
+
+            hunk_rows: List[Dict] = []
+            prev_hi = 0
+            for lo, hi in merged_ranges:
+                if prev_hi > 0 and lo > prev_hi + 1:
+                    hunk_rows.append({"gap": lo - prev_hi - 1})
+                elif prev_hi == 0 and lo > 1:
+                    hunk_rows.append({"gap": lo - 1})
+                for ln in range(lo, hi + 1):
+                    txt = raw_lines[ln - 1] if 1 <= ln <= len(raw_lines) else ""
+                    line_diags = diags_by_line.get(ln) or []
+                    # Clip overly long lines around the first diagnostic highlight if needed
+                    first_hl = next((d.get("hl") for d in line_diags if d.get("hl")), None)
+                    t_clipped, hl_clipped = _clip_line_around(txt, first_hl, max_len=145)
+                    row_obj: Dict = {"n": ln, "t": t_clipped}
+                    if line_diags:
+                        # Adjust highlight offsets if line was clipped from the left
+                        shift = 0
+                        if first_hl and hl_clipped:
+                            shift = hl_clipped[0] - first_hl[0]
+                        out_diags = []
+                        for d in line_diags:
+                            od = {
+                                "rule": d["rule"],
+                                "severity": d["severity"],
+                                "message": d["message"],
+                            }
+                            if d.get("fix"):
+                                od["fix"] = d["fix"]
+                            if d.get("fix_snippet"):
+                                od["fix_snippet"] = d["fix_snippet"]
+                            if d.get("hl"):
+                                ns = max(0, min(len(t_clipped), d["hl"][0] + shift))
+                                ne = max(ns, min(len(t_clipped), d["hl"][1] + shift))
+                                if ne > ns:
+                                    od["hl"] = [ns, ne]
+                            out_diags.append(od)
+                        row_obj["diags"] = out_diags
+                    hunk_rows.append(row_obj)
+                prev_hi = hi
+            if raw_lines and prev_hi < len(raw_lines):
+                hunk_rows.append({"gap": len(raw_lines) - prev_hi})
+
+            err_c = sum(1 for d in diags if d["severity"] == "error")
+            warn_c = sum(1 for d in diags if d["severity"] == "warning")
+            info_c = sum(1 for d in diags if d["severity"] == "info")
+            post_rules = sorted({d["rule"] for d in diags}, key=lambda r: (sev_rank[LINT_RULES[r]["severity"]], r))
+            post_sevs = [s for s in ("error", "warning", "info") if any(d["severity"] == s for d in diags)]
+            for d in diags:
+                rule_counts[d["rule"]] += 1
+                sev_counts[d["severity"]] += 1
+
+            # Compact per-rule summary badges for the table row
+            per_rule_counts = collections.Counter(d["rule"] for d in diags)
+            rule_chips = [
+                {
+                    "rule": r,
+                    "severity": LINT_RULES[r]["severity"],
+                    "label": LINT_RULES[r]["label"],
+                    "count": per_rule_counts[r],
+                }
+                for r in post_rules
+            ]
+
+            lint_posts.append(
+                {
+                    "date": p_ref["date_ymd"],
+                    "title": p_ref["title"],
+                    "url": p_ref["url"],
+                    "file": rel_file,
+                    "draft": bool(p_ref.get("draft")),
+                    "total": len(diags),
+                    "errors": err_c,
+                    "warnings": warn_c,
+                    "infos": info_c,
+                    "rules": post_rules,
+                    "severities": post_sevs,
+                    "chips": rule_chips,
+                    "ignore_snippet": f"maintenance_ignore: [{', '.join(post_rules)}]",
+                    "hunks": hunk_rows,
+                }
+            )
+
+        lint_posts.sort(key=lambda x: (-(1 if x["errors"] else 0), -x["errors"], -x["warnings"], x["date"]), reverse=False)
+        # Sort cleanly: most recent first by default (consistent with all other maintenance pages)
+        lint_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
+
+        lint_summary = {
+            "posts": len(lint_posts),
+            "total": sum(sev_counts.values()),
+            "errors": sev_counts.get("error", 0),
+            "warnings": sev_counts.get("warning", 0),
+            "infos": sev_counts.get("info", 0),
+            "rules": [
+                {
+                    "rule": r,
+                    "severity": LINT_RULES[r]["severity"],
+                    "label": LINT_RULES[r]["label"],
+                    "count": rule_counts.get(r, 0),
+                    "posts": sum(1 for lp in lint_posts if r in lp["rules"]),
+                }
+                for r in LINT_RULES
+                if rule_counts.get(r, 0) > 0
+            ],
+        }
+
+        if args.lint:
+            for lp in lint_posts:
+                for row in lp["hunks"]:
+                    for d in row.get("diags") or []:
+                        col = (d["hl"][0] + 1) if d.get("hl") else 1
+                        print(f"{lp['file']}:{row['n']}:{col}: {d['severity']}[{d['rule']}]: {d['message']}")
+
         (gen_data / "maintenance.json").write_text(
             json.dumps(
                 {
@@ -3737,6 +4068,8 @@ def main():
                     "distance_discrepancies": distance_discrepancies,
                     "dobih_near_misses": dobih_near_misses,
                     "broken_links": broken_links,
+                    "lint_summary": lint_summary,
+                    "lint_posts": lint_posts,
                 },
                 indent=2,
                 ensure_ascii=False,
