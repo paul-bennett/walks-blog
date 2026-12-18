@@ -1,0 +1,259 @@
+"""Layer 2 integration tests: all 20 Site Lint rules, route caching, live vs staging isolation, and Hugo HTML."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import exif_gps
+from conftest import create_rich_site, make_gpx, make_jpeg_with_gps, run_prebuild
+
+
+def test_all_20_site_lint_rules_and_suppression(tmp_path: Path):
+    """Verify every Site Lint rule triggers cleanly with exact behaviour and respects maintenance_ignore."""
+    site = create_rich_site(tmp_path)
+
+    # 1. Malformed front matter + schema + ignore typo + ferry spec + implausible stats + legacy link + broken link
+    p_fm = site / "content" / "posts" / "2026" / "05" / "01" / "lint-fm-test"
+    p_fm.mkdir(parents=True)
+    (p_fm / "index.md").write_text(
+        """---
+title: "Lint FM Test"
+date: 2026-05-01
+slug: "lint-fm-test"
+subtitle: "Testing front matter"
+categories: Walks
+subtile: "typo key"
+distance_mi: "5 mi"
+ascent_m: 100
+moving_duration: "4:00"
+elapsed_duration: "2:00"
+maintenance_ignore:
+  - bogus-rule-name
+ferries:
+  - name: "Bad Ferry"
+    start_km: 5
+    end_km: 2
+---
+Check [old link](https://old.example.org/2020/01/01/hello/) and [dead link](/2020/01/01/does-not-exist/).
+""",
+        encoding="utf-8",
+    )
+
+    # 2. Duplicate permalink with p_fm + missing-walk-data + unknown-category
+    p_dup = site / "content" / "posts" / "2026" / "05" / "01" / "lint-dup-test"
+    p_dup.mkdir(parents=True)
+    (p_dup / "index.md").write_text(
+        """---
+title: "Lint Dup Test"
+date: 2026-05-01
+slug: "lint-fm-test"
+subtitle: "Duplicate permalink"
+categories: ["Walks", "Not A Real Category"]
+---
+Duplicate!
+""",
+        encoding="utf-8",
+    )
+
+    # 3. Uncategorised post
+    p_uncat = site / "content" / "posts" / "2026" / "05" / "02" / "lint-uncat"
+    p_uncat.mkdir(parents=True)
+    (p_uncat / "index.md").write_text(
+        """---
+title: "Uncategorised Post"
+subtitle: "No category"
+date: 2026-05-02
+---
+Just notes.
+""",
+        encoding="utf-8",
+    )
+
+    # 4. Media hygiene + ascent-discrepancy + distance-discrepancy + GPX/FIT exclusion from unused-bundle-file
+    p_media = site / "content" / "posts" / "2026" / "05" / "03" / "lint-media-test"
+    p_media.mkdir(parents=True)
+    pts = [
+        (56.9000 + i * 0.001, -5.2000, 10.0 + i * 10.0, f"2026-05-03T09:{i:02d}:00Z")
+        for i in range(20)
+    ]  # ~2.1 km (~1.3 mi), ~190m ascent
+    (p_media / "track.gpx").write_text(make_gpx([pts]), encoding="utf-8")
+    (p_media / "extra.fit").write_bytes(b"\x0e\x10\x00\x00")
+    (p_media / "empty-alt.jpg").write_bytes(b"x" * 100)
+    (p_media / "my_cliff_photo.jpg").write_bytes(b"x" * 100)
+    (p_media / "good_photo.jpg").write_bytes(b"x" * 30000)  # > 0.02 MB -> oversized-image
+    (p_media / "orphan_img.png").write_bytes(b"x" * 100)  # -> unused-bundle-file
+    (p_media / "index.md").write_text(
+        """---
+title: "Lint Media Test"
+subtitle: "Media, ascent, distance, pace"
+date: 2026-05-03
+categories: ["Walks"]
+distance_mi: 5.0
+ascent_m: 2500
+duration: "0:20"
+---
+![](empty-alt.jpg)
+![my_cliff_photo.jpg](my_cliff_photo.jpg)
+![my cliff photo](my_cliff_photo.jpg)
+![Sunlight on the sea cliffs](good_photo.jpg)
+""",
+        encoding="utf-8",
+    )
+
+    # 5. Suppressed post: would trigger missing-subtitle + missing-track + uncategorised, all ignored
+    p_ign = site / "content" / "posts" / "2026" / "05" / "04" / "lint-ignored"
+    p_ign.mkdir(parents=True)
+    (p_ign / "index.md").write_text(
+        """---
+title: "Ignored Walk"
+date: 2026-05-04
+distance_mi: 3.0
+maintenance_ignore: all
+---
+Suppressed.
+""",
+        encoding="utf-8",
+    )
+
+    res = run_prebuild(site, "--staging", "--lint")
+    assert res.returncode == 0, f"prebuild --lint crashed:\n{res.stderr}"
+
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    by_rule = {}
+    files_with_issues = set()
+    for p in maint["lint_posts"]:
+        files_with_issues.add(p["file"])
+        for row in p["hunks"]:
+            for d in row.get("diags") or []:
+                by_rule.setdefault(d["rule"], []).append((p["file"], row["n"], d["message"]))
+
+    expected_all_20 = {
+        "unknown-frontmatter-key",
+        "invalid-frontmatter-type",
+        "invalid-maintenance-ignore",
+        "duplicate-permalink",
+        "broken-links",
+        "unknown-category",
+        "uncategorised",
+        "invalid-ferry-spec",
+        "distance-discrepancy",
+        "ascent-discrepancy",
+        "implausible-walk-stats",
+        "missing-walk-data",
+        "missing-subtitle",
+        "missing-track",
+        "near-misses",
+        "location-warning",
+        "legacy-self-links",
+        "unused-bundle-file",
+        "missing-image-alt",
+        "oversized-image",
+    }
+    missing = expected_all_20 - set(by_rule.keys())
+    assert not missing, f"Expected all 20 lint rules to trigger; missing: {missing}"
+
+    # Duplicate permalink must be reported on BOTH distinct files
+    dup_files = sorted(fp for fp, _, _ in by_rule["duplicate-permalink"])
+    assert dup_files == [
+        "content/posts/2026/05/01/lint-dup-test/index.md",
+        "content/posts/2026/05/01/lint-fm-test/index.md",
+    ]
+
+    # unused-bundle-file must flag orphan_img.png and NEVER .gpx or .fit
+    unused_msgs = [m for _, _, m in by_rule["unused-bundle-file"]]
+    assert any("orphan_img.png" in m for m in unused_msgs)
+    assert not any(".gpx" in m or ".fit" in m for m in unused_msgs)
+
+    # missing-image-alt must catch empty + filename + stem, NOT descriptive alt
+    alt_msgs = [m for _, _, m in by_rule["missing-image-alt"]]
+    assert len(alt_msgs) == 3
+    assert not any("good_photo.jpg" in m for m in alt_msgs)
+
+    # maintenance_ignore: all must suppress p_ign completely
+    assert "content/posts/2026/05/04/lint-ignored/index.md" not in files_with_issues
+
+
+def test_route_caching_and_rebuild_flag(tmp_path: Path):
+    site = create_rich_site(tmp_path)
+
+    r1 = run_prebuild(site)
+    assert r1.returncode == 0, r1.stderr
+    assert "0 cached, 2 rebuilt" in r1.stdout
+
+    r2 = run_prebuild(site)
+    assert r2.returncode == 0, r2.stderr
+    assert "2 cached, 0 rebuilt" in r2.stdout
+
+    r3 = run_prebuild(site, "--rebuild-routes")
+    assert r3.returncode == 0, r3.stderr
+    assert "0 cached, 2 rebuilt" in r3.stdout
+
+
+def test_live_vs_staging_isolation_and_privacy(built_sites):
+    live_out: Path = built_sites["live_out"]
+    staging_out: Path = built_sites["staging_out"]
+    live_site: Path = built_sites["live_site"]
+
+    # Live build must NEVER emit maintenance pages, all_photos.json, or draft posts
+    assert not (live_out / "maintenance").exists()
+    assert not (live_out / "generated" / "all_photos.json").exists()
+    assert not (live_out / "2026" / "07" / "01" / "draft-walk").exists()
+
+    # Live build must emit core pages + fingerprinted CSS/JS
+    assert (live_out / "index.html").is_file()
+    assert (live_out / "sidebar.html").is_file()
+    assert list((live_out / "css").glob("main.min.*.css"))
+    assert list((live_out / "js").glob("walk-map.min.*.js"))
+    assert list((live_out / "js").glob("gallery.min.*.js"))
+
+    # Privacy: published home-photo.jpg (inside 250m strip radius) has GPS stripped; source is untouched
+    pub_home = live_out / "2025" / "05" / "01" / "harbour-to-summit" / "home-photo.jpg"
+    src_home = live_site / "content" / "posts" / "2025" / "05" / "01" / "harbour-to-summit" / "home-photo.jpg"
+    pub_safe = live_out / "2025" / "05" / "01" / "harbour-to-summit" / "safe-photo.jpg"
+    assert pub_home.is_file()
+    assert exif_gps.extract_jpeg_gps(pub_home) is None, "Published photo inside strip_radius_m still has GPS!"
+    assert exif_gps.extract_jpeg_gps(src_home) is not None, "Source photo in content/posts/ was mutated!"
+    assert exif_gps.extract_jpeg_gps(pub_safe) is not None, "Safe photo outside exclusion zone lost GPS!"
+
+    # Staging build MUST emit maintenance/lint, maintenance/photo-map, and draft posts
+    assert (staging_out / "maintenance" / "lint" / "index.html").is_file()
+    assert (staging_out / "maintenance" / "photo-map" / "index.html").is_file()
+    assert (staging_out / "2026" / "07" / "01" / "draft-walk" / "index.html").is_file()
+
+
+def test_rendered_html_features(built_sites):
+    staging_out: Path = built_sites["staging_out"]
+    staging_site: Path = built_sites["staging_site"]
+
+    # 1. Track color priority: post 1 is in Example Coast Path (priority 100, #7b2cbf) + Munros (priority 20, #d97706)
+    route_json = json.loads(
+        (staging_site / "static" / "generated" / "routes" / "2025-05-01-harbour-to-summit.json").read_text(encoding="utf-8")
+    )
+    assert route_json["properties"]["color"] == "#7b2cbf"
+    assert route_json["properties"]["ferries"], "Expected ferry crossing in route JSON"
+
+    # 2. Walk post HTML: author color, hill match (Ben Example), ferry badge/map data
+    post1_html = (staging_out / "2025" / "05" / "01" / "harbour-to-summit" / "index.html").read_text(encoding="utf-8")
+    assert "--post-bg:#f6f8f4" in post1_html
+    assert "Ben Example" in post1_html
+    assert "walk-map" in post1_html
+
+    # 3. Category page: chained stage table includes both stages and cumulative totals
+    cat_html = (staging_out / "categories" / "example-coast-path" / "index.html").read_text(encoding="utf-8")
+    assert "Harbour Town" in cat_html
+    assert "Summit Point" in cat_html
+    assert 'data-route-cum="3 mi"' in cat_html
+
+    # 4. Archives page: decade-aligned table rendered with 2025 and 2026
+    arch_html = (staging_out / "archives" / "index.html").read_text(encoding="utf-8")
+    assert "2025" in arch_html and "2026" in arch_html
+
+    # 5. Categories tree page: expandable tree markup present
+    cats_html = (staging_out / "categories" / "index.html").read_text(encoding="utf-8")
+    assert "Expand all" in cats_html
+
+    # 6. Site Lint page: lists issues cleanly
+    lint_html = (staging_out / "maintenance" / "lint" / "index.html").read_text(encoding="utf-8")
+    assert "lint-table" in lint_html or "Site lint" in lint_html
