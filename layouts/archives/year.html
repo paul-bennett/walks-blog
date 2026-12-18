@@ -32,6 +32,14 @@
         {{ partial "calendar-month.html" (dict "month" . "linkCaption" true) }}
       {{ end }}
     </div>
+
+    {{ $posts := where site.RegularPages "Section" "posts" }}
+    {{ range $posts.GroupByDate "2006" }}
+      {{ if eq .Key (string $y.year) }}
+        <h2 class="archive-month-list-heading">Entries in {{ $y.year }}</h2>
+        {{ partial "archive-year-entries.html" .Pages }}
+      {{ end }}
+    {{ end }}
   </div>
   {{ end }}
 {{ end }}

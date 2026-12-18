@@ -246,9 +246,18 @@ def test_rendered_html_features(built_sites):
     assert "Summit Point" in cat_html
     assert 'data-route-cum="3 mi"' in cat_html
 
-    # 4. Archives page: decade-aligned table rendered with 2025 and 2026
+    # 4. Archives page & yearly archive pages (/2025/, /2026/)
     arch_html = (staging_out / "archives" / "index.html").read_text(encoding="utf-8")
     assert "2025" in arch_html and "2026" in arch_html
+    y2025_html = (staging_out / "2025" / "index.html").read_text(encoding="utf-8")
+    assert "Entries in 2025" in y2025_html
+    assert "archive-entry-list" in y2025_html
+    assert "Harbour Town → Summit Point" in y2025_html
+    assert "Summit Point → Cove Bay" not in y2025_html
+    y2026_html = (staging_out / "2026" / "index.html").read_text(encoding="utf-8")
+    assert "Entries in 2026" in y2026_html
+    assert "Summit Point → Cove Bay" in y2026_html
+    assert "Harbour Town → Summit Point" not in y2026_html
 
     # 5. Categories tree page: expandable tree markup present
     cats_html = (staging_out / "categories" / "index.html").read_text(encoding="utf-8")

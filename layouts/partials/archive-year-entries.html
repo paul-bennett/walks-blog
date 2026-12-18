@@ -1,0 +1,16 @@
+{{/* Renders a year's posts grouped by month, matching the top-level /archives/ list format. */}}
+{{ range .GroupByDate "2006-01" }}
+  {{ $first := index .Pages 0 }}
+  <h3 style="margin:0.75rem 0 0.35rem;font-size:1rem;color:var(--brand);">
+    <a href="{{ $first.Date.Format "/2006/01/" | relURL }}" style="color:var(--brand);">{{ $first.Date.Format "January" }}</a>
+  </h3>
+  <ul class="archive-entry-list">
+    {{ range .Pages }}
+    <li>
+      <a class="archive-entry-day" href="{{ .Date.Format "/2006/01/02/" | relURL }}">{{ .Date.Format "02" }}</a>
+      <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+      {{ with .Params.distance_mi }}<span class="archive-entry-meta">· {{ partial "num.html" . }} mi</span>{{ end }}
+    </li>
+    {{ end }}
+  </ul>
+{{ end }}
