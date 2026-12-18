@@ -250,11 +250,15 @@ def test_rendered_html_features(built_sites):
     ferry_feats = [f for f in all_routes["features"] if f["properties"].get("kind") == "ferry"]
     assert ferry_feats and ferry_feats[0]["properties"]["color"] == "#7b2cbf"
 
-    # 2. Walk post HTML: author color, hill match (Ben Example), ferry badge/map data
+    # 2. Walk post HTML: author color, hill match (Ben Example), ferry badge/map data, nearby walk
     post1_html = (staging_out / "2025" / "05" / "01" / "harbour-to-summit" / "index.html").read_text(encoding="utf-8")
     assert "--post-bg:#f6f8f4" in post1_html
     assert "Ben Example" in post1_html
     assert "walk-map" in post1_html
+    nearby_data = json.loads((staging_site / "data" / "generated" / "nearby.json").read_text(encoding="utf-8"))
+    p1_nearby = nearby_data.get("/2025/05/01/harbour-to-summit/") or []
+    assert p1_nearby and p1_nearby[0]["url"] == "/2026/06/10/summit-to-cove/"
+    assert p1_nearby[0]["distance_km"] == 0.0
 
     # 3. Category page: chained stage table includes both stages and cumulative totals
     cat_html = (staging_out / "categories" / "example-coast-path" / "index.html").read_text(encoding="utf-8")

@@ -152,6 +152,68 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * EARTH_R_M * math.asin(min(1.0, math.sqrt(a)))
 
 
+def sample_track_points(
+    coord_segments: Optional[List[List[List[float]]]],
+    step_m: float = 500.0,
+) -> List[Tuple[float, float]]:
+    """Sample (lat, lon) points along GeoJSON [lon, lat] track segments every ~step_m,
+    always preserving each segment's start and end points."""
+    out: List[Tuple[float, float]] = []
+    for seg in coord_segments or []:
+        if not seg:
+            continue
+        prev = (float(seg[0][1]), float(seg[0][0]))
+        out.append(prev)
+        acc = 0.0
+        for c in seg[1:]:
+            cur = (float(c[1]), float(c[0]))
+            acc += haversine_m(prev[0], prev[1], cur[0], cur[1])
+            if acc >= step_m:
+                out.append(cur)
+                acc = 0.0
+            prev = cur
+        if len(seg) > 1 and out[-1] != prev:
+            out.append(prev)
+    return out
+
+
+def min_points_distance_km(
+    pts_a: List[Tuple[float, float]],
+    bbox_a: Tuple[float, float, float, float],
+    pts_b: List[Tuple[float, float]],
+    bbox_b: Tuple[float, float, float, float],
+    max_km: float,
+) -> Optional[float]:
+    """Return the minimum haversine distance (km) between any point in pts_a and any
+    point in pts_b if <= max_km, else None. Uses an expanded bounding-box prefilter."""
+    if not pts_a or not pts_b:
+        return None
+    min_la, max_la, min_lo, max_lo = bbox_a
+    min_lb, max_lb, min_lob, max_lob = bbox_b
+    lat_pad = max_km / 111.0 + 0.01
+    if max_la + lat_pad < min_lb or max_lb + lat_pad < min_la:
+        return None
+    mid_lat = 0.5 * (max(min_la, min_lb) + min(max_la, max_lb))
+    lon_pad = max_km / (111.0 * max(0.2, math.cos(math.radians(mid_lat)))) + 0.01
+    if max_lo + lon_pad < min_lob or max_lob + lon_pad < min_lo:
+        return None
+
+    max_m = max_km * 1000.0
+    best_m = max_m + 1.0
+    for la, loa in pts_a:
+        if la < min_lb - lat_pad or la > max_lb + lat_pad:
+            continue
+        if loa < min_lob - lon_pad or loa > max_lob + lon_pad:
+            continue
+        for lb, lob in pts_b:
+            d = haversine_m(la, loa, lb, lob)
+            if d < best_m:
+                best_m = d
+                if best_m <= 50.0:
+                    return best_m / 1000.0
+    return (best_m / 1000.0) if best_m <= max_m else None
+
+
 def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tuple[float, float]]:
     """Douglas-Peucker simplification on (lon, lat) pairs."""
     if len(pts) <= 2:
@@ -2937,66 +2999,56 @@ def main():
     (gen_data / "stats.json").write_text(json.dumps(stats_out, indent=2, ensure_ascii=False), encoding="utf-8")
     (gen_data / "places.json").write_text(json.dumps({"places": places_index}, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    # 3b. Nearby posts (data/generated/nearby.json) — derived from front-matter lat/lon,
-    # track midpoint/centroid, gazetteer start/end places, bagged hills, or geotagged photos.
+    # 3b. Nearby posts (data/generated/nearby.json) — closest-approach distance across
+    # sampled points along each walk's full track (falling back to front-matter lat/lon,
+    # gazetteer start/end places, bagged hills, and geotagged photos when no track exists).
     NEARBY_RADIUS_KM = 10.0
     NEARBY_MAX_ITEMS = 6
-    located_posts: List[Tuple[Dict, float, float]] = []
+    located_posts: List[Tuple[Dict, List[Tuple[float, float]], Tuple[float, float, float, float]]] = []
     for p in posts:
         if p["unpublished"] or p.get("strip_location"):
             continue
-        plat, plon = p.get("fm_lat"), p.get("fm_lon")
-        if plat is None or plon is None:
-            coords = p.get("coords") or []
-            if coords:
-                mid = coords[len(coords) // 2]
-                plon, plat = float(mid[0]), float(mid[1])
-        if plat is None or plon is None:
-            g_pts = []
+        pts: List[Tuple[float, float]] = []
+        c_segs = p.get("coord_segments") or ([p["coords"]] if p.get("coords") else [])
+        if c_segs:
+            pts = sample_track_points(c_segs, step_m=500.0)
+        if not pts:
+            if p.get("fm_lat") is not None and p.get("fm_lon") is not None:
+                pts.append((float(p["fm_lat"]), float(p["fm_lon"])))
             for raw_pl in (p.get("start"), p.get("end")):
                 if raw_pl:
                     ps, _ = canon_place(raw_pl)
                     info = places_index.get(ps) or gaz_places.get(ps) or {}
                     if info.get("lat") is not None and info.get("lon") is not None:
-                        g_pts.append((float(info["lat"]), float(info["lon"])))
-            if g_pts:
-                plat = sum(x[0] for x in g_pts) / len(g_pts)
-                plon = sum(x[1] for x in g_pts) / len(g_pts)
-        if plat is None or plon is None:
-            h_pts = [
-                (float(dobih_hills[hid]["lat"]), float(dobih_hills[hid]["lon"]))
-                for hid in (p.get("hills") or [])
-                if hid in dobih_hills and dobih_hills[hid].get("lat") is not None
-            ]
-            if h_pts:
-                plat = sum(x[0] for x in h_pts) / len(h_pts)
-                plon = sum(x[1] for x in h_pts) / len(h_pts)
-        if plat is None or plon is None:
-            ph_pts = [
-                (float(ph["lat"]), float(ph["lon"]))
-                for ph in (p.get("photos") or [])
-                if ph.get("lat") is not None and ph.get("lon") is not None
-            ]
-            if ph_pts:
-                plat = sum(x[0] for x in ph_pts) / len(ph_pts)
-                plon = sum(x[1] for x in ph_pts) / len(ph_pts)
-        if plat is not None and plon is not None:
-            located_posts.append((p, plat, plon))
+                        pts.append((float(info["lat"]), float(info["lon"])))
+            for hid in p.get("hills") or []:
+                if hid in dobih_hills and dobih_hills[hid].get("lat") is not None:
+                    pts.append((float(dobih_hills[hid]["lat"]), float(dobih_hills[hid]["lon"])))
+            for ph in p.get("photos") or []:
+                if ph.get("lat") is not None and ph.get("lon") is not None:
+                    pts.append((float(ph["lat"]), float(ph["lon"])))
+        if pts:
+            lats_p = [pt[0] for pt in pts]
+            lons_p = [pt[1] for pt in pts]
+            bbox = (min(lats_p), max(lats_p), min(lons_p), max(lons_p))
+            located_posts.append((p, pts, bbox))
+
+    cand_map: Dict[int, List[Tuple[float, Dict]]] = collections.defaultdict(list)
+    n_loc = len(located_posts)
+    for i in range(n_loc):
+        pa, pts_a, bbox_a = located_posts[i]
+        for j in range(i + 1, n_loc):
+            pb, pts_b, bbox_b = located_posts[j]
+            d_km = min_points_distance_km(pts_a, bbox_a, pts_b, bbox_b, NEARBY_RADIUS_KM)
+            if d_km is not None:
+                cand_map[i].append((d_km, pb))
+                cand_map[j].append((d_km, pa))
 
     nearby_out: Dict[str, List[Dict]] = {}
-    for i, (pa, lata, lona) in enumerate(located_posts):
-        cand: List[Tuple[float, Dict]] = []
-        for j, (pb, latb, lonb) in enumerate(located_posts):
-            if i == j:
-                continue
-            # Fast bounding-box prefilter (~0.1 deg lat ~ 11.1 km, ~0.2 deg lon at UK latitudes)
-            if abs(lata - latb) > 0.12 or abs(lona - lonb) > 0.25:
-                continue
-            d_km = haversine_m(lata, lona, latb, lonb) / 1000.0
-            if d_km <= NEARBY_RADIUS_KM:
-                cand.append((d_km, pb))
+    for i, (pa, _, _) in enumerate(located_posts):
+        cand = cand_map.get(i)
         if cand:
-            cand.sort(key=lambda item: (item[0], item[1]["date"]), reverse=False)
+            cand.sort(key=lambda item: (round(item[0], 2), item[1]["date"]), reverse=False)
             nearby_out[pa["url"]] = [
                 {
                     "url": pb["url"],
