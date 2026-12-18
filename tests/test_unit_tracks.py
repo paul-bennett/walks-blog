@@ -165,8 +165,13 @@ def test_nearby_closest_approach_for_long_linear_walks():
     pts_c = prebuild.sample_track_points([seg_c], step_m=500.0)
     bbox = lambda pts: (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
 
-    d_ab = prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_b, bbox(pts_b), max_km=10.0)
+    d_ab = prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_b, bbox(pts_b), max_km=5.0)
     assert d_ab is not None and d_ab < 0.1, f"Expected touching linear walks to match at ~0 km, got {d_ab}"
 
-    d_ac = prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_c, bbox(pts_c), max_km=10.0)
+    # Walk ~7 km east should be excluded by the 5 km radius
+    seg_mid = [[-4.88, 56.20 + i * 0.01] for i in range(5)]
+    pts_mid = prebuild.sample_track_points([seg_mid], step_m=500.0)
+    assert prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_mid, bbox(pts_mid), max_km=5.0) is None
+
+    d_ac = prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_c, bbox(pts_c), max_km=5.0)
     assert d_ac is None

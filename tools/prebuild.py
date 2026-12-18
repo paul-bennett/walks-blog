@@ -3002,7 +3002,7 @@ def main():
     # 3b. Nearby posts (data/generated/nearby.json) — closest-approach distance across
     # sampled points along each walk's full track (falling back to front-matter lat/lon,
     # gazetteer start/end places, bagged hills, and geotagged photos when no track exists).
-    NEARBY_RADIUS_KM = 10.0
+    NEARBY_RADIUS_KM = 5.0
     NEARBY_MAX_ITEMS = 6
     located_posts: List[Tuple[Dict, List[Tuple[float, float]], Tuple[float, float, float, float]]] = []
     for p in posts:
