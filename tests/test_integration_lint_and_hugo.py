@@ -119,6 +119,9 @@ Suppressed.
 
     res = run_prebuild(site, "--staging", "--lint")
     assert res.returncode == 0, f"prebuild --lint crashed:\n{res.stderr}"
+    assert "DoBIH near misses" not in res.stdout
+    assert "Site lint:" in res.stdout
+    assert "errors" in res.stdout and "warnings" in res.stdout and "info" in res.stdout
 
     maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
     by_rule = {}

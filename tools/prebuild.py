@@ -3185,6 +3185,7 @@ def main():
     )
 
     # 6. Staging maintenance audit (software updates, data updates, unpublished walks)
+    lint_summary: Optional[Dict] = None
     if args.staging:
         def _http_get_text(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[str]:
             try:
@@ -4555,10 +4556,30 @@ def main():
         print(f"Distance discrepancies ({len(discrepancies)}):")
         for d in discrepancies[:20]:
             print("  -", d)
-    if near_miss_report:
-        print(f"DoBIH near misses (25-100m) on {len(near_miss_report)} posts:")
-        for nm in near_miss_report[:20]:
-            print("  -", nm["url"], nm["near_misses"])
+    if lint_summary is not None:
+        l_tot = lint_summary["total"]
+        l_posts = lint_summary["posts"]
+        l_err = lint_summary["errors"]
+        l_warn = lint_summary["warnings"]
+        l_info = lint_summary["infos"]
+        if l_tot == 0:
+            print("Site lint: 0 issues across 0 posts (clean)")
+        else:
+            print(
+                f"Site lint: {l_tot} issue{'s' if l_tot != 1 else ''} across "
+                f"{l_posts} post{'s' if l_posts != 1 else ''} "
+                f"({l_err} error{'s' if l_err != 1 else ''}, "
+                f"{l_warn} warning{'s' if l_warn != 1 else ''}, "
+                f"{l_info} info)"
+            )
+            for sev, label in (("error", "errors"), ("warning", "warnings"), ("info", "info")):
+                items = sorted(
+                    [r for r in lint_summary["rules"] if r["severity"] == sev],
+                    key=lambda r: (-r["count"], r["rule"]),
+                )
+                if items:
+                    summary_str = ", ".join(f"{r['rule']} ({r['count']})" for r in items)
+                    print(f"  {label:<8} {summary_str}")
 
 
 if __name__ == "__main__":
