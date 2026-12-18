@@ -1472,6 +1472,19 @@ html.has-lint-modal body {
 .sidebar-maintenance {
   border-left: 3px solid #c25100;
 }
+.sidebar-maint-group + .sidebar-maint-group {
+  margin-top: 0.65rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+.sidebar-maint-heading {
+  margin: 0 0 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
 
 /* Date archives (year, month, day) & calendar grids */
 .archive-breadcrumb {

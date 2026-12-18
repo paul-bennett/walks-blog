@@ -276,6 +276,9 @@ def test_rendered_html_features(built_sites):
     cats_html = (staging_out / "categories" / "index.html").read_text(encoding="utf-8")
     assert "Expand all" in cats_html
 
-    # 6. Site Lint page: lists issues cleanly
+    # 6. Site Lint page & Maintenance sidebar subsections
     lint_html = (staging_out / "maintenance" / "lint" / "index.html").read_text(encoding="utf-8")
     assert "lint-table" in lint_html or "Site lint" in lint_html
+    sidebar_html = (staging_out / "sidebar.html").read_text(encoding="utf-8")
+    for heading in ("Tools", "Page lists", "Temporary"):
+        assert f">{heading}</h4>" in sidebar_html
