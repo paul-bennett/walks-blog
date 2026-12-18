@@ -4578,8 +4578,21 @@ def main():
                     key=lambda r: (-r["count"], r["rule"]),
                 )
                 if items:
-                    summary_str = ", ".join(f"{r['rule']} ({r['count']})" for r in items)
-                    print(f"  {label:<8} {summary_str}")
+                    prefix = f"  {label:<8} "
+                    indent = " " * len(prefix)
+                    line = prefix
+                    for idx, r in enumerate(items):
+                        tok = f"{r['rule']} ({r['count']})"
+                        if idx < len(items) - 1:
+                            tok += ","
+                        if line == prefix:
+                            line += tok
+                        elif len(line) + 1 + len(tok) <= 80:
+                            line += " " + tok
+                        else:
+                            print(line)
+                            line = indent + tok
+                    print(line)
 
 
 if __name__ == "__main__":
