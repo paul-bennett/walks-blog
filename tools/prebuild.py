@@ -4546,12 +4546,12 @@ def main():
             encoding="utf-8",
         )
 
-    print(
-        f"Prebuild complete: {len(posts)} posts, {len(walks_data)} walks, "
-        f"{len(places_index)} places, {len(all_route_features)} GPX routes "
-        f"({routes_cached} cached, {routes_rebuilt} rebuilt), "
-        f"{len(ascents_by_hill)} bagged hills."
-    )
+    print("Prebuild complete:")
+    print(f"  {len(posts)} posts")
+    print(f"  {len(walks_data)} walks")
+    print(f"  {len(places_index)} places")
+    print(f"  {len(all_route_features)} GPX routes ({routes_cached} cached, {routes_rebuilt} rebuilt)")
+    print(f"  {len(ascents_by_hill)} bagged hills")
     if discrepancies:
         print(f"Distance discrepancies ({len(discrepancies)}):")
         for d in discrepancies[:20]:

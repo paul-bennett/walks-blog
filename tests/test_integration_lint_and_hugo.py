@@ -191,6 +191,8 @@ def test_route_caching_and_rebuild_flag(tmp_path: Path):
 
     r1 = run_prebuild(site)
     assert r1.returncode == 0, r1.stderr
+    assert "Prebuild complete:\n" in r1.stdout
+    assert "\n  3 GPX routes (0 cached, 2 rebuilt)\n" in r1.stdout
     assert "0 cached, 2 rebuilt" in r1.stdout
 
     r2 = run_prebuild(site)
