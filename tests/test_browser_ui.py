@@ -1,0 +1,164 @@
+"""Layer 3 headless browser UI smoke tests (Playwright)."""
+
+from __future__ import annotations
+
+import functools
+import http.server
+import socketserver
+import threading
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.browser
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):  # noqa: A002
+        pass
+
+
+@pytest.fixture(scope="module")
+def staging_server_url(built_sites):
+    staging_out: Path = built_sites["staging_out"]
+    handler = functools.partial(_QuietHandler, directory=str(staging_out))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        yield b
+        b.close()
+
+
+def _new_page(browser):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    page = ctx.new_page()
+
+    # Allow localhost and Leaflet CDN (unpkg.com); stub external map tile requests for fast deterministic tests
+    def _route_external(route):
+        url = route.request.url
+        if url.startswith("http://127.0.0.1") or "unpkg.com/leaflet" in url:
+            route.continue_()
+        else:
+            route.fulfill(status=200, content_type="image/png", body=b"")
+
+    page.route("**/*", _route_external)
+    page_errors = []
+    console_errors = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+    return ctx, page, page_errors, console_errors
+
+
+def test_key_pages_load_without_js_errors(browser, staging_server_url):
+    paths = [
+        "/",
+        "/2025/05/01/harbour-to-summit/",
+        "/map/",
+        "/categories/",
+        "/archives/",
+        "/hills/",
+        "/maintenance/lint/",
+    ]
+    for path in paths:
+        ctx, page, page_errors, console_errors = _new_page(browser)
+        try:
+            resp = page.goto(f"{staging_server_url}{path}", wait_until="load")
+            page.wait_for_timeout(300)
+            assert resp is not None and resp.status == 200, f"GET {path} failed with {resp}"
+            assert page_errors == [], f"JS pageerror on {path}: {page_errors}"
+            local_console = [e for e in console_errors if "tile." not in e and "favicon" not in e]
+            assert local_console == [], f"Console errors on {path}: {local_console}"
+        finally:
+            ctx.close()
+
+
+def test_walk_post_map_expand_and_elevation(browser, staging_server_url):
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/2025/05/01/harbour-to-summit/", wait_until="load")
+        assert page_errors == []
+
+        # Map container and full-window expand button
+        expand_btn = page.locator(".walk-map-fs-btn").first
+        expand_btn.wait_for(state="visible", timeout=8000)
+        expand_btn.click()
+        assert page.locator(".walk-map-fullscreen").count() >= 1
+        page.keyboard.press("Escape")
+        assert page.locator(".walk-map-fullscreen").count() == 0
+
+        # Elevation profile SVG rendered + height-unit dropdown works
+        elev_svg = page.locator('svg[aria-label="Walk elevation profile"]').first
+        elev_svg.wait_for(state="visible", timeout=8000)
+        yunit = page.locator('select[data-select="yunit"]').first
+        yunit.select_option("ft")
+        assert page_errors == []
+    finally:
+        ctx.close()
+
+
+def test_map_year_filter_pills(browser, staging_server_url):
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/map/", wait_until="load")
+        assert page_errors == []
+
+        pill_2025 = page.locator('.map-filter-pill[data-year="2025"]').first
+        pill_2025.wait_for(state="visible", timeout=8000)
+        pill_2025.click()
+        assert "is-active" in (pill_2025.get_attribute("class") or "")
+    finally:
+        ctx.close()
+
+
+def test_categories_expand_collapse_tree(browser, staging_server_url):
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/categories/", wait_until="networkidle")
+        assert page_errors == []
+
+        toggle_all = page.locator("button", has_text="Expand all").first
+        toggle_all.wait_for(state="visible", timeout=5000)
+        toggle_all.click()
+        # Nested child category should now be visible
+        assert page.locator("a", has_text="Munros").first.is_visible()
+
+        collapse_all = page.locator("button", has_text="Collapse all").first
+        collapse_all.click()
+    finally:
+        ctx.close()
+
+
+def test_site_lint_modal_inspector_and_stepping(browser, staging_server_url):
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/maintenance/lint/", wait_until="networkidle")
+        assert page_errors == []
+
+        # Open compiler modal for the first post with issues
+        inspect_btn = page.locator(".lint-inspect-btn").first
+        inspect_btn.wait_for(state="visible", timeout=5000)
+        inspect_btn.click()
+
+        modal = page.locator(".lint-modal.open, .lint-modal-backdrop.open, [role='dialog']").first
+        modal.wait_for(state="visible", timeout=5000)
+
+        # Press Escape to close modal cleanly
+        page.keyboard.press("Escape")
+        assert not modal.is_visible()
+        assert page_errors == []
+    finally:
+        ctx.close()
