@@ -1874,6 +1874,7 @@ def main():
                     "url": url,
                     "date": date_ymd,
                     "categories": post_cats,
+                    "color": track_color,
                     "color_label": track_color_label,
                 }
                 if fc.get("from"):
@@ -2543,7 +2544,7 @@ def main():
                     }
                 )
             for fc in s.get("ferries") or []:
-                fprops = {"kind": "ferry", "title": fc["name"], "url": s["url"], "stage": idx}
+                fprops = {"kind": "ferry", "title": fc["name"], "url": s["url"], "stage": idx, "color": s["track_color"]}
                 if fc.get("from"):
                     fprops["from"] = fc["from"]
                 if fc.get("to"):
@@ -2558,8 +2559,9 @@ def main():
 
         # Attach trail-level ferries (from data/ferries.yaml or category _index.md)
         trail_ferries_for_walk = [tf for tf in trail_ferries if wslug in tf.get("trails", [])]
+        walk_ferry_color, _ = resolve_track_color({}, [walk_name])
         for tf in trail_ferries_for_walk:
-            fprops = {"kind": "ferry", "title": tf["name"]}
+            fprops = {"kind": "ferry", "title": tf["name"], "color": walk_ferry_color}
             if tf.get("from"):
                 fprops["from"] = tf["from"]
             if tf.get("to"):

@@ -246,6 +246,9 @@ def test_rendered_html_features(built_sites):
     )
     assert route_json["properties"]["color"] == "#7b2cbf"
     assert route_json["properties"]["ferries"], "Expected ferry crossing in route JSON"
+    all_routes = json.loads((staging_site / "static" / "generated" / "all_routes.geojson").read_text(encoding="utf-8"))
+    ferry_feats = [f for f in all_routes["features"] if f["properties"].get("kind") == "ferry"]
+    assert ferry_feats and ferry_feats[0]["properties"]["color"] == "#7b2cbf"
 
     # 2. Walk post HTML: author color, hill match (Ben Example), ferry badge/map data
     post1_html = (staging_out / "2025" / "05" / "01" / "harbour-to-summit" / "index.html").read_text(encoding="utf-8")

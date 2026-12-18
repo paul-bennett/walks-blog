@@ -1392,24 +1392,26 @@
 
     function extractGeoJsonFerries(gj) {
       const ferries = [];
-      function pushCoords(coords, meta) {
+      function pushCoords(coords, meta, fallbackColor) {
         if (!Array.isArray(coords) || coords.length < 2) return;
         const latLngs = coords.map(function (c) { return L.latLng(c[1], c[0]); });
-        ferries.push({ latLngs, bounds: L.latLngBounds(latLngs), meta: meta || {} });
+        const color = (meta && meta.color) || fallbackColor || DEFAULT_TRACK_COLOR;
+        ferries.push({ latLngs, bounds: L.latLngBounds(latLngs), meta: meta || {}, color });
       }
       if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
         gj.features.forEach(function (f) {
           if (!f || !f.properties || f.properties.kind !== "ferry" || !f.geometry) return;
           if (f.geometry.type === "LineString") {
-            pushCoords(f.geometry.coordinates, f.properties);
+            pushCoords(f.geometry.coordinates, f.properties, null);
           } else if (f.geometry.type === "MultiLineString" && Array.isArray(f.geometry.coordinates)) {
-            f.geometry.coordinates.forEach(function (part) { pushCoords(part, f.properties); });
+            f.geometry.coordinates.forEach(function (part) { pushCoords(part, f.properties, null); });
           }
         });
       } else if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.ferries)) {
+        const parentColor = gj.properties.color || DEFAULT_TRACK_COLOR;
         gj.properties.ferries.forEach(function (fc) {
           if (fc && Array.isArray(fc.coords) && fc.coords.length >= 2) {
-            pushCoords(fc.coords, fc);
+            pushCoords(fc.coords, fc, parentColor);
           }
         });
       }
@@ -1614,6 +1616,8 @@
       initialize: function (ferries, options) {
         this._ferries = ferries || [];
         this._step = (options && options.step) || 10;
+        this._dotColorPaths = new Map();
+        this._tildeColorPaths = new Map();
       },
       setTracks: function (ferries) {
         this._ferries = ferries || [];
@@ -1640,17 +1644,9 @@
         dotHalo.setAttribute("stroke-linejoin", "round");
         dotHalo.setAttribute("stroke-dasharray", "0.1 6.5");
 
-        const dotLine = document.createElementNS(ns, "path");
-        dotLine.setAttribute("fill", "none");
-        dotLine.setAttribute("stroke", FERRY_COLOR);
-        dotLine.setAttribute("stroke-width", "2.6");
-        dotLine.setAttribute("stroke-opacity", "0.95");
-        dotLine.setAttribute("stroke-linecap", "round");
-        dotLine.setAttribute("stroke-linejoin", "round");
-        dotLine.setAttribute("stroke-dasharray", "0.1 6.5");
-
+        const dotColorGroup = document.createElementNS(ns, "g");
         dottedGroup.appendChild(dotHalo);
-        dottedGroup.appendChild(dotLine);
+        dottedGroup.appendChild(dotColorGroup);
 
         const tildeGroup = document.createElementNS(ns, "g");
         tildeGroup.setAttribute("class", "map-ferry-tildes");
@@ -1664,26 +1660,21 @@
         halo.setAttribute("stroke-linecap", "round");
         halo.setAttribute("stroke-linejoin", "round");
 
-        const wave = document.createElementNS(ns, "path");
-        wave.setAttribute("fill", "none");
-        wave.setAttribute("stroke", FERRY_COLOR);
-        wave.setAttribute("stroke-width", "2.2");
-        wave.setAttribute("stroke-opacity", "0.95");
-        wave.setAttribute("stroke-linecap", "round");
-        wave.setAttribute("stroke-linejoin", "round");
-
+        const tildeColorGroup = document.createElementNS(ns, "g");
         tildeGroup.appendChild(halo);
-        tildeGroup.appendChild(wave);
+        tildeGroup.appendChild(tildeColorGroup);
 
         svg.appendChild(dottedGroup);
         svg.appendChild(tildeGroup);
         this._svg = svg;
         this._dottedGroup = dottedGroup;
         this._dotHalo = dotHalo;
-        this._dotLine = dotLine;
+        this._dotColorGroup = dotColorGroup;
+        this._dotColorPaths = new Map();
         this._tildeGroup = tildeGroup;
         this._halo = halo;
-        this._wave = wave;
+        this._tildeColorGroup = tildeColorGroup;
+        this._tildeColorPaths = new Map();
 
         map.getPanes().overlayPane.appendChild(svg);
         map.on("viewreset zoomend moveend", this._reset, this);
@@ -1694,6 +1685,37 @@
         if (this._svg && this._svg.parentNode) {
           this._svg.parentNode.removeChild(this._svg);
         }
+      },
+      _getDotPath: function (color) {
+        let p = this._dotColorPaths.get(color);
+        if (!p) {
+          p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          p.setAttribute("fill", "none");
+          p.setAttribute("stroke", color);
+          p.setAttribute("stroke-width", "2.6");
+          p.setAttribute("stroke-opacity", "0.95");
+          p.setAttribute("stroke-linecap", "round");
+          p.setAttribute("stroke-linejoin", "round");
+          p.setAttribute("stroke-dasharray", "0.1 6.5");
+          this._dotColorGroup.appendChild(p);
+          this._dotColorPaths.set(color, p);
+        }
+        return p;
+      },
+      _getTildePath: function (color) {
+        let p = this._tildeColorPaths.get(color);
+        if (!p) {
+          p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          p.setAttribute("fill", "none");
+          p.setAttribute("stroke", color);
+          p.setAttribute("stroke-width", "2.2");
+          p.setAttribute("stroke-opacity", "0.95");
+          p.setAttribute("stroke-linecap", "round");
+          p.setAttribute("stroke-linejoin", "round");
+          this._tildeColorGroup.appendChild(p);
+          this._tildeColorPaths.set(color, p);
+        }
+        return p;
       },
       _reset: function () {
         if (!this._map || !this._svg) return;
@@ -1719,10 +1741,12 @@
         const amp = 2.6;
         const wantTildes = blend > 0.01;
         const wantDots = blend < 0.99;
-        const tildeParts = [];
-        const dotParts = [];
+        const allTildeParts = [];
+        const allDotParts = [];
+        const tildePartsByColor = new Map();
+        const dotPartsByColor = new Map();
 
-        function pushTilde(x, y, ux, uy) {
+        function pushTilde(x, y, ux, uy, colorBucket) {
           if (x < -16 || x > w + 16 || y < -16 || y > h + 16) return;
           // Rotate 90° relative to track tangent (ux, uy) so each ~ sits perpendicular across the route
           let tx = -uy;
@@ -1741,9 +1765,9 @@
           const c2y = y + ty * (hw * 0.42) + ny * (amp * 1.65);
           const p1x = x + tx * hw;
           const p1y = y + ty * hw;
-          tildeParts.push(
-            `M${p0x.toFixed(1)},${p0y.toFixed(1)}C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)}`
-          );
+          const cmd = `M${p0x.toFixed(1)},${p0y.toFixed(1)}C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)}`;
+          allTildeParts.push(cmd);
+          colorBucket.push(cmd);
         }
 
         for (let fi = 0; fi < this._ferries.length; fi++) {
@@ -1751,6 +1775,7 @@
           const line = fr.latLngs;
           if (!line || line.length < 2) continue;
           if (fr.bounds && !viewBounds.intersects(fr.bounds)) continue;
+          const col = fr.color || DEFAULT_TRACK_COLOR;
 
           const pts = line.map(function (ll) {
             const lp = map.latLngToLayerPoint(ll);
@@ -1767,10 +1792,14 @@
             for (let i = 1; i < pts.length; i++) {
               segPath += `L${pts[i].x.toFixed(1)},${pts[i].y.toFixed(1)}`;
             }
-            dotParts.push(segPath);
+            allDotParts.push(segPath);
+            if (!dotPartsByColor.has(col)) dotPartsByColor.set(col, []);
+            dotPartsByColor.get(col).push(segPath);
           }
 
           if (!wantTildes) continue;
+          if (!tildePartsByColor.has(col)) tildePartsByColor.set(col, []);
+          const colTildes = tildePartsByColor.get(col);
 
           if (totalLen < step) {
             // Short crossing: draw one centred rotated tilde
@@ -1779,7 +1808,7 @@
             const dx = p1.x - p0.x;
             const dy = p1.y - p0.y;
             const len = Math.hypot(dx, dy) || 1;
-            pushTilde((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, dx / len, dy / len);
+            pushTilde((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, dx / len, dy / len, colTildes);
             continue;
           }
 
@@ -1795,20 +1824,24 @@
             const uy = dy / segLen;
             let dist = carry;
             while (dist <= segLen) {
-              pushTilde(px + ux * dist, py + uy * dist, ux, uy);
+              pushTilde(px + ux * dist, py + uy * dist, ux, uy, colTildes);
               dist += step;
             }
             carry = dist - segLen;
           }
         }
 
-        const dotD = dotParts.join("");
-        this._dotHalo.setAttribute("d", dotD);
-        this._dotLine.setAttribute("d", dotD);
+        this._dotHalo.setAttribute("d", allDotParts.join(""));
+        this._dotColorPaths.forEach(function (p) { p.setAttribute("d", ""); });
+        dotPartsByColor.forEach((arr, col) => {
+          this._getDotPath(col).setAttribute("d", arr.join(""));
+        });
 
-        const tildeD = tildeParts.join("");
-        this._halo.setAttribute("d", tildeD);
-        this._wave.setAttribute("d", tildeD);
+        this._halo.setAttribute("d", allTildeParts.join(""));
+        this._tildeColorPaths.forEach(function (p) { p.setAttribute("d", ""); });
+        tildePartsByColor.forEach((arr, col) => {
+          this._getTildePath(col).setAttribute("d", arr.join(""));
+        });
       },
     });
 
