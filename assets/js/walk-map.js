@@ -1613,7 +1613,7 @@
     const FerryTildeLayer = L.Layer.extend({
       initialize: function (ferries, options) {
         this._ferries = ferries || [];
-        this._step = (options && options.step) || 13;
+        this._step = (options && options.step) || 10;
       },
       setTracks: function (ferries) {
         this._ferries = ferries || [];
@@ -1626,6 +1626,35 @@
         svg.setAttribute("class", "leaflet-zoom-hide map-ferry-layer");
         svg.style.position = "absolute";
         svg.style.pointerEvents = "none";
+
+        const dottedGroup = document.createElementNS(ns, "g");
+        dottedGroup.setAttribute("class", "map-ferry-dotted");
+        dottedGroup.style.transition = "opacity 180ms ease";
+
+        const dotHalo = document.createElementNS(ns, "path");
+        dotHalo.setAttribute("fill", "none");
+        dotHalo.setAttribute("stroke", "#ffffff");
+        dotHalo.setAttribute("stroke-width", "4.4");
+        dotHalo.setAttribute("stroke-opacity", "0.86");
+        dotHalo.setAttribute("stroke-linecap", "round");
+        dotHalo.setAttribute("stroke-linejoin", "round");
+        dotHalo.setAttribute("stroke-dasharray", "0.1 6.5");
+
+        const dotLine = document.createElementNS(ns, "path");
+        dotLine.setAttribute("fill", "none");
+        dotLine.setAttribute("stroke", FERRY_COLOR);
+        dotLine.setAttribute("stroke-width", "2.6");
+        dotLine.setAttribute("stroke-opacity", "0.95");
+        dotLine.setAttribute("stroke-linecap", "round");
+        dotLine.setAttribute("stroke-linejoin", "round");
+        dotLine.setAttribute("stroke-dasharray", "0.1 6.5");
+
+        dottedGroup.appendChild(dotHalo);
+        dottedGroup.appendChild(dotLine);
+
+        const tildeGroup = document.createElementNS(ns, "g");
+        tildeGroup.setAttribute("class", "map-ferry-tildes");
+        tildeGroup.style.transition = "opacity 180ms ease";
 
         const halo = document.createElementNS(ns, "path");
         halo.setAttribute("fill", "none");
@@ -1643,9 +1672,16 @@
         wave.setAttribute("stroke-linecap", "round");
         wave.setAttribute("stroke-linejoin", "round");
 
-        svg.appendChild(halo);
-        svg.appendChild(wave);
+        tildeGroup.appendChild(halo);
+        tildeGroup.appendChild(wave);
+
+        svg.appendChild(dottedGroup);
+        svg.appendChild(tildeGroup);
         this._svg = svg;
+        this._dottedGroup = dottedGroup;
+        this._dotHalo = dotHalo;
+        this._dotLine = dotLine;
+        this._tildeGroup = tildeGroup;
         this._halo = halo;
         this._wave = wave;
 
@@ -1662,6 +1698,7 @@
       _reset: function () {
         if (!this._map || !this._svg) return;
         const map = this._map;
+        const blend = computeChevronBlend(map);
         const pad = 48;
         const size = map.getSize();
         const topLeft = map.containerPointToLayerPoint([-pad, -pad]);
@@ -1673,17 +1710,27 @@
         this._svg.setAttribute("height", String(h));
         this._svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
 
+        this._tildeGroup.style.opacity = blend <= 0.01 ? "0" : String(blend);
+        this._dottedGroup.style.opacity = blend >= 0.99 ? "0" : String(1 - blend);
+
         const viewBounds = map.getBounds().pad(0.15);
         const step = this._step;
         const hw = 4.2;
         const amp = 2.6;
-        const parts = [];
+        const wantTildes = blend > 0.01;
+        const wantDots = blend < 0.99;
+        const tildeParts = [];
+        const dotParts = [];
 
         function pushTilde(x, y, ux, uy) {
           if (x < -16 || x > w + 16 || y < -16 || y > h + 16) return;
-          // Keep tilde oriented left-to-right visually
-          const tx = ux < 0 ? -ux : ux;
-          const ty = ux < 0 ? -uy : uy;
+          // Rotate 90° relative to track tangent (ux, uy) so each ~ sits perpendicular across the route
+          let tx = -uy;
+          let ty = ux;
+          if (tx < 0 || (tx === 0 && ty < 0)) {
+            tx = -tx;
+            ty = -ty;
+          }
           const nx = -ty;
           const ny = tx;
           const p0x = x - tx * hw;
@@ -1694,7 +1741,7 @@
           const c2y = y + ty * (hw * 0.42) + ny * (amp * 1.65);
           const p1x = x + tx * hw;
           const p1y = y + ty * hw;
-          parts.push(
+          tildeParts.push(
             `M${p0x.toFixed(1)},${p0y.toFixed(1)}C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)}`
           );
         }
@@ -1715,8 +1762,18 @@
           }
           if (totalLen < 2.5) continue;
 
+          if (wantDots) {
+            let segPath = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+            for (let i = 1; i < pts.length; i++) {
+              segPath += `L${pts[i].x.toFixed(1)},${pts[i].y.toFixed(1)}`;
+            }
+            dotParts.push(segPath);
+          }
+
+          if (!wantTildes) continue;
+
           if (totalLen < step) {
-            // Short crossing on zoomed-out map: draw one centred tilde
+            // Short crossing: draw one centred rotated tilde
             const p0 = pts[0];
             const p1 = pts[pts.length - 1];
             const dx = p1.x - p0.x;
@@ -1745,9 +1802,13 @@
           }
         }
 
-        const d = parts.join("");
-        this._halo.setAttribute("d", d);
-        this._wave.setAttribute("d", d);
+        const dotD = dotParts.join("");
+        this._dotHalo.setAttribute("d", dotD);
+        this._dotLine.setAttribute("d", dotD);
+
+        const tildeD = tildeParts.join("");
+        this._halo.setAttribute("d", tildeD);
+        this._wave.setAttribute("d", tildeD);
       },
     });
 
@@ -1896,7 +1957,7 @@
 
           const ferryItems = extractGeoJsonFerries(gj);
           if (ferryItems.length) {
-            ferryLayer = new FerryTildeLayer(ferryItems, { step: 13 }).addTo(map);
+            ferryLayer = new FerryTildeLayer(ferryItems, { step: 10 }).addTo(map);
             if (gj.type === "Feature") {
               // Individual post map: add invisible hit-target polylines for tooltips/popups and bounds
               ferryItems.forEach(function (fr) {

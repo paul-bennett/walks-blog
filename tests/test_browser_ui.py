@@ -100,6 +100,20 @@ def test_walk_post_map_expand_and_elevation(browser, staging_server_url):
         page.keyboard.press("Escape")
         assert page.locator(".walk-map-fullscreen").count() == 0
 
+        # Ferry layer: zoomed in shows rotated tildes; zooming out switches to dotted line
+        ferry_tildes = page.locator(".map-ferry-layer .map-ferry-tildes").first
+        ferry_dotted = page.locator(".map-ferry-layer .map-ferry-dotted").first
+        ferry_tildes.wait_for(state="attached", timeout=8000)
+        assert float(ferry_tildes.evaluate("el => getComputedStyle(el).opacity")) > 0.5
+        # Click zoom-out several times to cross the 22 km viewport threshold
+        zoom_out = page.locator(".leaflet-control-zoom-out").first
+        for _ in range(5):
+            zoom_out.click()
+            page.wait_for_timeout(120)
+        page.wait_for_timeout(300)
+        assert float(ferry_dotted.evaluate("el => el.style.opacity || getComputedStyle(el).opacity")) > 0.5
+        assert float(ferry_tildes.evaluate("el => el.style.opacity || getComputedStyle(el).opacity")) < 0.5
+
         # Elevation profile SVG rendered + height-unit dropdown works
         elev_svg = page.locator('svg[aria-label="Walk elevation profile"]').first
         elev_svg.wait_for(state="visible", timeout=8000)
