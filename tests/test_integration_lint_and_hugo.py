@@ -122,11 +122,13 @@ Suppressed.
     assert "DoBIH near misses" not in res.stdout
     assert "Site lint:" in res.stdout
     assert "errors" in res.stdout and "warnings" in res.stdout and "info" in res.stdout
-    # Verify wrapped Site lint summary lines stay <= 80 chars and continuation lines align under rule column (11 spaces)
+    # Verify Site lint summary prints one rule per line, aligned at column 11
     summary_idx = next(i for i, ln in enumerate(res.stdout.splitlines()) if ln.startswith("Site lint:"))
     summary_lines = res.stdout.splitlines()[summary_idx + 1 :]
-    assert any(ln.startswith(" " * 11) for ln in summary_lines), f"Expected wrapped continuation lines:\n{summary_lines}"
+    assert len(summary_lines) == 20, f"Expected 1 line per triggered rule (20), got {len(summary_lines)}:\n{summary_lines}"
+    assert any(ln.startswith(" " * 11) for ln in summary_lines)
     for ln in summary_lines:
+        assert "," not in ln, f"Expected one rule per line without commas: {ln!r}"
         assert len(ln) <= 80, f"Summary line exceeded 80 chars ({len(ln)}): {ln!r}"
 
     maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))

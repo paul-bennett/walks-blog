@@ -4580,19 +4580,9 @@ def main():
                 if items:
                     prefix = f"  {label:<8} "
                     indent = " " * len(prefix)
-                    line = prefix
                     for idx, r in enumerate(items):
-                        tok = f"{r['rule']} ({r['count']})"
-                        if idx < len(items) - 1:
-                            tok += ","
-                        if line == prefix:
-                            line += tok
-                        elif len(line) + 1 + len(tok) <= 80:
-                            line += " " + tok
-                        else:
-                            print(line)
-                            line = indent + tok
-                    print(line)
+                        lead = prefix if idx == 0 else indent
+                        print(f"{lead}{r['rule']} ({r['count']})")
 
 
 if __name__ == "__main__":
