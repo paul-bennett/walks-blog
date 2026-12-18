@@ -150,3 +150,23 @@ def test_match_gpx_to_hills_hit_nearmiss_and_far():
     assert hits == [1]
     assert [nm["id"] for nm in near_misses] == [2]
     assert "1" in order and "2" in order and "3" not in order
+
+
+def test_nearby_closest_approach_for_long_linear_walks():
+    # Walk A: 20 km south-to-north ending at lat 56.20, lon -5.00 (midpoint ~56.11)
+    seg_a = [[-5.0, 56.02 + i * 0.01] for i in range(19)]
+    # Walk B: 20 km south-to-north starting at lat 56.20, lon -5.00 (midpoint ~56.29 — ~20 km from A's midpoint!)
+    seg_b = [[-5.0, 56.20 + i * 0.01] for i in range(19)]
+    # Walk C: far away (~50 km east)
+    seg_c = [[-4.2, 56.20 + i * 0.01] for i in range(5)]
+
+    pts_a = prebuild.sample_track_points([seg_a], step_m=500.0)
+    pts_b = prebuild.sample_track_points([seg_b], step_m=500.0)
+    pts_c = prebuild.sample_track_points([seg_c], step_m=500.0)
+    bbox = lambda pts: (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
+
+    d_ab = prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_b, bbox(pts_b), max_km=10.0)
+    assert d_ab is not None and d_ab < 0.1, f"Expected touching linear walks to match at ~0 km, got {d_ab}"
+
+    d_ac = prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_c, bbox(pts_c), max_km=10.0)
+    assert d_ac is None
