@@ -2024,8 +2024,6 @@
             let hoverItems = [];
             let activeHits = [];
             let activeKeySig = "";
-            let popupHovered = false;
-            let hideTimer = null;
             let hoverRaf = null;
             let lastMoveEv = null;
 
@@ -2164,85 +2162,54 @@
               return `${header}<ul class="map-hover-list">${rows.join("")}</ul>`;
             };
 
-            const clearHover = function () {
-              if (hideTimer) {
-                clearTimeout(hideTimer);
-                hideTimer = null;
-              }
-              popupHovered = false;
+            const clearHoverHighlight = function () {
               activeHits = [];
               activeKeySig = "";
               hoverHighlightGroup.clearLayers();
-              if (map.hasLayer(hoverPopup)) map.closePopup(hoverPopup);
+              el.style.cursor = "";
             };
 
-            const scheduleHide = function () {
-              if (hideTimer) clearTimeout(hideTimer);
-              hideTimer = setTimeout(function () {
-                if (!popupHovered) clearHover();
-              }, 260);
+            const clearAll = function () {
+              pinnedHits = [];
+              clearHoverHighlight();
+              if (map.hasLayer(hoverPopup)) map.closePopup(hoverPopup);
             };
 
             const wirePopupHover = function () {
               const popEl = hoverPopup.getElement();
               if (!popEl || popEl.dataset.hoverWired) return;
               popEl.dataset.hoverWired = "1";
-              popEl.addEventListener("mouseenter", function () {
-                popupHovered = true;
-                if (hideTimer) {
-                  clearTimeout(hideTimer);
-                  hideTimer = null;
-                }
-              });
-              popEl.addEventListener("mouseleave", function () {
-                popupHovered = false;
-                if (activeHits.length) renderHighlight(activeHits);
-                scheduleHide();
-              });
               popEl.addEventListener("mouseover", function (ev) {
                 const li = ev.target.closest(".map-hover-item[data-hover-key]");
-                if (!li || activeHits.length <= 1) return;
+                if (!li || pinnedHits.length <= 1) return;
                 const k = li.getAttribute("data-hover-key");
-                const match = activeHits.find(function (it) { return it.key === k; });
+                const match = pinnedHits.find(function (it) { return it.key === k; });
                 if (match) renderHighlight([match]);
               });
               popEl.addEventListener("mouseout", function (ev) {
                 const li = ev.target.closest(".map-hover-item[data-hover-key]");
-                if (!li || activeHits.length <= 1) return;
+                if (!li || pinnedHits.length <= 1) return;
                 if (!li.contains(ev.relatedTarget)) {
-                  renderHighlight(activeHits);
+                  renderHighlight(pinnedHits);
                 }
               });
             };
 
-            const showHitsAt = function (hits, latlng, forceMove) {
-              if (hideTimer) {
-                clearTimeout(hideTimer);
-                hideTimer = null;
-              }
-              const sig = hits.map(function (it) { return it.key; }).join("|");
-              const changed = sig !== activeKeySig;
-              activeHits = hits;
-              activeKeySig = sig;
-              if (changed) {
-                renderHighlight(hits);
-                hoverPopup.setContent(formatHoverPopupHtml(hits));
-              }
-              if (changed || forceMove || !map.hasLayer(hoverPopup)) {
-                hoverPopup.setLatLng(latlng).openOn(map);
-                wirePopupHover();
-              }
-            };
+            let pinnedHits = [];
 
-            const processPointer = function (ev, forceMove) {
-              if (popupHovered && !forceMove) return;
+            const processHover = function (ev) {
+              if (pinnedHits.length) return; // Keep clicked track(s) highlighted while popup is open
               const hits = findTracksAtPoint(ev.latlng, ev.containerPoint);
               if (hits.length) {
-                showHitsAt(hits, ev.latlng, forceMove);
-              } else if (!forceMove && activeHits.length) {
-                scheduleHide();
-              } else if (forceMove) {
-                clearHover();
+                const sig = hits.map(function (it) { return it.key; }).join("|");
+                if (sig !== activeKeySig) {
+                  activeHits = hits;
+                  activeKeySig = sig;
+                  renderHighlight(hits);
+                }
+                el.style.cursor = "pointer";
+              } else if (activeHits.length || el.style.cursor) {
+                clearHoverHighlight();
               }
             };
 
@@ -2251,26 +2218,34 @@
               if (hoverRaf) return;
               hoverRaf = window.requestAnimationFrame(function () {
                 hoverRaf = null;
-                if (lastMoveEv) processPointer(lastMoveEv, false);
+                if (lastMoveEv) processHover(lastMoveEv);
               });
             });
             map.on("click", function (ev) {
-              processPointer(ev, true);
+              const hits = findTracksAtPoint(ev.latlng, ev.containerPoint);
+              if (hits.length) {
+                pinnedHits = hits;
+                activeHits = hits;
+                activeKeySig = hits.map(function (it) { return it.key; }).join("|");
+                renderHighlight(hits);
+                hoverPopup.setContent(formatHoverPopupHtml(hits)).setLatLng(ev.latlng).openOn(map);
+                wirePopupHover();
+              } else {
+                clearAll();
+              }
             });
             map.on("mouseout", function () {
-              if (activeHits.length) scheduleHide();
+              if (!pinnedHits.length) clearHoverHighlight();
             });
             map.on("popupclose", function (ev) {
               if (ev.popup === hoverPopup) {
-                popupHovered = false;
-                activeHits = [];
-                activeKeySig = "";
-                hoverHighlightGroup.clearLayers();
+                pinnedHits = [];
+                clearHoverHighlight();
               }
             });
 
             setHoverFeatures = function (fc) {
-              clearHover();
+              clearAll();
               hoverItems = buildHoverItems(fc);
             };
             setHoverFeatures(gj);

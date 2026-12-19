@@ -135,11 +135,16 @@ def test_map_year_filter_pills(browser, staging_server_url):
         pill_2025 = page.locator('.map-filter-pill[data-year="2025"]').first
         pill_2025.wait_for(state="visible", timeout=8000)
 
-        # Hover over the rendered track path on /map/ and verify hover highlight + clickable popup
+        # Hover over the rendered track path on /map/: emboldens track WITHOUT opening popup
         track_path = page.locator(".leaflet-overlay-pane path.leaflet-interactive").first
         track_path.wait_for(state="attached", timeout=8000)
         rect = track_path.evaluate("el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.15 }; }")
         page.mouse.move(rect["x"], rect["y"])
+        page.locator('.leaflet-overlay-pane path[stroke-width="5.5"]').first.wait_for(state="attached", timeout=5000)
+        assert page.locator(".map-track-hover-popup").count() == 0
+
+        # Click the highlighted track: opens the single unified popup with clickable post link(s)
+        page.mouse.click(rect["x"], rect["y"])
         popup = page.locator(".map-track-hover-popup").first
         popup.wait_for(state="visible", timeout=5000)
         assert popup.locator(".map-hover-item a").count() >= 1
