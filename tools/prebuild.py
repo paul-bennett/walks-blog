@@ -88,6 +88,8 @@ DISTANCE_DISCREPANCY_MIN_MI = 0.5              # Min absolute front-matter vs tr
 DISTANCE_DISCREPANCY_MIN_RATIO = 0.2           # Min relative distance difference (20%)
 ASCENT_DISCREPANCY_MIN_M = 150                 # Min absolute front-matter vs track ascent difference (m)
 ASCENT_DISCREPANCY_MIN_RATIO = 0.5             # Min relative ascent difference (50%)
+DURATION_DISCREPANCY_MIN_MIN = 20              # Min absolute front-matter vs track duration difference (min)
+DURATION_DISCREPANCY_MIN_RATIO = 0.25          # Min relative duration difference (25%)
 IMPLAUSIBLE_PACE_MIN_DIST_MI = 0.5             # Min walk distance (mi) before checking implied pace
 IMPLAUSIBLE_PACE_MIN_DURATION_MIN = 15         # Min walk duration (min) before checking implied pace
 IMPLAUSIBLE_PACE_MIN_MPH = 0.5                 # Lower bound for plausible walking pace (mph)
@@ -174,8 +176,10 @@ MAINTENANCE_IGNORE_ALIASES = {
     "invalid-maintenance-ignore": {"invalid-maintenance-ignore", "unknown-ignore"},
     "implausible-walk-stats": {"implausible-walk-stats", "walk-stats", "pace", "duration-mismatch"},
     "ascent-discrepancy": {"ascent-discrepancy", "ascent-discrepancies", "ascent"},
+    "duration-discrepancy": {"duration-discrepancy", "duration-discrepancies"},
     "invalid-ferry-spec": {"invalid-ferry-spec", "ferry-spec", "ferries"},
     "duplicate-permalink": {"duplicate-permalink", "duplicate-slug", "duplicate-url"},
+    "duplicate-tags": {"duplicate-tags", "duplicate-tag", "dup-tags"},
     "unused-bundle-file": {"unused-bundle-file", "unused-bundle-files", "unused-image", "unused-images"},
     "missing-image-alt": {"missing-image-alt", "missing-alt", "image-alt", "alt"},
     "oversized-image": {"oversized-image", "oversized-images", "large-image"},
@@ -2340,6 +2344,8 @@ def main():
                 "ascent_m": ascent_m,
                 "gpx_ascent_m": gpx_data["ascent_m"] if gpx_data else 0,
                 "gpx_distance_km": gpx_data["distance_km"] if gpx_data else 0.0,
+                "gpx_moving_min": int(gpx_data.get("moving_min") or 0) if gpx_data else 0,
+                "gpx_elapsed_min": int(gpx_data.get("elapsed_min") or 0) if gpx_data else 0,
                 "descent_m": gpx_data["descent_m"] if gpx_data else 0,
                 "elevation": pub_gpx_data["elevation"] if (not strip_loc and pub_gpx_data) else None,
                 "elevation_segments": pub_gpx_data["elevation_segments"] if (not strip_loc and pub_gpx_data) else None,
@@ -3986,8 +3992,10 @@ def main():
             "invalid-frontmatter-type": {"severity": "error", "label": "Invalid front-matter type"},
             "invalid-ferry-spec": {"severity": "error", "label": "Invalid ferry spec"},
             "duplicate-permalink": {"severity": "error", "label": "Duplicate permalink"},
+            "duplicate-tags": {"severity": "error", "label": "Duplicate tag"},
             "distance-discrepancy": {"severity": "warning", "label": "Distance discrepancy"},
             "ascent-discrepancy": {"severity": "warning", "label": "Ascent discrepancy"},
+            "duration-discrepancy": {"severity": "warning", "label": "Duration discrepancy"},
             "implausible-walk-stats": {"severity": "warning", "label": "Implausible walk stats"},
             "missing-walk-data": {"severity": "warning", "label": "Missing walk data"},
             "missing-subtitle": {"severity": "warning", "label": "Missing subtitle"},
@@ -4460,12 +4468,26 @@ def main():
 
             # 6. ascent-discrepancy
             if not should_ignore_maintenance(fm_p, "ascent-discrepancy"):
-                fm_asc = fm_p.get("ascent_m")
+                fm_asc_raw = fm_p.get("ascent_m")
+                fm_asc = (
+                    float(fm_asc_raw)
+                    if isinstance(fm_asc_raw, (int, float)) and not isinstance(fm_asc_raw, bool) and fm_asc_raw > 0
+                    else 0.0
+                )
+                if fm_asc == 0.0 and isinstance(fm_p.get("walk_legs"), list):
+                    fm_asc = sum(
+                        float(leg["ascent_m"])
+                        for leg in fm_p["walk_legs"]
+                        if isinstance(leg, dict)
+                        and isinstance(leg.get("ascent_m"), (int, float))
+                        and not isinstance(leg.get("ascent_m"), bool)
+                        and leg["ascent_m"] > 0
+                    )
                 gpx_asc = p.get("gpx_ascent_m") or 0
-                if isinstance(fm_asc, (int, float)) and not isinstance(fm_asc, bool) and fm_asc > 0 and gpx_asc > 0:
-                    diff_a = abs(float(fm_asc) - float(gpx_asc))
-                    if diff_a > ASCENT_DISCREPANCY_MIN_M and diff_a / float(fm_asc) > ASCENT_DISCREPANCY_MIN_RATIO:
-                        src_a = _build_source_context(p["rel_path"], frontmatter_keys=["ascent_m"], search_in_fm_only=True)
+                if fm_asc > 0 and gpx_asc > 0:
+                    diff_a = abs(fm_asc - float(gpx_asc))
+                    if diff_a > ASCENT_DISCREPANCY_MIN_M and diff_a / fm_asc > ASCENT_DISCREPANCY_MIN_RATIO:
+                        src_a = _build_source_context(p["rel_path"], frontmatter_keys=["ascent_m", "walk_legs"], search_in_fm_only=True)
                         _add_lint_diag(
                             p["url"],
                             "ascent-discrepancy",
@@ -4473,6 +4495,84 @@ def main():
                             source=src_a,
                             fix="Verify `ascent_m` is in metres (not feet) or add `maintenance_ignore: [ascent-discrepancy]`",
                         )
+
+            # 6b. duration-discrepancy
+            if not should_ignore_maintenance(fm_p, "duration-discrepancy"):
+                gpx_mv = p.get("gpx_moving_min") or 0
+                gpx_el = p.get("gpx_elapsed_min") or 0
+                if gpx_mv > 0 or gpx_el > 0:
+                    fm_legs = fm_p.get("walk_legs") if isinstance(fm_p.get("walk_legs"), list) else []
+                    fm_mv = duration_to_minutes(fm_p.get("moving_duration"))
+                    if fm_mv == 0 and fm_legs:
+                        fm_mv = sum(duration_to_minutes(leg.get("moving_duration")) for leg in fm_legs if isinstance(leg, dict))
+                    fm_el = duration_to_minutes(fm_p.get("elapsed_duration"))
+                    if fm_el == 0 and fm_legs:
+                        fm_el = sum(duration_to_minutes(leg.get("elapsed_duration")) for leg in fm_legs if isinstance(leg, dict))
+                    fm_dur = duration_to_minutes(fm_p.get("duration"))
+                    if fm_dur == 0 and fm_legs:
+                        fm_dur = sum(duration_to_minutes(leg.get("duration")) for leg in fm_legs if isinstance(leg, dict))
+
+                    if fm_el > 0 and gpx_el > 0:
+                        diff_e = abs(fm_el - gpx_el)
+                        if diff_e > DURATION_DISCREPANCY_MIN_MIN and diff_e / float(fm_el) > DURATION_DISCREPANCY_MIN_RATIO:
+                            src_d = _build_source_context(p["rel_path"], frontmatter_keys=["elapsed_duration", "walk_legs"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "duration-discrepancy",
+                                f"Front matter `elapsed_duration: {minutes_to_duration(fm_el)}` vs track `{minutes_to_duration(gpx_el)}` (diff {diff_e} min)",
+                                source=src_d,
+                                fix="Check `elapsed_duration` against the GPX/FIT track or add `maintenance_ignore: [duration-discrepancy]`",
+                            )
+                    if fm_mv > 0 and gpx_mv > 0:
+                        diff_m = abs(fm_mv - gpx_mv)
+                        if diff_m > DURATION_DISCREPANCY_MIN_MIN and diff_m / float(fm_mv) > DURATION_DISCREPANCY_MIN_RATIO:
+                            src_d = _build_source_context(p["rel_path"], frontmatter_keys=["moving_duration", "walk_legs"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "duration-discrepancy",
+                                f"Front matter `moving_duration: {minutes_to_duration(fm_mv)}` vs track `{minutes_to_duration(gpx_mv)}` (diff {diff_m} min)",
+                                source=src_d,
+                                fix="Check `moving_duration` against the GPX/FIT track or add `maintenance_ignore: [duration-discrepancy]`",
+                            )
+                    elif fm_dur > 0 and fm_el == 0 and fm_mv == 0:
+                        targets = [t for t in (gpx_el, gpx_mv) if t > 0]
+                        best_t = min(targets, key=lambda t: abs(fm_dur - t))
+                        diff_d = abs(fm_dur - best_t)
+                        if diff_d > DURATION_DISCREPANCY_MIN_MIN and diff_d / float(fm_dur) > DURATION_DISCREPANCY_MIN_RATIO:
+                            src_d = _build_source_context(p["rel_path"], frontmatter_keys=["duration", "walk_legs"], search_in_fm_only=True)
+                            _add_lint_diag(
+                                p["url"],
+                                "duration-discrepancy",
+                                f"Front matter `duration: {minutes_to_duration(fm_dur)}` vs track `{minutes_to_duration(best_t)}` (diff {diff_d} min)",
+                                source=src_d,
+                                fix="Check `duration` against the GPX/FIT track or add `maintenance_ignore: [duration-discrepancy]`",
+                            )
+
+            # 6c. duplicate-tags
+            if not should_ignore_maintenance(fm_p, "duplicate-tags") and isinstance(fm_p.get("tags"), list):
+                seen_tags: Dict[str, str] = {}
+                dup_tags: List[str] = []
+                for raw_t in fm_p["tags"]:
+                    if raw_t is None:
+                        continue
+                    t_str = str(raw_t).strip()
+                    if not t_str:
+                        continue
+                    t_key = slugify(t_str)
+                    if t_key in seen_tags:
+                        dup_tags.append(t_str)
+                    else:
+                        seen_tags[t_key] = t_str
+                if dup_tags:
+                    src_t = _build_source_context(p["rel_path"], frontmatter_keys=["tags"], search_in_fm_only=True)
+                    dup_list = ", ".join(f"`{t}`" for t in dup_tags)
+                    _add_lint_diag(
+                        p["url"],
+                        "duplicate-tags",
+                        f"Duplicate tag(s) in `tags`: {dup_list}",
+                        source=src_t,
+                        fix="Remove duplicate entries from `tags` (tags are matched case-/slug-insensitively)",
+                    )
 
             # 7. missing-image-alt (empty OR filename-only alt text)
             if not should_ignore_maintenance(fm_p, "missing-image-alt"):

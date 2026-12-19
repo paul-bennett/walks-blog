@@ -75,9 +75,9 @@ Just notes.
     p_media = site / "content" / "posts" / "2026" / "05" / "03" / "lint-media-test"
     p_media.mkdir(parents=True)
     pts = [
-        (56.9000 + i * 0.001, -5.2000, 10.0 + i * 10.0, f"2026-05-03T09:{i:02d}:00Z")
-        for i in range(20)
-    ]  # ~2.1 km (~1.3 mi), ~190m ascent
+        (56.9000 + i * 0.00033, -5.2000, 10.0 + i * 3.2, f"2026-05-03T09:{i:02d}:00Z")
+        for i in range(60)
+    ]  # ~2.2 km (~1.35 mi), ~190m ascent, 59 min moving/elapsed -> triggers distance, ascent, and duration discrepancies
     (p_media / "track.gpx").write_text(make_gpx([pts]), encoding="utf-8")
     (p_media / "extra.fit").write_bytes(b"\x0e\x10\x00\x00")
     (p_media / "empty-alt.jpg").write_bytes(b"x" * 100)
@@ -90,6 +90,7 @@ title: "Lint Media Test"
 subtitle: "Media, ascent, distance, pace"
 date: 2026-05-03
 categories: ["Walks"]
+tags: ["Coast", "Munros", "coast"]
 distance_mi: 5.0
 ascent_m: 2500
 duration: "0:20"
@@ -125,7 +126,7 @@ Suppressed.
     # Verify Site lint summary prints one rule per line, aligned at column 11
     summary_idx = next(i for i, ln in enumerate(res.stdout.splitlines()) if ln.startswith("Site lint:"))
     summary_lines = res.stdout.splitlines()[summary_idx + 1 :]
-    assert len(summary_lines) == 20, f"Expected 1 line per triggered rule (20), got {len(summary_lines)}:\n{summary_lines}"
+    assert len(summary_lines) == 22, f"Expected 1 line per triggered rule (22), got {len(summary_lines)}:\n{summary_lines}"
     assert any(ln.startswith(" " * 11) for ln in summary_lines)
     for ln in summary_lines:
         assert "," not in ln, f"Expected one rule per line without commas: {ln!r}"
@@ -140,17 +141,19 @@ Suppressed.
             for d in row.get("diags") or []:
                 by_rule.setdefault(d["rule"], []).append((p["file"], row["n"], d["message"]))
 
-    expected_all_20 = {
+    expected_all_22 = {
         "unknown-frontmatter-key",
         "invalid-frontmatter-type",
         "invalid-maintenance-ignore",
         "duplicate-permalink",
+        "duplicate-tags",
         "broken-links",
         "unknown-category",
         "uncategorised",
         "invalid-ferry-spec",
         "distance-discrepancy",
         "ascent-discrepancy",
+        "duration-discrepancy",
         "implausible-walk-stats",
         "missing-walk-data",
         "missing-subtitle",
@@ -162,8 +165,8 @@ Suppressed.
         "missing-image-alt",
         "oversized-image",
     }
-    missing = expected_all_20 - set(by_rule.keys())
-    assert not missing, f"Expected all 20 lint rules to trigger; missing: {missing}"
+    missing = expected_all_22 - set(by_rule.keys())
+    assert not missing, f"Expected all 22 lint rules to trigger; missing: {missing}"
 
     # Duplicate permalink must be reported on BOTH distinct files
     dup_files = sorted(fp for fp, _, _ in by_rule["duplicate-permalink"])
