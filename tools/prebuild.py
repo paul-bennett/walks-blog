@@ -45,7 +45,7 @@ KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
 
 # Track cache schema version (bump whenever cached route/hill results change)
-ROUTE_CACHE_VERSION = 6
+ROUTE_CACHE_VERSION = 7
 
 # Track simplification, segmentation & elevation profiles
 SIMPLIFY_DP_EPS_DEG = 0.00015                  # Douglas-Peucker tolerance in degrees (~15 m)
@@ -62,6 +62,8 @@ STUB_MIN_POINTS = 5                            # Minimum trackpoints before a st
 STUB_MIN_DIST_M = 20.0                         # Minimum length (m) before a stray segment is discarded as a stub
 GAP_WINDING_FACTOR = 1.2                       # Multiplier estimating trail length from straight-line gap distance
 GAP_FM_DIST_TRUST_RATIO = 0.8                  # Use front-matter distance for single gap if > recorded + 80% of gap
+TRACK_MOVING_MIN_SPEED_MPS = 0.35              # Min speed (m/s, ~0.8 mph) to count an interval as moving time
+TRACK_MOVING_MAX_DT_S = 120.0                  # Max inter-point gap (s) counted as moving time (longer = pause)
 
 # DoBIH hill summit matching & near misses
 HILL_MATCH_RADIUS_M = 25.0                     # Max horizontal distance (m) from summit for automatic bag
@@ -133,6 +135,13 @@ def duration_to_minutes(dur: Optional[str]) -> int:
         return 0
     m = re.fullmatch(r"(\d+):(\d\d)", str(dur).strip())
     return int(m.group(1)) * 60 + int(m.group(2)) if m else 0
+
+
+def minutes_to_duration(total_minutes: int) -> str:
+    if total_minutes <= 0:
+        return ""
+    hours, mins = divmod(int(total_minutes), 60)
+    return f"{hours}:{mins:02d}"
 
 
 def format_duration_human(total_minutes: int) -> str:
@@ -299,7 +308,19 @@ def _summarize_track_points(
     max_profile_pts: int = ELEVATION_PROFILE_MAX_POINTS,
 ) -> Dict:
     if not pts:
-        return {"points": [], "coords": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
+        return {
+            "points": [],
+            "coords": [],
+            "distance_km": 0.0,
+            "ascent_m": 0,
+            "descent_m": 0,
+            "elevation": [],
+            "moving_min": 0,
+            "elapsed_min": 0,
+            "moving_s": 0.0,
+            "first_ts_s": None,
+            "last_ts_s": None,
+        }
 
     dist_m = 0.0
     ascent = 0.0
@@ -307,11 +328,17 @@ def _summarize_track_points(
     profile = []
     step = max(1, len(pts) // max(ELEVATION_PROFILE_MIN_POINTS, max_profile_pts))
     last_ele = pts[0][2]
+    first_ts_s: Optional[float] = None
+    last_ts_s: Optional[float] = None
+    prev_ts_s: Optional[float] = None
+    moving_s = 0.0
     for i, pt in enumerate(pts):
         lat, lon, ele, _ts = pt[0], pt[1], pt[2], pt[3]
         temp_c = pt[4] if len(pt) > 4 else None
+        step_dist_m = 0.0
         if i > 0:
-            dist_m += haversine_m(pts[i - 1][0], pts[i - 1][1], lat, lon)
+            step_dist_m = haversine_m(pts[i - 1][0], pts[i - 1][1], lat, lon)
+            dist_m += step_dist_m
             if ele is not None and last_ele is not None:
                 diff = ele - last_ele
                 if abs(diff) >= ELEVATION_DEADBAND_M:
@@ -322,21 +349,36 @@ def _summarize_track_points(
                     last_ele = ele
             elif ele is not None:
                 last_ele = ele
+        ts_s: Optional[float] = None
+        if _ts:
+            try:
+                ts_s = datetime.fromisoformat(str(_ts).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                ts_s = None
+        if ts_s is not None:
+            if first_ts_s is None:
+                first_ts_s = ts_s
+            last_ts_s = ts_s
+            if prev_ts_s is not None:
+                dt = ts_s - prev_ts_s
+                if 0 < dt <= TRACK_MOVING_MAX_DT_S and (step_dist_m / dt) >= TRACK_MOVING_MIN_SPEED_MPS:
+                    moving_s += dt
+            prev_ts_s = ts_s
         if i % step == 0 or i == len(pts) - 1:
             if ele is not None:
                 entry = [round((dist_offset_m + dist_m) / 1000.0, 2), round(ele, 1), round(lat, 5), round(lon, 5)]
-                epoch_s = None
-                if _ts:
-                    try:
-                        epoch_s = int(datetime.fromisoformat(_ts.replace("Z", "+00:00")).timestamp())
-                    except ValueError:
-                        epoch_s = None
+                epoch_s = int(ts_s) if ts_s is not None else None
                 if temp_c is not None:
                     entry.append(epoch_s)
                     entry.append(round(float(temp_c), 1))
                 elif epoch_s is not None:
                     entry.append(epoch_s)
                 profile.append(entry)
+
+    elapsed_s = max(0.0, last_ts_s - first_ts_s) if (first_ts_s is not None and last_ts_s is not None) else 0.0
+    moving_s = min(moving_s, elapsed_s)
+    elapsed_min = max(1, int(round(elapsed_s / 60.0))) if elapsed_s > 0 else 0
+    moving_min = min(elapsed_min, max(1, int(round(moving_s / 60.0)))) if moving_s > 0 else 0
 
     coords = simplify_dp([(pt[1], pt[0]) for pt in pts])
     return {
@@ -346,6 +388,11 @@ def _summarize_track_points(
         "ascent_m": int(round(ascent)),
         "descent_m": int(round(descent)),
         "elevation": profile,
+        "moving_min": moving_min,
+        "elapsed_min": elapsed_min,
+        "moving_s": moving_s,
+        "first_ts_s": first_ts_s,
+        "last_ts_s": last_ts_s,
     }
 
 
@@ -887,6 +934,8 @@ def _summarize_track_segments(segments: List[List[Tuple]], fm_dist_km: float = 0
             "elevation": [],
             "elevation_segments": None,
             "elevation_gaps": [],
+            "moving_min": 0,
+            "elapsed_min": 0,
         }
     if len(valid) == 1:
         s = _summarize_track_points(valid[0])
@@ -906,6 +955,9 @@ def _summarize_track_segments(segments: List[List[Tuple]], fm_dist_km: float = 0
     total_dist_m = 0.0
     total_ascent = 0
     total_descent = 0
+    total_moving_s = 0.0
+    first_ts_s: Optional[float] = None
+    last_ts_s: Optional[float] = None
     per_seg_pts = max(ELEVATION_PROFILE_MULTI_SEG_MIN_POINTS, ELEVATION_PROFILE_MULTI_SEG_TOTAL_POINTS // len(valid))
 
     for idx, seg in enumerate(valid):
@@ -920,12 +972,22 @@ def _summarize_track_segments(segments: List[List[Tuple]], fm_dist_km: float = 0
         total_dist_m += s["distance_km"] * 1000.0
         total_ascent += s["ascent_m"]
         total_descent += s["descent_m"]
+        total_moving_s += float(s.get("moving_s") or 0.0)
+        if s.get("first_ts_s") is not None:
+            first_ts_s = s["first_ts_s"] if first_ts_s is None else min(first_ts_s, s["first_ts_s"])
+        if s.get("last_ts_s") is not None:
+            last_ts_s = s["last_ts_s"] if last_ts_s is None else max(last_ts_s, s["last_ts_s"])
         seg_elev = s["elevation"]
         # Ensure single-point segments still have 2 points so the elevation chart renders their endpoint
         if len(seg_elev) == 1:
             seg_elev = [seg_elev[0], list(seg_elev[0])]
         elev_segments.append(seg_elev)
         flat_elev.extend(seg_elev)
+
+    elapsed_s = max(0.0, last_ts_s - first_ts_s) if (first_ts_s is not None and last_ts_s is not None) else 0.0
+    total_moving_s = min(total_moving_s, elapsed_s)
+    elapsed_min = max(1, int(round(elapsed_s / 60.0))) if elapsed_s > 0 else 0
+    moving_min = min(elapsed_min, max(1, int(round(total_moving_s / 60.0)))) if total_moving_s > 0 else 0
 
     recorded_km = total_dist_m / 1000.0
     elev_gaps: List[float] = []
@@ -946,6 +1008,8 @@ def _summarize_track_segments(segments: List[List[Tuple]], fm_dist_km: float = 0
         "elevation": flat_elev,
         "elevation_segments": elev_segments,
         "elevation_gaps": elev_gaps,
+        "moving_min": moving_min,
+        "elapsed_min": elapsed_min,
     }
 
 
@@ -1757,6 +1821,8 @@ def main():
                                 "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
                                 "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
                                 "descent_m": int(cached_meta.get("raw_descent_m") or 0),
+                                "moving_min": int(cached_meta.get("raw_moving_min") or 0),
+                                "elapsed_min": int(cached_meta.get("raw_elapsed_min") or 0),
                             }
                             pub_gpx_data = {
                                 "coords": [],
@@ -1786,6 +1852,8 @@ def main():
                                         "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
                                         "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
                                         "descent_m": int(cached_meta.get("raw_descent_m") or 0),
+                                        "moving_min": int(cached_meta.get("raw_moving_min") or 0),
+                                        "elapsed_min": int(cached_meta.get("raw_elapsed_min") or 0),
                                     }
                                     pub_gpx_data = {
                                         "coords": c_segs[0] if len(c_segs) == 1 else [c for cs in c_segs for c in cs],
@@ -1930,6 +1998,8 @@ def main():
                         "raw_distance_km": gpx_data["distance_km"],
                         "raw_ascent_m": gpx_data["ascent_m"],
                         "raw_descent_m": gpx_data["descent_m"],
+                        "raw_moving_min": int(gpx_data.get("moving_min") or 0),
+                        "raw_elapsed_min": int(gpx_data.get("elapsed_min") or 0),
                         "matched_hills": matched_hills,
                         "hill_order": hill_order,
                         "near_misses": raw_nears,
@@ -1989,6 +2059,17 @@ def main():
                     )
             if ascent_m == 0 and gpx_data["ascent_m"] > 0:
                 ascent_m = gpx_data["ascent_m"]
+            has_fm_duration = bool(str(fm.get("duration") or "").strip()) or (
+                bool(walk_legs)
+                and all(bool(str(leg.get("duration") or "").strip()) for leg in walk_legs if isinstance(leg, dict))
+            )
+            if not has_fm_duration:
+                if moving_min == 0 and int(gpx_data.get("moving_min") or 0) > 0:
+                    moving_min = int(gpx_data["moving_min"])
+                if elapsed_min == 0 and int(gpx_data.get("elapsed_min") or 0) > 0:
+                    elapsed_min = int(gpx_data["elapsed_min"])
+                if dur_min == 0:
+                    dur_min = elapsed_min or moving_min
         elif (ferry_specs or ferry_files) and not strip_loc:
             _, post_ferries, _, _ = _extract_ferries_from_segments([], ferry_specs, ferry_files, [])
 
@@ -2178,7 +2259,7 @@ def main():
             )
         in_walks_tree = any(slugify(c) in walks_tree_slugs for c in post_cats)
         if in_walks_tree and not unpublished and not should_ignore_maintenance(fm, "missing-walk-data"):
-            # Checked against front matter only (values derived from GPX/FIT don't count).
+            # Front matter or values automatically derived from the post's GPX/FIT track(s) satisfy the check.
             legs = [leg for leg in walk_legs if isinstance(leg, dict)]
 
             def _has(src: Dict, key: str) -> bool:
@@ -2191,13 +2272,13 @@ def main():
                 return bool(legs) and all(any(_has(leg, k) for k in keys) for leg in legs)
 
             missing: List[str] = []
-            if not _has_any(("distance_mi", "distance_km")):
+            if not _has_any(("distance_mi", "distance_km")) and d_mi <= 0:
                 missing.append("distance")
-            if not _has_any(("ascent_m",)):
+            if not _has_any(("ascent_m",)) and ascent_m <= 0:
                 missing.append("ascent")
             if not _has_any(("duration",)):
-                has_moving = _has_any(("moving_duration",))
-                has_elapsed = _has_any(("elapsed_duration",))
+                has_moving = _has_any(("moving_duration",)) or moving_min > 0
+                has_elapsed = _has_any(("elapsed_duration",)) or elapsed_min > 0
                 if not has_moving and not has_elapsed:
                     missing.append("duration")
                 elif not has_moving:
@@ -2267,7 +2348,7 @@ def main():
                 "track_gaps": track_gaps if not strip_loc else [],
                 "ferries": post_ferries if not strip_loc else [],
                 "duration_min": dur_min,
-                "duration": fm.get("duration") or "",
+                "duration": fm.get("duration") or minutes_to_duration(dur_min),
                 "moving_duration_min": moving_min,
                 "elapsed_duration_min": elapsed_min,
                 "subtitle": fm.get("subtitle") or "",
@@ -2451,6 +2532,11 @@ def main():
                 "photo_count": len(p["photos"]),
                 "place_count": len(place_markers),
                 "hill_count": len(hill_markers),
+                **({"distance_mi": round(p["distance_mi"], 1)} if p["distance_mi"] > 0 else {}),
+                **({"distance_km": round(p["distance_km"], 1)} if p["distance_km"] > 0 else {}),
+                **({"ascent_m": p["ascent_m"]} if p["ascent_m"] > 0 else {}),
+                **({"moving_duration": minutes_to_duration(p["moving_duration_min"])} if p["moving_duration_min"] > 0 else {}),
+                **({"elapsed_duration": minutes_to_duration(p["elapsed_duration_min"])} if p["elapsed_duration_min"] > 0 else {}),
                 **({"ferry_count": len(p["ferries"])} if has_ferries else {}),
                 **({"track_gap_note": gap_note} if gap_note else {}),
             }

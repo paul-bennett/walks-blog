@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import exif_gps
-from conftest import create_rich_site, make_gpx, make_jpeg_with_gps, run_prebuild
+from conftest import create_rich_site, make_gpx, make_jpeg_with_gps, run_hugo, run_prebuild
 
 
 def test_all_20_site_lint_rules_and_suppression(tmp_path: Path):
@@ -297,3 +297,63 @@ def test_rendered_html_features(built_sites):
     sidebar_html = (staging_out / "sidebar.html").read_text(encoding="utf-8")
     for heading in ("Tools", "Page lists", "Temporary"):
         assert f">{heading}</h4>" in sidebar_html
+
+
+def test_derived_walk_stats_suppress_missing_walk_data_and_render(tmp_path: Path):
+    site = create_rich_site(tmp_path)
+    p_dir = site / "content" / "posts" / "2026" / "06" / "15" / "track-only-walk"
+    p_dir.mkdir(parents=True)
+    pts_xml = []
+    for i in range(11):
+        lat = 56.7500 + i * 0.0010  # ~111m per minute
+        pts_xml.append(
+            f'<trkpt lat="{lat:.5f}" lon="-5.2000"><ele>{100 + i * 15}</ele><time>2026-06-15T09:{i:02d}:00Z</time></trkpt>'
+        )
+    # 5-min stationary break
+    top_lat = 56.7500 + 10 * 0.0010
+    for i in range(11, 16):
+        pts_xml.append(
+            f'<trkpt lat="{top_lat:.5f}" lon="-5.2000"><ele>250</ele><time>2026-06-15T09:{i:02d}:00Z</time></trkpt>'
+        )
+    (p_dir / "route.gpx").write_text(
+        '<?xml version="1.0"?><gpx version="1.1"><trk><trkseg>' + "".join(pts_xml) + "</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    (p_dir / "index.md").write_text(
+        """---
+title: "Track Only Walk"
+slug: "track-only-walk"
+subtitle: "Stats derived automatically from GPX"
+date: 2026-06-15T09:00:00Z
+categories: ["Walks"]
+---
+
+All stats should be derived from the GPX track without triggering missing-walk-data.
+""",
+        encoding="utf-8",
+    )
+
+    # First run (rebuilt) + second run (cached) must both suppress missing-walk-data and populate routes.json
+    for _ in range(2):
+        res = run_prebuild(site, "--staging")
+        assert res.returncode == 0, res.stderr
+        maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+        mwd_urls = {x["url"] for x in maint.get("missing_walk_data_posts") or []}
+        assert "/2026/06/15/track-only-walk/" not in mwd_urls
+
+        routes = json.loads((site / "data" / "generated" / "routes.json").read_text(encoding="utf-8"))
+        rt = routes["/2026/06/15/track-only-walk/"]
+        assert rt["distance_mi"] > 0.5
+        assert rt["ascent_m"] == 150
+        assert rt["moving_duration"] == "0:10"
+        assert rt["elapsed_duration"] == "0:15"
+
+    # Build with Hugo and confirm walk summary renders derived stats
+    out = tmp_path / "public"
+    hres = run_hugo(site, out)
+    assert hres.returncode == 0, hres.stderr
+    html = (out / "2026" / "06" / "15" / "track-only-walk" / "index.html").read_text(encoding="utf-8")
+    assert "Distance:" in html
+    assert "150 m" in html
+    assert "Moving time:" in html and "0:10" in html
+    assert "Elapsed time:" in html and "0:15" in html

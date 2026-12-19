@@ -321,7 +321,7 @@ elapsed_duration: "5:20"
 
 ### `missing-walk-data`
 - **Severity:** `warning`
-- **What it checks:** For posts in any category under `Walks` in `data/taxonomy_tree.yaml`, checks that front matter provides:
+- **What it checks:** For posts in any category under `Walks` in `data/taxonomy_tree.yaml`, checks that front matter (or values automatically derived from the post's GPX/FIT track) provides:
   - Distance (`distance_mi` or `distance_km`)
   - Ascent (`ascent_m`)
   - Duration (`duration`, or both `moving_duration` and `elapsed_duration`)

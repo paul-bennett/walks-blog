@@ -1,30 +1,50 @@
-{{/* Renders the walk summary box from page front matter (or a specific leg dict). */}}
+{{/* Renders the walk summary box from page front matter (or a specific leg dict), falling back to GPX/FIT-derived stats when omitted on single-leg posts. */}}
 {{ $page := .page }}
 {{ $leg := .leg }}
-{{ $hasData := or $leg.distance_mi $leg.distance_km $leg.ascent_m $leg.duration $leg.moving_duration $leg.elapsed_duration $leg.subtitle }}
+{{ $rt := dict }}
+{{ if not .hideNav }}
+  {{ $rt = index (hugo.Data.generated.routes | default dict) $page.RelPermalink | default dict }}
+{{ end }}
+{{ $distMi := $leg.distance_mi }}
+{{ $distKm := $leg.distance_km }}
+{{ if and (not $distMi) (not $distKm) }}
+  {{ $distMi = $rt.distance_mi }}
+{{ end }}
+{{ $ascentM := $leg.ascent_m }}
+{{ if not $ascentM }}
+  {{ $ascentM = $rt.ascent_m }}
+{{ end }}
+{{ $duration := $leg.duration }}
+{{ $moving := $leg.moving_duration }}
+{{ $elapsed := $leg.elapsed_duration }}
+{{ if not $duration }}
+  {{ if not $moving }}{{ $moving = $rt.moving_duration }}{{ end }}
+  {{ if not $elapsed }}{{ $elapsed = $rt.elapsed_duration }}{{ end }}
+{{ end }}
+{{ $hasData := or $distMi $distKm $ascentM $duration $moving $elapsed $leg.subtitle }}
 {{ if $hasData }}
 <div class="walk-summary">
   {{ with $leg.subtitle }}<p class="walk-summary-subtitle">{{ . }}</p>{{ end }}
   <div class="walk-stats-grid">
-    {{ if $leg.distance_mi }}
-      {{ $km := mul (float $leg.distance_mi) 1.609344 }}
-      <div><span class="walk-stat-label">Distance:</span><strong>{{ partial "num.html" $leg.distance_mi }} mi</strong> ({{ lang.FormatNumber 1 $km }} km){{ if $leg.approximate }} <em>(approx.)</em>{{ end }}</div>
-    {{ else if $leg.distance_km }}
-      {{ $mi := div (float $leg.distance_km) 1.609344 }}
-      <div><span class="walk-stat-label">Distance:</span><strong>{{ lang.FormatNumber 1 $mi }} mi</strong> ({{ partial "num.html" $leg.distance_km }} km)</div>
+    {{ if $distMi }}
+      {{ $km := mul (float $distMi) 1.609344 }}
+      <div><span class="walk-stat-label">Distance:</span><strong>{{ partial "num.html" $distMi }} mi</strong> ({{ lang.FormatNumber 1 $km }} km){{ if $leg.approximate }} <em>(approx.)</em>{{ end }}</div>
+    {{ else if $distKm }}
+      {{ $mi := div (float $distKm) 1.609344 }}
+      <div><span class="walk-stat-label">Distance:</span><strong>{{ lang.FormatNumber 1 $mi }} mi</strong> ({{ partial "num.html" $distKm }} km)</div>
     {{ end }}
-    {{ if $leg.ascent_m }}
-      {{ $ft := mul (float $leg.ascent_m) 3.28084 }}
-      <div><span class="walk-stat-label">Ascent:</span><strong>{{ partial "num.html" $leg.ascent_m }} m</strong> ({{ lang.FormatNumber 0 $ft }} ft)</div>
+    {{ if $ascentM }}
+      {{ $ft := mul (float $ascentM) 3.28084 }}
+      <div><span class="walk-stat-label">Ascent:</span><strong>{{ partial "num.html" $ascentM }} m</strong> ({{ lang.FormatNumber 0 $ft }} ft)</div>
     {{ end }}
-    {{ with $leg.moving_duration }}
+    {{ with $moving }}
       <div><span class="walk-stat-label">Moving time:</span><strong>{{ . }}</strong></div>
     {{ end }}
-    {{ with $leg.elapsed_duration }}
+    {{ with $elapsed }}
       <div><span class="walk-stat-label">Elapsed time:</span><strong>{{ . }}</strong></div>
     {{ end }}
-    {{ if and $leg.duration (not $leg.elapsed_duration) }}
-      <div><span class="walk-stat-label">Duration:</span><strong>{{ $leg.duration }}</strong></div>
+    {{ if and $duration (not $elapsed) }}
+      <div><span class="walk-stat-label">Duration:</span><strong>{{ $duration }}</strong></div>
     {{ end }}
   </div>
   {{ if not .hideNav }}
