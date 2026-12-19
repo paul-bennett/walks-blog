@@ -4643,6 +4643,25 @@ def main():
                         col = (d["hl"][0] + 1) if d.get("hl") else 1
                         print(f"{lp['file']}:{row['n']}:{col}: {d['severity']}[{d['rule']}]: {d['message']}")
 
+        lint_by_url: Dict[str, Dict] = {}
+        for lp in lint_posts:
+            u = lp.get("url")
+            if not u:
+                continue
+            if u not in lint_by_url:
+                lint_by_url[u] = {
+                    "total": lp["total"],
+                    "errors": lp["errors"],
+                    "warnings": lp["warnings"],
+                    "infos": lp["infos"],
+                    "file": lp["file"],
+                }
+            else:
+                lint_by_url[u]["total"] += lp["total"]
+                lint_by_url[u]["errors"] += lp["errors"]
+                lint_by_url[u]["warnings"] += lp["warnings"]
+                lint_by_url[u]["infos"] += lp["infos"]
+
         (gen_data / "maintenance.json").write_text(
             json.dumps(
                 {
@@ -4661,6 +4680,7 @@ def main():
                     "broken_links": broken_links,
                     "lint_summary": lint_summary,
                     "lint_posts": lint_posts,
+                    "lint_by_url": lint_by_url,
                 },
                 indent=2,
                 ensure_ascii=False,

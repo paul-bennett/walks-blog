@@ -192,6 +192,17 @@ def test_site_lint_modal_inspector_and_stepping(browser, staging_server_url):
         # Press Escape to close modal cleanly
         page.keyboard.press("Escape")
         assert not modal.is_visible()
+
+        # Clicking a staging post's top-right lint badge deep-links to /maintenance/lint/?post=... and opens its modal
+        page.goto(f"{staging_server_url}/", wait_until="load")
+        badge = page.locator(".post-lint-badge").first
+        badge.wait_for(state="visible", timeout=5000)
+        badge.click()
+        page.wait_for_url("**/maintenance/lint/?post=*", timeout=5000)
+        deep_modal = page.locator(".lint-modal.open, .lint-modal-backdrop.open, [role='dialog']").first
+        deep_modal.wait_for(state="visible", timeout=5000)
+        page.keyboard.press("Escape")
+        assert not deep_modal.is_visible()
         assert page_errors == []
     finally:
         ctx.close()

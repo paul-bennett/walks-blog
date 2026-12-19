@@ -486,6 +486,21 @@
 
     applyFilters();
     window.WalksMaintenance.openLintInspector = openLintInspector;
+
+    const initPost = params.get("post");
+    if (initPost) {
+      const targetIdx = lintPosts.findIndex(function (p) {
+        return p.file === initPost || p.url === initPost;
+      });
+      if (targetIdx >= 0) {
+        const targetRow = tbody.querySelector('tr[data-lint-idx="' + targetIdx + '"]');
+        if (targetRow) {
+          targetRow.classList.add("lint-row-highlight");
+          targetRow.scrollIntoView({ block: "center" });
+        }
+        openLintInspector(targetIdx);
+      }
+    }
   }
 
   document.addEventListener("DOMContentLoaded", initSiteLint);
