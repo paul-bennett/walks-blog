@@ -179,3 +179,33 @@ def test_nearby_closest_approach_for_long_linear_walks():
 
     d_ac = prebuild.min_points_distance_km(pts_a, bbox(pts_a), pts_c, bbox(pts_c), max_km=5.0)
     assert d_ac is None
+
+
+def test_derive_moving_and_elapsed_time_from_gpx(tmp_path: Path):
+    assert prebuild.minutes_to_duration(0) == ""
+    assert prebuild.minutes_to_duration(65) == "1:05"
+    assert prebuild.minutes_to_duration(180) == "3:00"
+
+    # 10 min walking (~80m/min), 10 min stationary break, 10 min walking -> elapsed 30m, moving 20m
+    gpx = tmp_path / "walk.gpx"
+    pts_xml = []
+    for i in range(11):
+        lat = 56.8000 + i * 0.00072  # ~80m per minute (~1.33 m/s)
+        pts_xml.append(f'<trkpt lat="{lat:.5f}" lon="-5.1000"><ele>{100 + i * 10}</ele><time>2025-05-01T10:{i:02d}:00Z</time></trkpt>')
+    # Stationary for 10 minutes at same spot (1-min intervals, 0 m moved)
+    end_lat = 56.8000 + 10 * 0.00072
+    for i in range(11, 21):
+        pts_xml.append(f'<trkpt lat="{end_lat:.5f}" lon="-5.1000"><ele>200</ele><time>2025-05-01T10:{i:02d}:00Z</time></trkpt>')
+    # Walk another 10 minutes
+    for j in range(1, 11):
+        lat = end_lat + j * 0.00072
+        pts_xml.append(f'<trkpt lat="{lat:.5f}" lon="-5.1000"><ele>{200 + j * 10}</ele><time>2025-05-01T10:{20 + j:02d}:00Z</time></trkpt>')
+    gpx.write_text(
+        '<?xml version="1.0"?><gpx version="1.1"><trk><trkseg>' + "".join(pts_xml) + "</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    res = prebuild.parse_gpx(gpx)
+    assert res["elapsed_min"] == 30
+    assert res["moving_min"] == 20
+    assert res["ascent_m"] == 200
+    assert res["distance_km"] > 1.4
