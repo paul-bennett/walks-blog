@@ -7,8 +7,6 @@
   {{ $lintPosts := $m.lint_posts | default slice }}
   {{ $lintSummary := $m.lint_summary | default dict }}
   {{ $lintErrors := $lintSummary.errors | default 0 }}
-  {{ $igCount := 0 }}
-  {{ with index site.Taxonomies.tags "imported-from-instagram" }}{{ $igCount = len .Pages }}{{ end }}
   {{ $sl := hugo.Data.generated.strip_location | default dict }}
   {{ $strippedCount := len ($sl.details | default slice) }}
   {{ $trackWarnCount := len (where ($sl.tracks | default slice) "action" "warn") }}
@@ -66,10 +64,6 @@
           {{ if gt $locWarnCount 0 }}
             <span class="badge badge-warn" title="Photos or tracks within warning distance of an exclusion zone">{{ $locWarnCount }}</span>
           {{ end }}
-        </li>
-        <li>
-          <a href="{{ "/tags/imported-from-instagram/" | relURL }}">Imported From Instagram</a>
-          <span class="tree-count">({{ partial "num.html" $igCount }})</span>
         </li>
       </ul>
     </div>
