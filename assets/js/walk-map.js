@@ -1959,7 +1959,9 @@
             const datePart = p.date ? ` <span style="color:#666;">(${escapeHtml(p.date)})</span>` : "";
             return `<strong>~ ${href ? `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>` : escapeHtml(label)}</strong>${datePart}${routePart}`;
           };
+          const isMultiTrackMap = gj.type === "FeatureCollection" && Array.isArray(gj.features);
           const bindFeaturePopup = function (feature, lyr) {
+            if (isMultiTrackMap) return; // Handled by unified multi-track hover & click controller
             const p = feature.properties || {};
             if (p.kind === "ferry") {
               lyr.bindPopup(formatFerryPopup(p));
@@ -2006,6 +2008,272 @@
                 if (fr.bounds && fr.bounds.isValid()) allBounds.extend(fr.bounds);
               });
             }
+          }
+
+          // Multi-track hover highlight & multi-track popup controller (e.g. /map/ and trail/category maps)
+          let setHoverFeatures = null;
+          if (isMultiTrackMap) {
+            const hoverHighlightGroup = L.featureGroup().addTo(map);
+            const hoverPopup = L.popup({
+              closeButton: true,
+              autoPan: false,
+              offset: [0, -6],
+              className: "map-track-hover-popup",
+              maxWidth: 300,
+            });
+            let hoverItems = [];
+            let activeHits = [];
+            let activeKeySig = "";
+            let popupHovered = false;
+            let hideTimer = null;
+            let hoverRaf = null;
+            let lastMoveEv = null;
+
+            const buildHoverItems = function (fc) {
+              const out = [];
+              ((fc && fc.features) || []).forEach(function (f, idx) {
+                if (!f || !f.geometry) return;
+                const p = f.properties || {};
+                const g = f.geometry;
+                const segs = [];
+                if (g.type === "LineString" && Array.isArray(g.coordinates) && g.coordinates.length >= 2) {
+                  segs.push(g.coordinates.map(function (c) { return L.latLng(c[1], c[0]); }));
+                } else if (g.type === "MultiLineString" && Array.isArray(g.coordinates)) {
+                  g.coordinates.forEach(function (part) {
+                    if (Array.isArray(part) && part.length >= 2) {
+                      segs.push(part.map(function (c) { return L.latLng(c[1], c[0]); }));
+                    }
+                  });
+                }
+                if (!segs.length) return;
+                const bounds = L.latLngBounds([]);
+                segs.forEach(function (s) { bounds.extend(L.latLngBounds(s)); });
+                const isFerry = p.kind === "ferry";
+                const color = p.color || DEFAULT_TRACK_COLOR;
+                const key = (isFerry ? "ferry:" : "walk:") + (p.url || p.title || String(idx));
+                out.push({ key, props: p, isFerry, color, segs, bounds });
+              });
+              return out;
+            };
+
+            const pointToSegDistSq = function (px, py, ax, ay, bx, by) {
+              const dx = bx - ax;
+              const dy = by - ay;
+              const lenSq = dx * dx + dy * dy;
+              let t = lenSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0;
+              if (t < 0) t = 0;
+              else if (t > 1) t = 1;
+              const nx = ax + t * dx;
+              const ny = ay + t * dy;
+              const ex = px - nx;
+              const ey = py - ny;
+              return ex * ex + ey * ey;
+            };
+
+            const findTracksAtPoint = function (latlng, containerPt) {
+              const HIT_PX = 10;
+              const HIT_SQ = HIT_PX * HIT_PX;
+              const pNW = map.containerPointToLatLng([containerPt.x - HIT_PX - 4, containerPt.y - HIT_PX - 4]);
+              const pSE = map.containerPointToLatLng([containerPt.x + HIT_PX + 4, containerPt.y + HIT_PX + 4]);
+              const cursorBounds = L.latLngBounds(pNW, pSE);
+
+              const found = [];
+              const seenKeys = new Set();
+              for (let i = 0; i < hoverItems.length; i++) {
+                const it = hoverItems[i];
+                if (!it.bounds.intersects(cursorBounds)) continue;
+                let bestSq = Infinity;
+                for (let s = 0; s < it.segs.length; s++) {
+                  const seg = it.segs[s];
+                  let prev = map.latLngToContainerPoint(seg[0]);
+                  for (let k = 1; k < seg.length; k++) {
+                    const cur = map.latLngToContainerPoint(seg[k]);
+                    const dSq = pointToSegDistSq(containerPt.x, containerPt.y, prev.x, prev.y, cur.x, cur.y);
+                    if (dSq < bestSq) bestSq = dSq;
+                    prev = cur;
+                    if (bestSq <= 4) break;
+                  }
+                  if (bestSq <= 4) break;
+                }
+                if (bestSq <= HIT_SQ && !seenKeys.has(it.key)) {
+                  seenKeys.add(it.key);
+                  found.push({ item: it, distSq: bestSq });
+                }
+              }
+              found.sort(function (a, b) {
+                if (Math.abs(a.distSq - b.distSq) > 9) return a.distSq - b.distSq;
+                const da = String((a.item.props && a.item.props.date) || "");
+                const db = String((b.item.props && b.item.props.date) || "");
+                return db.localeCompare(da);
+              });
+              return found.map(function (f) { return f.item; });
+            };
+
+            const renderHighlight = function (items) {
+              hoverHighlightGroup.clearLayers();
+              items.forEach(function (it) {
+                const dash = it.isFerry ? "1 8" : null;
+                L.polyline(it.segs, {
+                  color: "#ffffff",
+                  weight: 9,
+                  opacity: 0.92,
+                  lineCap: "round",
+                  lineJoin: "round",
+                  dashArray: dash,
+                  interactive: false,
+                }).addTo(hoverHighlightGroup);
+                L.polyline(it.segs, {
+                  color: it.color,
+                  weight: 5.5,
+                  opacity: 1.0,
+                  lineCap: "round",
+                  lineJoin: "round",
+                  dashArray: dash,
+                  interactive: false,
+                }).addTo(hoverHighlightGroup);
+              });
+              hoverHighlightGroup.bringToFront();
+            };
+
+            const formatHoverPopupHtml = function (hits) {
+              const rows = hits.map(function (it) {
+                const p = it.props || {};
+                const title = p.title || p.name || (it.isFerry ? "Ferry crossing" : "Walk");
+                const href = resolveRootUrl(root, p.url);
+                const prefix = it.isFerry ? "~ " : "";
+                const labelHtml = href
+                  ? `<a href="${escapeHtml(href)}">${prefix}${escapeHtml(title)}</a>`
+                  : `<span>${prefix}${escapeHtml(title)}</span>`;
+                const metaParts = [];
+                if (p.stage) metaParts.push(`Stage ${escapeHtml(String(p.stage))}`);
+                if (p.date) metaParts.push(escapeHtml(p.date));
+                const metaHtml = metaParts.length
+                  ? `<span class="map-hover-meta">${metaParts.join(" · ")}</span>`
+                  : "";
+                return (
+                  `<li class="map-hover-item" data-hover-key="${escapeHtml(it.key)}">` +
+                  `<span class="map-hover-swatch" style="background:${escapeHtml(it.color)};"></span>` +
+                  `<span class="map-hover-text">${labelHtml}${metaHtml}</span>` +
+                  `</li>`
+                );
+              });
+              const header =
+                hits.length > 1
+                  ? `<div class="map-hover-header">${hits.length} tracks at this point</div>`
+                  : "";
+              return `${header}<ul class="map-hover-list">${rows.join("")}</ul>`;
+            };
+
+            const clearHover = function () {
+              if (hideTimer) {
+                clearTimeout(hideTimer);
+                hideTimer = null;
+              }
+              popupHovered = false;
+              activeHits = [];
+              activeKeySig = "";
+              hoverHighlightGroup.clearLayers();
+              if (map.hasLayer(hoverPopup)) map.closePopup(hoverPopup);
+            };
+
+            const scheduleHide = function () {
+              if (hideTimer) clearTimeout(hideTimer);
+              hideTimer = setTimeout(function () {
+                if (!popupHovered) clearHover();
+              }, 260);
+            };
+
+            const wirePopupHover = function () {
+              const popEl = hoverPopup.getElement();
+              if (!popEl || popEl.dataset.hoverWired) return;
+              popEl.dataset.hoverWired = "1";
+              popEl.addEventListener("mouseenter", function () {
+                popupHovered = true;
+                if (hideTimer) {
+                  clearTimeout(hideTimer);
+                  hideTimer = null;
+                }
+              });
+              popEl.addEventListener("mouseleave", function () {
+                popupHovered = false;
+                if (activeHits.length) renderHighlight(activeHits);
+                scheduleHide();
+              });
+              popEl.addEventListener("mouseover", function (ev) {
+                const li = ev.target.closest(".map-hover-item[data-hover-key]");
+                if (!li || activeHits.length <= 1) return;
+                const k = li.getAttribute("data-hover-key");
+                const match = activeHits.find(function (it) { return it.key === k; });
+                if (match) renderHighlight([match]);
+              });
+              popEl.addEventListener("mouseout", function (ev) {
+                const li = ev.target.closest(".map-hover-item[data-hover-key]");
+                if (!li || activeHits.length <= 1) return;
+                if (!li.contains(ev.relatedTarget)) {
+                  renderHighlight(activeHits);
+                }
+              });
+            };
+
+            const showHitsAt = function (hits, latlng, forceMove) {
+              if (hideTimer) {
+                clearTimeout(hideTimer);
+                hideTimer = null;
+              }
+              const sig = hits.map(function (it) { return it.key; }).join("|");
+              const changed = sig !== activeKeySig;
+              activeHits = hits;
+              activeKeySig = sig;
+              if (changed) {
+                renderHighlight(hits);
+                hoverPopup.setContent(formatHoverPopupHtml(hits));
+              }
+              if (changed || forceMove || !map.hasLayer(hoverPopup)) {
+                hoverPopup.setLatLng(latlng).openOn(map);
+                wirePopupHover();
+              }
+            };
+
+            const processPointer = function (ev, forceMove) {
+              if (popupHovered && !forceMove) return;
+              const hits = findTracksAtPoint(ev.latlng, ev.containerPoint);
+              if (hits.length) {
+                showHitsAt(hits, ev.latlng, forceMove);
+              } else if (!forceMove && activeHits.length) {
+                scheduleHide();
+              } else if (forceMove) {
+                clearHover();
+              }
+            };
+
+            map.on("mousemove", function (ev) {
+              lastMoveEv = ev;
+              if (hoverRaf) return;
+              hoverRaf = window.requestAnimationFrame(function () {
+                hoverRaf = null;
+                if (lastMoveEv) processPointer(lastMoveEv, false);
+              });
+            });
+            map.on("click", function (ev) {
+              processPointer(ev, true);
+            });
+            map.on("mouseout", function () {
+              if (activeHits.length) scheduleHide();
+            });
+            map.on("popupclose", function (ev) {
+              if (ev.popup === hoverPopup) {
+                popupHovered = false;
+                activeHits = [];
+                activeKeySig = "";
+                hoverHighlightGroup.clearLayers();
+              }
+            });
+
+            setHoverFeatures = function (fc) {
+              clearHover();
+              hoverItems = buildHoverItems(fc);
+            };
+            setHoverFeatures(gj);
           }
 
           // Optional year filter pills (e.g. on /map/)
@@ -2067,6 +2335,9 @@
               }
               if (ferryLayer) {
                 ferryLayer.setTracks(extractGeoJsonFerries(filteredFc));
+              }
+              if (setHoverFeatures) {
+                setHoverFeatures(filteredFc);
               }
               if (routeLayer.getBounds().isValid()) {
                 map.fitBounds(routeLayer.getBounds(), { padding: [24, 24], maxZoom: 15 });
