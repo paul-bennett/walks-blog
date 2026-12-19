@@ -92,6 +92,7 @@ IMPLAUSIBLE_PACE_MIN_MPH = 0.5                 # Lower bound for plausible walki
 IMPLAUSIBLE_PACE_MAX_MPH = 6.5                 # Upper bound for plausible walking pace (mph)
 DEFAULT_MAX_IMAGE_MB = 4.0                     # Default oversized-image threshold (MB)
 LINT_EXCERPT_MAX_LEN = 140                     # Max line width in Site Lint source excerpts
+LINT_TOOLTIP_MAX_ITEMS = 8                     # Max diagnostic lines shown in staging post corner-triangle tooltip
 
 # Visual defaults
 DEFAULT_TRACK_COLOR = "#7c3aed"
@@ -4648,6 +4649,12 @@ def main():
             u = lp.get("url")
             if not u:
                 continue
+            item_lines = []
+            for row in lp.get("hunks") or []:
+                for d in row.get("diags") or []:
+                    msg = str(d.get("message") or d.get("rule") or "").replace("`", "").strip()
+                    sev_tag = str(d.get("severity") or "info")
+                    item_lines.append(f"• [{sev_tag}] {msg}")
             if u not in lint_by_url:
                 lint_by_url[u] = {
                     "total": lp["total"],
@@ -4655,12 +4662,23 @@ def main():
                     "warnings": lp["warnings"],
                     "infos": lp["infos"],
                     "file": lp["file"],
+                    "lines": item_lines,
                 }
             else:
                 lint_by_url[u]["total"] += lp["total"]
                 lint_by_url[u]["errors"] += lp["errors"]
                 lint_by_url[u]["warnings"] += lp["warnings"]
                 lint_by_url[u]["infos"] += lp["infos"]
+                lint_by_url[u]["lines"].extend(item_lines)
+        for entry in lint_by_url.values():
+            raw_lines = entry.pop("lines", [])
+            n_tot = entry["total"]
+            hdr = f"{n_tot} lint {'issue' if n_tot == 1 else 'issues'} (click to inspect):"
+            shown = raw_lines[:LINT_TOOLTIP_MAX_ITEMS]
+            extra = len(raw_lines) - len(shown)
+            if extra > 0:
+                shown.append(f"… and {extra} more")
+            entry["tooltip"] = "\n".join([hdr, *shown])
 
         (gen_data / "maintenance.json").write_text(
             json.dumps(

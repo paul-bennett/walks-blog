@@ -32,7 +32,8 @@
       {{- end -}}
       {{- $n := $lint.total -}}
       {{- $href := printf "%s?post=%s" ("/maintenance/lint/" | relURL) ($lint.file | default .RelPermalink | urlquery) -}}
-    <a class="post-lint-badge is-{{ $sev }}" href="{{ $href }}" data-pagefind-ignore aria-label="{{ $n }} lint {{ if eq $n 1 }}issue{{ else }}issues{{ end }}" title="{{ $n }} lint {{ if eq $n 1 }}issue{{ else }}issues{{ end }} — open Site Lint report">
+      {{- $tip := $lint.tooltip | default (printf "%d lint %s — open Site Lint report" $n (cond (eq $n 1) "issue" "issues")) -}}
+    <a class="post-lint-badge is-{{ $sev }}" href="{{ $href }}" data-pagefind-ignore aria-label="{{ $n }} lint {{ if eq $n 1 }}issue{{ else }}issues{{ end }}" title="{{ $tip }}">
       <span class="post-lint-count">{{ $n }}</span>
     </a>
     {{- end -}}
