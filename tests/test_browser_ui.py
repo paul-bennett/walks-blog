@@ -238,6 +238,16 @@ def test_header_post_nav_fixed_position_and_keyboard(browser, staging_server_url
         # ArrowLeft navigates back to the older post
         page.keyboard.press("ArrowLeft")
         page.wait_for_url("**/2025/05/01/harbour-to-summit/", timeout=5000)
+
+        # Yearly archive calendar switches weekday labels to single letters when month cards are narrow
+        page.set_viewport_size({"width": 540, "height": 800})
+        page.goto(f"{staging_server_url}/2025/", wait_until="load")
+        assert page.locator(".calendar-month .cal-dow-narrow").first.is_visible()
+        assert not page.locator(".calendar-month .cal-dow-short").first.is_visible()
+        # Single-month archive card is wider (> 250px) and keeps 3-letter weekday labels
+        page.goto(f"{staging_server_url}/2025/05/", wait_until="load")
+        assert page.locator(".calendar-month .cal-dow-short").first.is_visible()
+        assert not page.locator(".calendar-month .cal-dow-narrow").first.is_visible()
         assert page_errors == []
     finally:
         ctx.close()

@@ -1718,6 +1718,7 @@ tr.lint-row-highlight td {
   margin: 1rem 0 1.5rem;
 }
 .calendar-month {
+  container-type: inline-size;
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1755,6 +1756,13 @@ tr.lint-row-highlight td {
   letter-spacing: 0.03em;
   padding: 0.2rem 0 0.35rem;
   border-bottom: 1px solid var(--border);
+}
+.cal-dow-narrow {
+  display: none;
+}
+@container (max-width: 250px) {
+  .cal-dow-short { display: none; }
+  .cal-dow-narrow { display: inline; }
 }
 .calendar-table td {
   padding: 0.14rem 0.08rem;
