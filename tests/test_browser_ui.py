@@ -208,3 +208,36 @@ def test_site_lint_modal_inspector_and_stepping(browser, staging_server_url):
         assert page_errors == []
     finally:
         ctx.close()
+
+
+def test_header_post_nav_fixed_position_and_keyboard(browser, staging_server_url):
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        # Non-post page must not render .header-post-nav
+        page.goto(f"{staging_server_url}/", wait_until="load")
+        assert page.locator(".header-post-nav").count() == 0
+
+        # Oldest post: prev is disabled, next points to newer post (2026-06-10)
+        page.goto(f"{staging_server_url}/2025/05/01/harbour-to-summit/", wait_until="load")
+        assert page_errors == []
+        assert page.locator(".header-post-nav-btn.is-disabled").count() == 1
+        next_btn = page.locator('a[data-post-nav="next"]')
+        next_btn.wait_for(state="visible", timeout=5000)
+        assert "2026/06/10/summit-to-cove/" in (next_btn.get_attribute("href") or "")
+        rect_1 = next_btn.bounding_box()
+
+        # ArrowRight navigates to the newer post
+        page.keyboard.press("ArrowRight")
+        page.wait_for_url("**/2026/06/10/summit-to-cove/", timeout=5000)
+        next_btn_2 = page.locator('a[data-post-nav="next"]')
+        next_btn_2.wait_for(state="visible", timeout=5000)
+        rect_2 = next_btn_2.bounding_box()
+        assert abs(rect_1["x"] - rect_2["x"]) <= 1.0
+        assert abs(rect_1["y"] - rect_2["y"]) <= 1.0
+
+        # ArrowLeft navigates back to the older post
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_url("**/2025/05/01/harbour-to-summit/", timeout=5000)
+        assert page_errors == []
+    finally:
+        ctx.close()

@@ -13,6 +13,20 @@
       <a href="{{ "/archives/" | relURL }}">Archives</a>
       <a href="{{ "/search/" | relURL }}">Search</a>
       <a href="{{ "/index.xml" | relURL }}">RSS</a>
+      {{- if and .IsPage (eq .Section "posts") -}}
+      <span class="header-post-nav" aria-label="Post navigation">
+        {{- with .PrevInSection -}}
+        <a class="header-post-nav-btn" href="{{ .RelPermalink }}" data-post-nav="prev" rel="prev" aria-label="Older post: {{ .Title }}" title="Older post: {{ .Title }} ({{ .Date.Format "2006-01-02" }}) [←]">&#8249;</a>
+        {{- else -}}
+        <span class="header-post-nav-btn is-disabled" aria-disabled="true" title="Oldest post">&#8249;</span>
+        {{- end -}}
+        {{- with .NextInSection -}}
+        <a class="header-post-nav-btn" href="{{ .RelPermalink }}" data-post-nav="next" rel="next" aria-label="Newer post: {{ .Title }}" title="Newer post: {{ .Title }} ({{ .Date.Format "2006-01-02" }}) [→]">&#8250;</a>
+        {{- else -}}
+        <span class="header-post-nav-btn is-disabled" aria-disabled="true" title="Newest post">&#8250;</span>
+        {{- end -}}
+      </span>
+      {{- end -}}
     </nav>
   </div>
 </header>
