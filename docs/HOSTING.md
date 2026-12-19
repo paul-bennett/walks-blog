@@ -88,3 +88,21 @@ Require valid-user
 Header set X-Robots-Tag "noindex, nofollow"
 RemoveHandler .php .phtml .cgi .pl
 ```
+
+## 5. Recommended HTTP security headers for the live site (`.htaccess`)
+
+Add these defensive headers to your live site's `static/.htaccess` (alongside any redirects and cache rules) to disable script execution on static folders and harden browser security:
+
+```apache
+Options -Indexes
+RemoveHandler .php .phtml .cgi .pl
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Permissions-Policy "geolocation=(), camera=(), microphone=()"
+</IfModule>
+```
+
+*(Once HTTPS is verified across your entire domain and subdomains, you can also add `Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"`.)*
