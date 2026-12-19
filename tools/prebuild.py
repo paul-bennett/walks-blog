@@ -36,8 +36,66 @@ import yaml
 
 from exif_gps import extract_image_gps
 
+# ---------------------------------------------------------------------------
+# Constants & configurable thresholds
+# ---------------------------------------------------------------------------
+
+# Units & Earth geometry
 KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
+
+# Track cache schema version (bump whenever cached route/hill results change)
+ROUTE_CACHE_VERSION = 5
+
+# Track simplification, segmentation & elevation profiles
+SIMPLIFY_DP_EPS_DEG = 0.00015                  # Douglas-Peucker tolerance in degrees (~15 m)
+ELEVATION_DEADBAND_M = 2.0                     # Ignore GPS elevation jitter below 2 m when summing ascent/descent
+ELEVATION_PROFILE_MAX_POINTS = 160             # Target sample count for single-segment elevation profiles
+ELEVATION_PROFILE_MIN_POINTS = 20              # Minimum divisor floor for profile downsampling
+ELEVATION_PROFILE_MULTI_SEG_TOTAL_POINTS = 180 # Total sample budget split across multi-segment profiles
+ELEVATION_PROFILE_MULTI_SEG_MIN_POINTS = 40    # Minimum samples per segment in multi-segment profiles
+TRACK_JOIN_THRESHOLD_M = 250.0                 # Max gap between consecutive files/segments to merge into one track
+INTRA_SEG_JUMP_M = 500.0                       # Unconditional split threshold for straight-line GPS jumps
+INTRA_SEG_TIMED_JUMP_M = 300.0                 # Distance threshold paired with INTRA_SEG_TIMED_GAP_S for paused splits
+INTRA_SEG_TIMED_GAP_S = 300.0                  # Time gap threshold (5 min) for paused-recording splits
+STUB_MIN_POINTS = 5                            # Minimum trackpoints before a stray segment is discarded as a stub
+STUB_MIN_DIST_M = 20.0                         # Minimum length (m) before a stray segment is discarded as a stub
+GAP_WINDING_FACTOR = 1.2                       # Multiplier estimating trail length from straight-line gap distance
+GAP_FM_DIST_TRUST_RATIO = 0.8                  # Use front-matter distance for single gap if > recorded + 80% of gap
+
+# DoBIH hill summit matching & near misses
+HILL_MATCH_RADIUS_M = 25.0                     # Max horizontal distance (m) from summit for automatic bag
+HILL_MATCH_ELEV_TOLERANCE_M = 50.0             # Max vertical difference (m) from DoBIH height for automatic bag
+HILL_NEAR_MISS_RADIUS_M = 100.0                # Outer horizontal radius (m) for reporting DoBIH near misses
+HILL_BBOX_PAD_LAT_DEG = 0.002                  # Latitude bounding-box pre-filter pad (~220 m)
+HILL_BBOX_PAD_LON_DEG = 0.003                  # Longitude bounding-box pre-filter pad (~180 m at UK latitudes)
+
+# Nearby walks & place matching
+NEARBY_RADIUS_KM = 5.0                         # Closest-approach radius (km) for Nearby Walks
+NEARBY_MAX_ITEMS = 6                           # Maximum Nearby Walks listed per post
+NEARBY_SAMPLE_STEP_M = 500.0                   # Track sampling interval (m) for Nearby Walks
+NEARBY_EARLY_EXIT_M = 50.0                     # Early-exit distance (m) when two tracks effectively touch
+CIRCULAR_WALK_SAME_POINT_M = 50.0              # Start/end proximity (m) to treat a walk as circular in place index
+
+# Privacy exclusion zone defaults (overridable in data/location_exclusions.yaml)
+DEFAULT_EXCLUSION_STRIP_RADIUS_M = 250.0
+DEFAULT_EXCLUSION_WARN_RADIUS_M = 1000.0
+
+# Maintenance & Site Lint thresholds
+DISTANCE_DISCREPANCY_MIN_MI = 0.5              # Min absolute front-matter vs track distance difference (mi)
+DISTANCE_DISCREPANCY_MIN_RATIO = 0.2           # Min relative distance difference (20%)
+ASCENT_DISCREPANCY_MIN_M = 150                 # Min absolute front-matter vs track ascent difference (m)
+ASCENT_DISCREPANCY_MIN_RATIO = 0.5             # Min relative ascent difference (50%)
+IMPLAUSIBLE_PACE_MIN_DIST_MI = 0.5             # Min walk distance (mi) before checking implied pace
+IMPLAUSIBLE_PACE_MIN_DURATION_MIN = 15         # Min walk duration (min) before checking implied pace
+IMPLAUSIBLE_PACE_MIN_MPH = 0.5                 # Lower bound for plausible walking pace (mph)
+IMPLAUSIBLE_PACE_MAX_MPH = 6.5                 # Upper bound for plausible walking pace (mph)
+DEFAULT_MAX_IMAGE_MB = 4.0                     # Default oversized-image threshold (MB)
+LINT_EXCERPT_MAX_LEN = 140                     # Max line width in Site Lint source excerpts
+
+# Visual defaults
+DEFAULT_TRACK_COLOR = "#7c3aed"
+
 _MD_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)")
 _IMG_EXTS = (".jpg", ".jpeg", ".png")
 
@@ -154,7 +212,7 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def sample_track_points(
     coord_segments: Optional[List[List[List[float]]]],
-    step_m: float = 500.0,
+    step_m: float = NEARBY_SAMPLE_STEP_M,
 ) -> List[Tuple[float, float]]:
     """Sample (lat, lon) points along GeoJSON [lon, lat] track segments every ~step_m,
     always preserving each segment's start and end points."""
@@ -209,12 +267,12 @@ def min_points_distance_km(
             d = haversine_m(la, loa, lb, lob)
             if d < best_m:
                 best_m = d
-                if best_m <= 50.0:
+                if best_m <= NEARBY_EARLY_EXIT_M:
                     return best_m / 1000.0
     return (best_m / 1000.0) if best_m <= max_m else None
 
 
-def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tuple[float, float]]:
+def simplify_dp(pts: List[Tuple[float, float]], eps: float = SIMPLIFY_DP_EPS_DEG) -> List[Tuple[float, float]]:
     """Douglas-Peucker simplification on (lon, lat) pairs."""
     if len(pts) <= 2:
         return pts
@@ -237,7 +295,7 @@ def simplify_dp(pts: List[Tuple[float, float]], eps: float = 0.00015) -> List[Tu
 def _summarize_track_points(
     pts: List[Tuple],
     dist_offset_m: float = 0.0,
-    max_profile_pts: int = 160,
+    max_profile_pts: int = ELEVATION_PROFILE_MAX_POINTS,
 ) -> Dict:
     if not pts:
         return {"points": [], "coords": [], "distance_km": 0.0, "ascent_m": 0, "descent_m": 0, "elevation": []}
@@ -246,7 +304,7 @@ def _summarize_track_points(
     ascent = 0.0
     descent = 0.0
     profile = []
-    step = max(1, len(pts) // max(20, max_profile_pts))
+    step = max(1, len(pts) // max(ELEVATION_PROFILE_MIN_POINTS, max_profile_pts))
     last_ele = pts[0][2]
     for i, pt in enumerate(pts):
         lat, lon, ele, _ts = pt[0], pt[1], pt[2], pt[3]
@@ -255,7 +313,7 @@ def _summarize_track_points(
             dist_m += haversine_m(pts[i - 1][0], pts[i - 1][1], lat, lon)
             if ele is not None and last_ele is not None:
                 diff = ele - last_ele
-                if abs(diff) >= 2.0:  # 2m deadband reduces GPS elevation jitter
+                if abs(diff) >= ELEVATION_DEADBAND_M:
                     if diff > 0:
                         ascent += diff
                     else:
@@ -305,14 +363,6 @@ def _norm_track_time(val) -> Optional[str]:
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     except Exception:
         return s
-
-
-TRACK_JOIN_THRESHOLD_M = 250.0
-INTRA_SEG_JUMP_M = 500.0
-INTRA_SEG_TIMED_JUMP_M = 300.0
-INTRA_SEG_TIMED_GAP_S = 300.0
-STUB_MIN_POINTS = 5
-STUB_MIN_DIST_M = 20.0
 
 
 def _pt_time_s(pt: Tuple) -> Optional[float]:
@@ -455,7 +505,6 @@ def _first_track_time(pts: List[Tuple]) -> str:
     return ""
 
 
-GAP_WINDING_FACTOR = 1.2
 
 
 def _gap_record(prev_pt: Tuple, next_pt: Tuple) -> Dict:
@@ -856,7 +905,7 @@ def _summarize_track_segments(segments: List[List[Tuple]], fm_dist_km: float = 0
     total_dist_m = 0.0
     total_ascent = 0
     total_descent = 0
-    per_seg_pts = max(40, 180 // len(valid))
+    per_seg_pts = max(ELEVATION_PROFILE_MULTI_SEG_MIN_POINTS, ELEVATION_PROFILE_MULTI_SEG_TOTAL_POINTS // len(valid))
 
     for idx, seg in enumerate(valid):
         if idx > 0:
@@ -879,7 +928,7 @@ def _summarize_track_segments(segments: List[List[Tuple]], fm_dist_km: float = 0
 
     recorded_km = total_dist_m / 1000.0
     elev_gaps: List[float] = []
-    if len(straight_gaps_km) == 1 and fm_dist_km > recorded_km + straight_gaps_km[0] * 0.8:
+    if len(straight_gaps_km) == 1 and fm_dist_km > recorded_km + straight_gaps_km[0] * GAP_FM_DIST_TRUST_RATIO:
         elev_gaps.append(round(fm_dist_km - recorded_km, 2))
     else:
         for sg in straight_gaps_km:
@@ -1193,7 +1242,7 @@ def match_gpx_to_hills(
     hills: Dict[int, Dict],
     extra_ids: Optional[List[int]] = None,
 ) -> Tuple[List[int], List[Dict], Dict[str, int]]:
-    """Match GPX points against DoBIH summits: hit <= 25m (+ 30m vertical), near miss 25-100m.
+    """Match GPX points against DoBIH summits: hit <= 25m (+ 50m vertical), near miss 25-100m.
 
     Returns (ordered_hits, near_misses, hill_order) where ordered_hits is sorted chronologically
     by first summit pass along pts, and hill_order maps str(hid) -> point index along pts
@@ -1203,8 +1252,8 @@ def match_gpx_to_hills(
         return [], [], {}
     lats = [p[0] for p in pts]
     lons = [p[1] for p in pts]
-    min_lat, max_lat = min(lats) - 0.002, max(lats) + 0.002
-    min_lon, max_lon = min(lons) - 0.003, max(lons) + 0.003
+    min_lat, max_lat = min(lats) - HILL_BBOX_PAD_LAT_DEG, max(lats) + HILL_BBOX_PAD_LAT_DEG
+    min_lon, max_lon = min(lons) - HILL_BBOX_PAD_LON_DEG, max(lons) + HILL_BBOX_PAD_LON_DEG
     extra_set = set(extra_ids or [])
 
     hits: List[Tuple[int, int]] = []
@@ -1224,14 +1273,18 @@ def match_gpx_to_hills(
                 best_d = d
                 best_ele = ele
                 best_idx = idx
-            if first_hit_idx is None and d <= 25.0 and (ele is None or abs(ele - h["metres"]) <= 30.0):
+            if (
+                first_hit_idx is None
+                and d <= HILL_MATCH_RADIUS_M
+                and (ele is None or abs(ele - h["metres"]) <= HILL_MATCH_ELEV_TOLERANCE_M)
+            ):
                 first_hit_idx = idx
         if hid in extra_set:
             hill_order[str(hid)] = first_hit_idx if first_hit_idx is not None else best_idx
         if not in_bbox:
             continue
-        if best_d <= 25.0:
-            if best_ele is None or abs(best_ele - h["metres"]) <= 30.0:
+        if best_d <= HILL_MATCH_RADIUS_M:
+            if best_ele is None or abs(best_ele - h["metres"]) <= HILL_MATCH_ELEV_TOLERANCE_M:
                 order_idx = first_hit_idx if first_hit_idx is not None else best_idx
                 hits.append((order_idx, hid))
                 hill_order[str(hid)] = order_idx
@@ -1248,7 +1301,7 @@ def match_gpx_to_hills(
                         "reason": "elevation",
                     }
                 )
-        elif best_d <= 100.0:
+        elif best_d <= HILL_NEAR_MISS_RADIUS_M:
             hill_order[str(hid)] = best_idx
             near_misses.append(
                 {
@@ -1398,7 +1451,6 @@ def main():
 
     # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`),
     # completed walks (`completed: true`), and map track colours (`color` / `color_priority`).
-    DEFAULT_TRACK_COLOR = "#7c3aed"
     tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
@@ -1499,9 +1551,9 @@ def main():
         yaml.safe_load(exclusions_path.read_text(encoding="utf-8")) if exclusions_path.exists() else {}
     ) or {}
     default_strip_radius_m = float(
-        exclusions_raw.get("default_strip_radius_m", exclusions_raw.get("default_radius_m", 250))
+        exclusions_raw.get("default_strip_radius_m", exclusions_raw.get("default_radius_m", DEFAULT_EXCLUSION_STRIP_RADIUS_M))
     )
-    default_warn_radius_m = float(exclusions_raw.get("default_warn_radius_m", 1000))
+    default_warn_radius_m = float(exclusions_raw.get("default_warn_radius_m", DEFAULT_EXCLUSION_WARN_RADIUS_M))
     default_track_policy = str(exclusions_raw.get("track_policy") or "trim").strip().lower()
     if default_track_policy not in ("trim", "warn"):
         default_track_policy = "trim"
@@ -1543,7 +1595,6 @@ def main():
 
     # Load track cache (non-public metadata stored in data/generated/track_cache.json;
     # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
-    ROUTE_CACHE_VERSION = 4
     global_track_input_mtime = 0.0
     for dep in (dobih_csv, exclusions_path):
         if dep.exists():
@@ -1915,7 +1966,11 @@ def main():
             elif d_mi > 0 and gpx_data["distance_km"] > 0:
                 track_mi = gpx_data["distance_km"] / KM_PER_MILE
                 diff_mi = abs(d_mi - track_mi)
-                if diff_mi > 0.5 and diff_mi / d_mi > 0.2 and not should_ignore_maintenance(fm, "distance-discrepancy"):
+                if (
+                    diff_mi > DISTANCE_DISCREPANCY_MIN_MI
+                    and diff_mi / d_mi > DISTANCE_DISCREPANCY_MIN_RATIO
+                    and not should_ignore_maintenance(fm, "distance-discrepancy")
+                ):
                     discrepancies.append(f"{url}: front matter {d_mi:.2f} mi vs track {track_mi:.2f} mi")
                     distance_discrepancies.append(
                         {
@@ -2280,7 +2335,7 @@ def main():
                 e_lon, e_lat = p["coords"][-1][0], p["coords"][-1][1]
                 s_slug, s_name = canon_place(p["start"]) if p["start"] else (None, "")
                 e_slug, e_name = canon_place(p["end"]) if p["end"] else (None, "")
-                same_point = haversine_m(s_lat, s_lon, e_lat, e_lon) <= 50.0
+                same_point = haversine_m(s_lat, s_lon, e_lat, e_lon) <= CIRCULAR_WALK_SAME_POINT_M
                 if same_point and (not s_slug or not e_slug or s_slug == e_slug):
                     slug = s_slug or e_slug
                     name = s_name or e_name
@@ -3017,8 +3072,6 @@ def main():
     # 3b. Nearby posts (data/generated/nearby.json) — closest-approach distance across
     # sampled points along each walk's full track (falling back to front-matter lat/lon,
     # gazetteer start/end places, bagged hills, and geotagged photos when no track exists).
-    NEARBY_RADIUS_KM = 5.0
-    NEARBY_MAX_ITEMS = 6
     located_posts: List[Tuple[Dict, List[Tuple[float, float]], Tuple[float, float, float, float]]] = []
     for p in posts:
         if p["unpublished"] or p.get("strip_location"):
@@ -3026,7 +3079,7 @@ def main():
         pts: List[Tuple[float, float]] = []
         c_segs = p.get("coord_segments") or ([p["coords"]] if p.get("coords") else [])
         if c_segs:
-            pts = sample_track_points(c_segs, step_m=500.0)
+            pts = sample_track_points(c_segs, step_m=NEARBY_SAMPLE_STEP_M)
         if not pts:
             if p.get("fm_lat") is not None and p.get("fm_lon") is not None:
                 pts.append((float(p["fm_lat"]), float(p["fm_lon"])))
@@ -3569,7 +3622,7 @@ def main():
                     return idx + 1
             return 0
 
-        def _clip_line_around(text: str, hl: Optional[List[int]], max_len: int = 140) -> Tuple[str, Optional[List[int]]]:
+        def _clip_line_around(text: str, hl: Optional[List[int]], max_len: int = LINT_EXCERPT_MAX_LEN) -> Tuple[str, Optional[List[int]]]:
             if len(text) <= max_len:
                 return text, hl
             if hl and len(hl) == 2:
@@ -4062,7 +4115,7 @@ def main():
         DUR_FM_KEYS = {"duration", "moving_duration", "elapsed_duration"}
         ALL_IGNORE_TOKENS = {"all", "*"} | {tok for al in MAINTENANCE_IGNORE_ALIASES.values() for tok in al}
         IMG_BUNDLE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".avif"}
-        max_img_mb = float(lint_cfg.get("maxImageMB") or 4.0)
+        max_img_mb = float(lint_cfg.get("maxImageMB") or DEFAULT_MAX_IMAGE_MB)
         max_img_bytes = int(max_img_mb * 1024 * 1024)
 
         legacy_hosts: set = set()
@@ -4306,9 +4359,9 @@ def main():
                 elif isinstance(fm_p.get("distance_km"), (int, float)) and not isinstance(fm_p.get("distance_km"), bool):
                     fm_d_mi = float(fm_p["distance_km"]) / KM_PER_MILE
                 dur_m = p.get("duration_min") or 0
-                if fm_d_mi >= 0.5 and dur_m >= 15:
+                if fm_d_mi >= IMPLAUSIBLE_PACE_MIN_DIST_MI and dur_m >= IMPLAUSIBLE_PACE_MIN_DURATION_MIN:
                     mph = fm_d_mi / (dur_m / 60.0)
-                    if mph < 0.5 or mph > 6.5:
+                    if mph < IMPLAUSIBLE_PACE_MIN_MPH or mph > IMPLAUSIBLE_PACE_MAX_MPH:
                         src_w = _build_source_context(p["rel_path"], frontmatter_keys=["distance_mi", "distance_km", "duration"], search_in_fm_only=True)
                         _add_lint_diag(
                             p["url"],
@@ -4324,7 +4377,7 @@ def main():
                 gpx_asc = p.get("gpx_ascent_m") or 0
                 if isinstance(fm_asc, (int, float)) and not isinstance(fm_asc, bool) and fm_asc > 0 and gpx_asc > 0:
                     diff_a = abs(float(fm_asc) - float(gpx_asc))
-                    if diff_a > 150 and diff_a / float(fm_asc) > 0.5:
+                    if diff_a > ASCENT_DISCREPANCY_MIN_M and diff_a / float(fm_asc) > ASCENT_DISCREPANCY_MIN_RATIO:
                         src_a = _build_source_context(p["rel_path"], frontmatter_keys=["ascent_m"], search_in_fm_only=True)
                         _add_lint_diag(
                             p["url"],
