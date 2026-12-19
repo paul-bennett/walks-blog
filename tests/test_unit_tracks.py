@@ -136,20 +136,24 @@ def test_process_track_exclusions_trim_vs_warn():
 
 
 def test_match_gpx_to_hills_hit_nearmiss_and_far():
+    assert prebuild.HILL_MATCH_ELEV_TOLERANCE_M == 50.0
     hills = {
         1: {"name": "Direct Hit", "metres": 900.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},
         2: {"name": "Near Miss", "metres": 890.0, "lat": 56.80050, "lon": -5.10000, "classes": ["C"]},  # ~55m north
         3: {"name": "Far Away", "metres": 800.0, "lat": 56.81000, "lon": -5.10000, "classes": ["Ma"]},  # ~1.1km north
+        4: {"name": "Within 50m Elev", "metres": 945.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},  # 40m above 905m
+        5: {"name": "Over 50m Elev", "metres": 965.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},  # 60m above 905m
     }
     pts = [
         (56.7990, -5.1000, 850.0),
-        (56.8000, -5.1000, 905.0),  # 0m from hill 1, ~55m from hill 2
+        (56.8000, -5.1000, 905.0),  # 0m from hills 1/4/5, ~55m from hill 2
         (56.7995, -5.1000, 870.0),
     ]
     hits, near_misses, order = prebuild.match_gpx_to_hills(pts, hills)
-    assert hits == [1]
-    assert [nm["id"] for nm in near_misses] == [2]
-    assert "1" in order and "2" in order and "3" not in order
+    assert hits == [1, 4]
+    nm_by_id = {nm["id"]: nm["reason"] for nm in near_misses}
+    assert nm_by_id == {2: "25-100m", 5: "elevation"}
+    assert "1" in order and "2" in order and "4" in order and "5" in order and "3" not in order
 
 
 def test_nearby_closest_approach_for_long_linear_walks():
