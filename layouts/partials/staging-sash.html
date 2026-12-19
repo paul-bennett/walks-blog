@@ -1,21 +1,8 @@
-{{- /* Renders staging-only post indicators: a top-right lint report badge (when the post has lint issues) and a diagonal corner sash for draft, future-dated, or unpublished posts. */ -}}
+{{- /* Renders staging-only top-right corner indicators inside .sash-wrap: a flush corner triangle for lint issues (above the sash) and a 45° diagonal sash for draft, future-dated, or unpublished posts. */ -}}
 {{- if .Site.Params.staging -}}
   {{- $lintByUrl := (hugo.Data.generated.maintenance | default dict).lint_by_url | default dict -}}
   {{- $lint := index $lintByUrl .RelPermalink -}}
-  {{- if and $lint (gt ($lint.total | default 0) 0) -}}
-    {{- $sev := "info" -}}
-    {{- if gt ($lint.errors | default 0) 0 -}}
-      {{- $sev = "error" -}}
-    {{- else if gt ($lint.warnings | default 0) 0 -}}
-      {{- $sev = "warning" -}}
-    {{- end -}}
-    {{- $n := $lint.total -}}
-    {{- $href := printf "%s?post=%s" ("/maintenance/lint/" | relURL) ($lint.file | default .RelPermalink | urlquery) -}}
-  <a class="post-lint-badge is-{{ $sev }}" href="{{ $href }}" data-pagefind-ignore title="{{ $n }} lint {{ if eq $n 1 }}issue{{ else }}issues{{ end }} — open Site Lint report">
-    <span class="lint-dot is-{{ $sev }}" aria-hidden="true"></span>
-    <span>{{ $n }} lint</span>
-  </a>
-  {{- end -}}
+  {{- $hasLint := and $lint (gt ($lint.total | default 0) 0) -}}
   {{- $isDraft := .Draft -}}
   {{- $isFuture := .Date.After now -}}
   {{- $isUnpub := .Params.unpublished -}}
@@ -34,9 +21,24 @@
     {{- $label = "UNPUBLISHED" -}}
     {{- $cls = "post-sash-unpub" -}}
   {{- end -}}
-  {{- with $label -}}
-  <div class="sash-wrap" aria-label="{{ . }}">
+  {{- if or $hasLint $label -}}
+  <div class="sash-wrap"{{ with $label }} aria-label="{{ . }}"{{ end }}>
+    {{- if $hasLint -}}
+      {{- $sev := "info" -}}
+      {{- if gt ($lint.errors | default 0) 0 -}}
+        {{- $sev = "error" -}}
+      {{- else if gt ($lint.warnings | default 0) 0 -}}
+        {{- $sev = "warning" -}}
+      {{- end -}}
+      {{- $n := $lint.total -}}
+      {{- $href := printf "%s?post=%s" ("/maintenance/lint/" | relURL) ($lint.file | default .RelPermalink | urlquery) -}}
+    <a class="post-lint-badge is-{{ $sev }}" href="{{ $href }}" data-pagefind-ignore aria-label="{{ $n }} lint {{ if eq $n 1 }}issue{{ else }}issues{{ end }}" title="{{ $n }} lint {{ if eq $n 1 }}issue{{ else }}issues{{ end }} — open Site Lint report">
+      <span class="post-lint-count">{{ $n }}</span>
+    </a>
+    {{- end -}}
+    {{- with $label -}}
     <span class="post-sash {{ $cls }}">{{ . }}</span>
+    {{- end -}}
   </div>
   {{- end -}}
 {{- end -}}
