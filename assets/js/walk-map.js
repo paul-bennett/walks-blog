@@ -14,14 +14,15 @@
     if (isLocal) {
       banner.textContent = "LOCAL PREVIEW — served from " + window.location.host;
     } else {
-      const preUrl = preMeta.dataset.url || "";
+      const preUrl = (preMeta.dataset.url || "").trim();
+      const safePreUrl = /^(https?:\/\/|\/(?!\/))/i.test(preUrl) ? preUrl : "";
       const preText = preMeta.dataset.text || "Pre-launch preview site";
-      if (preUrl && preText.includes("{url}")) {
+      if (safePreUrl && preText.includes("{url}")) {
         const parts = preText.split("{url}");
         banner.appendChild(document.createTextNode(parts[0]));
         const a = document.createElement("a");
-        a.href = preUrl;
-        a.textContent = preUrl;
+        a.href = safePreUrl;
+        a.textContent = safePreUrl;
         banner.appendChild(a);
         banner.appendChild(document.createTextNode(parts.slice(1).join("{url}")));
       } else {
@@ -161,10 +162,15 @@
 
   function resolveRootUrl(root, url) {
     if (!url) return "";
-    if (root && root !== "/" && url.startsWith("/") && !url.startsWith("//")) {
-      return root + url.slice(1);
+    const trimmed = String(url).trim();
+    if (!trimmed || trimmed.startsWith("//")) return "";
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:/i.test(trimmed)) {
+      return "";
     }
-    return url;
+    if (root && root !== "/" && trimmed.startsWith("/")) {
+      return root + trimmed.slice(1);
+    }
+    return trimmed;
   }
 
   function escapeHtml(s) {
@@ -1951,20 +1957,20 @@
             const href = resolveRootUrl(root, p.url);
             const routePart = p.from && p.to ? `<br><span style="color:#666;">${escapeHtml(p.from)} → ${escapeHtml(p.to)}</span>` : "";
             const datePart = p.date ? ` <span style="color:#666;">(${escapeHtml(p.date)})</span>` : "";
-            return `<strong>~ ${href ? `<a href="${href}">${escapeHtml(label)}</a>` : escapeHtml(label)}</strong>${datePart}${routePart}`;
+            return `<strong>~ ${href ? `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>` : escapeHtml(label)}</strong>${datePart}${routePart}`;
           };
           const bindFeaturePopup = function (feature, lyr) {
             const p = feature.properties || {};
             if (p.kind === "ferry") {
               lyr.bindPopup(formatFerryPopup(p));
-              lyr.bindTooltip(`~ ${p.title || "Ferry crossing"}`, { sticky: true });
+              lyr.bindTooltip(`~ ${escapeHtml(p.title || "Ferry crossing")}`, { sticky: true });
               return;
             }
             if (p.title) {
               const href = resolveRootUrl(root, p.url);
               const datePart = p.date ? ` <span style="color:#666;">(${escapeHtml(p.date)})</span>` : "";
               lyr.bindPopup(
-                (href ? `<a href="${href}">${escapeHtml(p.title)}</a>` : escapeHtml(p.title)) + datePart
+                (href ? `<a href="${escapeHtml(href)}">${escapeHtml(p.title)}</a>` : escapeHtml(p.title)) + datePart
               );
             }
           };
@@ -1996,7 +2002,7 @@
               ferryItems.forEach(function (fr) {
                 const hit = L.polyline(fr.latLngs, { color: FERRY_COLOR, weight: 14, opacity: 0 }).addTo(map);
                 hit.bindPopup(formatFerryPopup(fr.meta || {}));
-                hit.bindTooltip(`~ ${(fr.meta && fr.meta.name) || "Ferry crossing"}`, { sticky: true });
+                hit.bindTooltip(`~ ${escapeHtml((fr.meta && fr.meta.name) || "Ferry crossing")}`, { sticky: true });
                 if (fr.bounds && fr.bounds.isValid()) allBounds.extend(fr.bounds);
               });
             }
@@ -2358,13 +2364,13 @@
               const postUrl = resolveRootUrl(root, ph.post_url);
               const cap = escapeHtml(ph.caption || ph.file || "Photo");
               const postLink = postUrl
-                ? `<a href="${postUrl}">${escapeHtml(ph.post_title || ph.post_url)}</a>`
+                ? `<a href="${escapeHtml(postUrl)}">${escapeHtml(ph.post_title || ph.post_url)}</a>`
                 : escapeHtml(ph.post_title || "");
               const dateStr = ph.date ? ` &middot; ${escapeHtml(ph.date)}` : "";
               const warnHtml = ph.warning ? `<div class="map-photo-warn">${escapeHtml(ph.warning)}</div>` : "";
               const popupHtml =
                 `<div class="map-photo-popup">` +
-                `<a href="${imgUrl}" target="_blank" rel="noopener"><img src="${imgUrl}" alt="${cap}" loading="lazy"></a>` +
+                `<a href="${escapeHtml(imgUrl)}" target="_blank" rel="noopener"><img src="${escapeHtml(imgUrl)}" alt="${cap}" loading="lazy"></a>` +
                 `<div class="map-photo-caption">${cap}</div>` +
                 `<div class="map-photo-meta">${postLink}${dateStr}</div>` +
                 warnHtml +

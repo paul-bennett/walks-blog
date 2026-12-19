@@ -66,8 +66,8 @@ def main() -> None:
         stripped = 0
         checked = 0
         for rel in rel_paths:
-            target = public_dir / rel.lstrip("/")
-            if not target.is_file():
+            target = (public_dir / rel.lstrip("/")).resolve()
+            if not target.is_relative_to(public_dir) or not target.is_file():
                 continue
             checked += 1
             if strip_image_gps_file(target):

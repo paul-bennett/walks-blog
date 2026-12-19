@@ -203,6 +203,12 @@ def test_route_caching_and_rebuild_flag(tmp_path: Path):
     assert r3.returncode == 0, r3.stderr
     assert "0 cached, 2 rebuilt" in r3.stdout
 
+    # Running staging then live must clean up stale maintenance.json on live
+    assert run_prebuild(site, "--staging").returncode == 0
+    assert (site / "data" / "generated" / "maintenance.json").is_file()
+    assert run_prebuild(site).returncode == 0
+    assert not (site / "data" / "generated" / "maintenance.json").exists()
+
 
 def test_live_vs_staging_isolation_and_privacy(built_sites):
     live_out: Path = built_sites["live_out"]
