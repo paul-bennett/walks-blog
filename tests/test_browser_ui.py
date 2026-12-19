@@ -143,11 +143,12 @@ def test_map_year_filter_pills(browser, staging_server_url):
         page.locator('.leaflet-overlay-pane path[stroke-width="5.5"]').first.wait_for(state="attached", timeout=5000)
         assert page.locator(".map-track-hover-popup").count() == 0
 
-        # Click the highlighted track: opens the single unified popup with clickable post link(s)
+        # Click the highlighted track: opens the single unified popup with clickable post link(s) and subtitle
         page.mouse.click(rect["x"], rect["y"])
         popup = page.locator(".map-track-hover-popup").first
         popup.wait_for(state="visible", timeout=5000)
         assert popup.locator(".map-hover-item a").count() >= 1
+        assert "Coastal climb and ferry crossing" in popup.locator(".map-hover-subtitle").first.inner_text()
 
         pill_2025.click()
         assert "is-active" in (pill_2025.get_attribute("class") or "")
