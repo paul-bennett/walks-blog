@@ -1959,7 +1959,11 @@ def main():
         photo_markers: List[Dict] = []
         if strip_loc:
             strip_location_posts.append(url)
-            for img_f in bundle_imgs:
+            strip_candidates = sorted(
+                [f for f in md.parent.iterdir() if f.is_file() and f.suffix.lower() in (*_IMG_EXTS, ".webp", ".avif")],
+                key=lambda f: f.name.lower(),
+            )
+            for img_f in strip_candidates:
                 img_url = f"{url}{img_f.name}"
                 strip_location_images.append(img_url)
                 stripped_images_detail.append(

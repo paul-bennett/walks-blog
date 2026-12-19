@@ -65,9 +65,17 @@ def main() -> None:
         rel_paths = manifest.get("images") or []
         stripped = 0
         checked = 0
+        unsupported = 0
         for rel in rel_paths:
             target = (public_dir / rel.lstrip("/")).resolve()
             if not target.is_relative_to(public_dir) or not target.is_file():
+                continue
+            if target.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+                unsupported += 1
+                print(
+                    f"Postbuild privacy warning ({public_dir.name}): cannot strip metadata from "
+                    f"unsupported image format {rel} (only JPEG/PNG are stripped)."
+                )
                 continue
             checked += 1
             if strip_image_gps_file(target):

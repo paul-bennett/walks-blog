@@ -78,7 +78,7 @@ jobs:
 
       - name: Install Python dependencies
         if: steps.check.outputs.should_build == 'true'
-        run: pip install pyyaml fitdecode "pagefind[bin]"
+        run: pip install -r themes/walks-blog/tools/requirements.txt
 
       - name: Install Hugo Extended
         if: steps.check.outputs.should_build == 'true'

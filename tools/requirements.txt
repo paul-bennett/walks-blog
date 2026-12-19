@@ -1,0 +1,4 @@
+# Pinned Python build-pipeline dependencies for walks-blog
+pyyaml==6.0.4
+fitdecode==0.11.0
+pagefind[bin]==1.6.0

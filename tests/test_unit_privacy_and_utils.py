@@ -72,6 +72,43 @@ def test_postbuild_rejects_path_traversal(tmp_path: Path):
     assert exif_gps.extract_jpeg_gps(outside) is not None
 
 
+def test_strip_jpeg_xmp_location_tags():
+    import struct
+
+    xmp = (
+        b"http://ns.adobe.com/xap/1.0/\x00"
+        b'<x:xmpmeta><rdf:RDF><rdf:Description photoshop:City="Glasgow" Iptc4xmpCore:Location="Home St">'
+        b"<photoshop:Country>Scotland</photoshop:Country>"
+        b"<dc:title>Keep Me</dc:title>"
+        b"</rdf:Description></rdf:RDF></x:xmpmeta>"
+    )
+    app1 = b"\xff\xe1" + struct.pack(">H", len(xmp) + 2) + xmp
+    jpg = b"\xff\xd8" + app1 + b"\xff\xd9"
+    cleaned, changed = exif_gps.strip_jpeg_gps(jpg)
+    assert changed is True
+    assert b"Glasgow" not in cleaned
+    assert b"Home St" not in cleaned
+    assert b"Scotland" not in cleaned
+    assert b"Keep Me" in cleaned
+
+
+def test_postbuild_warns_on_unsupported_strip_format(tmp_path: Path):
+    import json
+    from conftest import run_postbuild
+
+    root = tmp_path / "site"
+    (root / "data" / "generated").mkdir(parents=True)
+    pub = tmp_path / "public"
+    (pub / "2025" / "05" / "01" / "walk").mkdir(parents=True)
+    (pub / "2025" / "05" / "01" / "walk" / "photo.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
+    (root / "data" / "generated" / "strip_location.json").write_text(
+        json.dumps({"images": ["/2025/05/01/walk/photo.webp"]}), encoding="utf-8"
+    )
+    res = run_postbuild(root, pub, "--no-search")
+    assert res.returncode == 0, res.stderr
+    assert "cannot strip metadata from unsupported image format" in res.stdout
+
+
 def test_check_scheduled_due_vs_future_vs_live(tmp_path: Path):
     posts = tmp_path / "content" / "posts"
     p_due = posts / "2026" / "05" / "01" / "due-walk"

@@ -34,8 +34,9 @@ _TIFF_TYPE_SIZE = {
     12: 8,
 }
 
-_XMP_GPS_ATTR_RE = re.compile(rb'\s+exif:GPS[A-Za-z0-9_]*="[^"]*"')
-_XMP_GPS_ELEM_RE = re.compile(rb"<exif:GPS[A-Za-z0-9_]*\b[^>]*>.*?</exif:GPS[A-Za-z0-9_]*>", re.DOTALL)
+_XMP_LOC_TAG = rb"(?:exif:GPS[A-Za-z0-9_]*|photoshop:(?:City|State|Country)|Iptc4xmpCore:(?:Location|Sublocation|CountryCode))"
+_XMP_GPS_ATTR_RE = re.compile(rb"\s+" + _XMP_LOC_TAG + rb'="[^"]*"')
+_XMP_GPS_ELEM_RE = re.compile(rb"<(" + _XMP_LOC_TAG + rb")\b[^>]*>.*?</\1>", re.DOTALL)
 
 
 def _iter_jpeg_segments(data: bytes):
