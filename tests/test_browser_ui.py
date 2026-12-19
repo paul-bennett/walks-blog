@@ -134,8 +134,19 @@ def test_map_year_filter_pills(browser, staging_server_url):
 
         pill_2025 = page.locator('.map-filter-pill[data-year="2025"]').first
         pill_2025.wait_for(state="visible", timeout=8000)
+
+        # Hover over the rendered track path on /map/ and verify hover highlight + clickable popup
+        track_path = page.locator(".leaflet-overlay-pane path.leaflet-interactive").first
+        track_path.wait_for(state="attached", timeout=8000)
+        rect = track_path.evaluate("el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.15 }; }")
+        page.mouse.move(rect["x"], rect["y"])
+        popup = page.locator(".map-track-hover-popup").first
+        popup.wait_for(state="visible", timeout=5000)
+        assert popup.locator(".map-hover-item a").count() >= 1
+
         pill_2025.click()
         assert "is-active" in (pill_2025.get_attribute("class") or "")
+        assert page_errors == []
     finally:
         ctx.close()
 
