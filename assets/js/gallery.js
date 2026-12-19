@@ -187,4 +187,27 @@
       });
     });
   });
+
+  // Keyboard navigation (← / →) for single-post prev/next header links
+  document.addEventListener("DOMContentLoaded", function () {
+    const prevLink = document.querySelector('a[data-post-nav="prev"]');
+    const nextLink = document.querySelector('a[data-post-nav="next"]');
+    if (!prevLink && !nextLink) return;
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      const t = ev.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName))) return;
+      const rootEl = document.documentElement;
+      if (rootEl.classList.contains("has-fullscreen-map") || rootEl.classList.contains("has-lint-modal")) return;
+      if (document.querySelector(".post-lightbox:not([hidden])")) return;
+
+      const link = ev.key === "ArrowLeft" ? prevLink : nextLink;
+      if (link && link.href) {
+        ev.preventDefault();
+        window.location.href = link.href;
+      }
+    });
+  });
 })();
