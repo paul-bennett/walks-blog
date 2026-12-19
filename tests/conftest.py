@@ -110,13 +110,23 @@ def make_jpeg_with_gps(lat: float, lon: float) -> bytes:
 
 def make_png_with_exif() -> bytes:
     """Create a tiny valid 1x1 PNG containing an eXIf chunk."""
+    return make_png_with_gps(56.812345, -5.123456)
+
+
+def make_png_with_gps(lat: float, lon: float) -> bytes:
+    """Create a tiny valid 1x1 PNG containing an eXIf chunk with a TIFF GPSInfo IFD."""
     def _chunk(ctype: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
 
+    # Extract the TIFF bytes from make_jpeg_with_gps (skip SOI + APP1 header + "Exif\0\0")
+    jpg = make_jpeg_with_gps(lat, lon)
+    app1_len = struct.unpack(">H", jpg[4:6])[0]
+    tiff = jpg[6 + 6 : 4 + app1_len]
+
     sig = b"\x89PNG\r\n\x1a\n"
     ihdr = _chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
-    exif = _chunk(b"eXIf", b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00")
+    exif = _chunk(b"eXIf", tiff)
     idat = _chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00"))
     iend = _chunk(b"IEND", b"")
     return sig + ihdr + exif + idat + iend

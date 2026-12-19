@@ -99,61 +99,98 @@ def _read_rationals(tiff: bytes, endian: str, off: int, count: int) -> Optional[
     return vals
 
 
+def _extract_tiff_gps(tiff: bytes) -> Optional[Tuple[float, float]]:
+    """Return (lat, lon) in decimal degrees from a TIFF/EXIF block's GPS IFD, or None."""
+    hdr = _parse_tiff_header(tiff)
+    if not hdr:
+        return None
+    endian, ifd0_off = hdr
+    num_entries = struct.unpack(endian + "H", tiff[ifd0_off : ifd0_off + 2])[0]
+    gps_off = None
+    for i in range(num_entries):
+        eoff = ifd0_off + 2 + i * 12
+        if eoff + 12 > len(tiff):
+            break
+        tag, typ, cnt, val_or_off = struct.unpack(endian + "HHII", tiff[eoff : eoff + 12])
+        if tag == 0x8825:  # GPSInfo IFD pointer
+            gps_off = val_or_off
+            break
+    if gps_off is None or gps_off + 2 > len(tiff):
+        return None
+
+    gps_entries = struct.unpack(endian + "H", tiff[gps_off : gps_off + 2])[0]
+    lat_ref = lon_ref = None
+    lat_dms = lon_dms = None
+    for i in range(gps_entries):
+        eoff = gps_off + 2 + i * 12
+        if eoff + 12 > len(tiff):
+            break
+        tag, typ, cnt, val_or_off = struct.unpack(endian + "HHII", tiff[eoff : eoff + 12])
+        raw_val = tiff[eoff + 8 : eoff + 12]
+        if tag == 0x0001 and typ == 2 and cnt >= 1:
+            lat_ref = raw_val[0:1].decode("ascii", errors="ignore").upper()
+        elif tag == 0x0003 and typ == 2 and cnt >= 1:
+            lon_ref = raw_val[0:1].decode("ascii", errors="ignore").upper()
+        elif tag == 0x0002 and typ == 5 and cnt == 3:
+            lat_dms = _read_rationals(tiff, endian, val_or_off, 3)
+        elif tag == 0x0004 and typ == 5 and cnt == 3:
+            lon_dms = _read_rationals(tiff, endian, val_or_off, 3)
+
+    if not (lat_dms and lon_dms and lat_ref in ("N", "S") and lon_ref in ("E", "W")):
+        return None
+    lat = lat_dms[0] + lat_dms[1] / 60.0 + lat_dms[2] / 3600.0
+    lon = lon_dms[0] + lon_dms[1] / 60.0 + lon_dms[2] / 3600.0
+    if lat_ref == "S":
+        lat = -lat
+    if lon_ref == "W":
+        lon = -lon
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+    if abs(lat) < 1e-6 and abs(lon) < 1e-6:
+        return None
+    return round(lat, 6), round(lon, 6)
+
+
 def extract_jpeg_gps(source: Path | bytes) -> Optional[Tuple[float, float]]:
     """Return (lat, lon) in decimal degrees from a JPEG's EXIF GPS IFD, or None."""
     data = source.read_bytes() if isinstance(source, Path) else source
     for marker, payload, _, _ in _iter_jpeg_segments(data):
         if marker != 0xE1 or not payload.startswith(_EXIF_PREFIX):
             continue
-        tiff = payload[len(_EXIF_PREFIX) :]
-        hdr = _parse_tiff_header(tiff)
-        if not hdr:
-            continue
-        endian, ifd0_off = hdr
-        num_entries = struct.unpack(endian + "H", tiff[ifd0_off : ifd0_off + 2])[0]
-        gps_off = None
-        for i in range(num_entries):
-            eoff = ifd0_off + 2 + i * 12
-            if eoff + 12 > len(tiff):
-                break
-            tag, typ, cnt, val_or_off = struct.unpack(endian + "HHII", tiff[eoff : eoff + 12])
-            if tag == 0x8825:  # GPSInfo IFD pointer
-                gps_off = val_or_off
-                break
-        if gps_off is None or gps_off + 2 > len(tiff):
-            return None
+        gps = _extract_tiff_gps(payload[len(_EXIF_PREFIX) :])
+        if gps is not None:
+            return gps
+    return None
 
-        gps_entries = struct.unpack(endian + "H", tiff[gps_off : gps_off + 2])[0]
-        lat_ref = lon_ref = None
-        lat_dms = lon_dms = None
-        for i in range(gps_entries):
-            eoff = gps_off + 2 + i * 12
-            if eoff + 12 > len(tiff):
-                break
-            tag, typ, cnt, val_or_off = struct.unpack(endian + "HHII", tiff[eoff : eoff + 12])
-            raw_val = tiff[eoff + 8 : eoff + 12]
-            if tag == 0x0001 and typ == 2 and cnt >= 1:
-                lat_ref = raw_val[0:1].decode("ascii", errors="ignore").upper()
-            elif tag == 0x0003 and typ == 2 and cnt >= 1:
-                lon_ref = raw_val[0:1].decode("ascii", errors="ignore").upper()
-            elif tag == 0x0002 and typ == 5 and cnt == 3:
-                lat_dms = _read_rationals(tiff, endian, val_or_off, 3)
-            elif tag == 0x0004 and typ == 5 and cnt == 3:
-                lon_dms = _read_rationals(tiff, endian, val_or_off, 3)
 
-        if not (lat_dms and lon_dms and lat_ref in ("N", "S") and lon_ref in ("E", "W")):
+def extract_png_gps(source: Path | bytes) -> Optional[Tuple[float, float]]:
+    """Return (lat, lon) in decimal degrees from a PNG's eXIf chunk, or None."""
+    data = source.read_bytes() if isinstance(source, Path) else source
+    if not data.startswith(_PNG_SIG):
+        return None
+    pos = len(_PNG_SIG)
+    n = len(data)
+    while pos + 12 <= n:
+        chunk_len = struct.unpack(">I", data[pos : pos + 4])[0]
+        chunk_type = data[pos + 4 : pos + 8]
+        chunk_end = pos + 12 + chunk_len
+        if chunk_end > n:
             return None
-        lat = lat_dms[0] + lat_dms[1] / 60.0 + lat_dms[2] / 3600.0
-        lon = lon_dms[0] + lon_dms[1] / 60.0 + lon_dms[2] / 3600.0
-        if lat_ref == "S":
-            lat = -lat
-        if lon_ref == "W":
-            lon = -lon
-        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-            return None
-        if abs(lat) < 1e-6 and abs(lon) < 1e-6:
-            return None
-        return round(lat, 6), round(lon, 6)
+        if chunk_type == b"eXIf":
+            gps = _extract_tiff_gps(data[pos + 8 : pos + 8 + chunk_len])
+            if gps is not None:
+                return gps
+        pos = chunk_end
+    return None
+
+
+def extract_image_gps(path: Path) -> Optional[Tuple[float, float]]:
+    """Return (lat, lon) from a JPEG or PNG image's EXIF GPS metadata, or None."""
+    ext = path.suffix.lower()
+    if ext in (".jpg", ".jpeg"):
+        return extract_jpeg_gps(path)
+    if ext == ".png":
+        return extract_png_gps(path)
     return None
 
 

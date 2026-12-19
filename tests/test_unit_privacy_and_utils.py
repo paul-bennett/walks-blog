@@ -31,16 +31,45 @@ def test_jpeg_exif_gps_extract_and_strip(tmp_path: Path):
 
 
 def test_png_exif_chunk_strip(tmp_path: Path):
+    lat_in, lon_in = 56.812345, -5.123456
     png_bytes = make_png_with_exif()
     assert b"eXIf" in png_bytes
+    extracted = exif_gps.extract_png_gps(png_bytes)
+    assert extracted is not None
+    assert abs(extracted[0] - lat_in) < 1e-4
+    assert abs(extracted[1] - lon_in) < 1e-4
+
     stripped, changed = exif_gps.strip_png_exif(png_bytes)
     assert changed is True
     assert b"eXIf" not in stripped
+    assert exif_gps.extract_png_gps(stripped) is None
 
     p = tmp_path / "photo.png"
     p.write_bytes(png_bytes)
+    assert exif_gps.extract_image_gps(p) is not None
     assert exif_gps.strip_image_gps_file(p) is True
     assert b"eXIf" not in p.read_bytes()
+    assert exif_gps.extract_image_gps(p) is None
+
+
+def test_postbuild_rejects_path_traversal(tmp_path: Path):
+    import json
+    from conftest import run_postbuild
+
+    root = tmp_path / "site"
+    (root / "data" / "generated").mkdir(parents=True)
+    pub = tmp_path / "public"
+    pub.mkdir()
+
+    outside = tmp_path / "outside.jpg"
+    outside.write_bytes(make_jpeg_with_gps(56.8, -5.1))
+    (root / "data" / "generated" / "strip_location.json").write_text(
+        json.dumps({"images": ["../outside.jpg"]}), encoding="utf-8"
+    )
+    res = run_postbuild(root, pub, "--no-search")
+    assert res.returncode == 0, res.stderr
+    # File outside public_dir must NEVER be modified
+    assert exif_gps.extract_jpeg_gps(outside) is not None
 
 
 def test_check_scheduled_due_vs_future_vs_live(tmp_path: Path):

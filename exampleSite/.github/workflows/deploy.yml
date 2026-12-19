@@ -24,6 +24,9 @@ concurrency:
   group: build-and-publish
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   build-and-publish:
     runs-on: ubuntu-latest
@@ -51,7 +54,7 @@ jobs:
             mkdir -p ~/.ssh
             printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_built_repo
             chmod 600 ~/.ssh/id_built_repo
-            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+            printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
             export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_built_repo -o IdentitiesOnly=yes"
             tmp=$(mktemp -d)
             if git clone --quiet --filter=blob:none --no-checkout --depth 1 --branch live --single-branch "git@github.com:${BUILT_REPO}.git" "$tmp" 2>/dev/null; then
@@ -95,10 +98,11 @@ jobs:
         if: steps.check.outputs.should_build == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STAGING_BASE_URL: ${{ vars.STAGING_BASE_URL || 'https://staging.example.org/' }}
         run: |
           python3 themes/walks-blog/tools/prebuild.py --staging
           hugo --config hugo.toml,config/staging/hugo.toml \
-            --baseURL "${{ vars.STAGING_BASE_URL || 'https://staging.example.org/' }}" \
+            --baseURL "$STAGING_BASE_URL" \
             --minify --gc --destination public-staging
           python3 themes/walks-blog/tools/postbuild.py public-staging
 
@@ -119,7 +123,7 @@ jobs:
             mkdir -p ~/.ssh
             printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_built_repo
             chmod 600 ~/.ssh/id_built_repo
-            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+            printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
           fi
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_built_repo -o IdentitiesOnly=yes"
           REMOTE="git@github.com:${BUILT_REPO}.git"

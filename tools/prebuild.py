@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
-from exif_gps import extract_jpeg_gps
+from exif_gps import extract_image_gps
 
 KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
@@ -1977,9 +1977,7 @@ def main():
             captions = extract_md_image_captions(body)
             ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
             for img_f in bundle_imgs:
-                if img_f.suffix.lower() not in (".jpg", ".jpeg"):
-                    continue
-                gps = extract_jpeg_gps(img_f)
+                gps = extract_image_gps(img_f)
                 if not gps:
                     continue
                 matched_strip_zone = None
@@ -4599,6 +4597,10 @@ def main():
             ),
             encoding="utf-8",
         )
+    else:
+        maint_json_path = gen_data / "maintenance.json"
+        if maint_json_path.exists():
+            maint_json_path.unlink()
 
     print("Prebuild complete:")
     print(f"  {len(posts)} posts")
