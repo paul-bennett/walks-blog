@@ -236,10 +236,12 @@ def test_live_vs_staging_isolation_and_privacy(built_sites):
     assert exif_gps.extract_jpeg_gps(src_home) is not None, "Source photo in content/posts/ was mutated!"
     assert exif_gps.extract_jpeg_gps(pub_safe) is not None, "Safe photo outside exclusion zone lost GPS!"
 
-    # Staging build MUST emit maintenance/lint, maintenance/photo-map, and draft posts
+    # Staging build MUST emit maintenance/lint, maintenance/photo-map, draft posts, and post lint badges
     assert (staging_out / "maintenance" / "lint" / "index.html").is_file()
     assert (staging_out / "maintenance" / "photo-map" / "index.html").is_file()
     assert (staging_out / "2026" / "07" / "01" / "draft-walk" / "index.html").is_file()
+    assert "post-lint-badge" in (staging_out / "index.html").read_text(encoding="utf-8")
+    assert "post-lint-badge" not in (live_out / "index.html").read_text(encoding="utf-8")
 
 
 def test_rendered_html_features(built_sites):
