@@ -1787,17 +1787,21 @@ def main():
                     )
                 if pub_gpx_data["coord_segments"]:
                     clean_gpx_name = f"{route_key}.gpx"
+                    route_props = {
+                        "title": title,
+                        "url": url,
+                        "date": date_ymd,
+                        "categories": post_cats,
+                        "color": track_color,
+                        "color_label": track_color_label,
+                    }
+                    post_subtitle = str(fm.get("subtitle") or "").strip()
+                    if post_subtitle:
+                        route_props["subtitle"] = post_subtitle
                     all_route_features.append(
                         {
                             "type": "Feature",
-                            "properties": {
-                                "title": title,
-                                "url": url,
-                                "date": date_ymd,
-                                "categories": post_cats,
-                                "color": track_color,
-                                "color_label": track_color_label,
-                            },
+                            "properties": route_props,
                             "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                         }
                     )
@@ -1887,17 +1891,21 @@ def main():
                 if not strip_loc and pub_gpx_data and pub_gpx_data["coord_segments"]:
                     clean_gpx_name = f"{route_key}.gpx"
                     write_clean_gpx(clean_gpx_path, title, pub_gpx_data["segments"])
+                    route_props = {
+                        "title": title,
+                        "url": url,
+                        "date": date_ymd,
+                        "categories": post_cats,
+                        "color": track_color,
+                        "color_label": track_color_label,
+                    }
+                    post_subtitle = str(fm.get("subtitle") or "").strip()
+                    if post_subtitle:
+                        route_props["subtitle"] = post_subtitle
                     all_route_features.append(
                         {
                             "type": "Feature",
-                            "properties": {
-                                "title": title,
-                                "url": url,
-                                "date": date_ymd,
-                                "categories": post_cats,
-                                "color": track_color,
-                                "color_label": track_color_label,
-                            },
+                            "properties": route_props,
                             "geometry": track_geometry(pub_gpx_data["coord_segments"]),
                         }
                     )
@@ -2395,6 +2403,8 @@ def main():
                 "url": p["url"],
                 "date": p["date_ymd"],
             }
+            if p.get("subtitle"):
+                props["subtitle"] = str(p["subtitle"]).strip()
             if has_track:
                 props.update(
                     {
@@ -2600,10 +2610,13 @@ def main():
                 stage_row["slug"] = stage_slug
             stage_rows.append(stage_row)
             if s["coord_segments"]:
+                wf_props = {"title": s["title"], "url": s["url"], "stage": idx, "color": s["track_color"]}
+                if s.get("subtitle"):
+                    wf_props["subtitle"] = str(s["subtitle"]).strip()
                 walk_features.append(
                     {
                         "type": "Feature",
-                        "properties": {"title": s["title"], "url": s["url"], "stage": idx, "color": s["track_color"]},
+                        "properties": wf_props,
                         "geometry": track_geometry(s["coord_segments"]),
                     }
                 )

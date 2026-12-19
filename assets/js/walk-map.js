@@ -1971,8 +1971,9 @@
             if (p.title) {
               const href = resolveRootUrl(root, p.url);
               const datePart = p.date ? ` <span style="color:#666;">(${escapeHtml(p.date)})</span>` : "";
+              const subPart = p.subtitle ? `<br><span style="color:#666;">${escapeHtml(p.subtitle)}</span>` : "";
               lyr.bindPopup(
-                (href ? `<a href="${escapeHtml(href)}">${escapeHtml(p.title)}</a>` : escapeHtml(p.title)) + datePart
+                (href ? `<a href="${escapeHtml(href)}">${escapeHtml(p.title)}</a>` : escapeHtml(p.title)) + datePart + subPart
               );
             }
           };
@@ -2142,6 +2143,9 @@
                 const labelHtml = href
                   ? `<a href="${escapeHtml(href)}">${prefix}${escapeHtml(title)}</a>`
                   : `<span>${prefix}${escapeHtml(title)}</span>`;
+                const subtitleHtml = p.subtitle
+                  ? `<span class="map-hover-subtitle">${escapeHtml(p.subtitle)}</span>`
+                  : "";
                 const metaParts = [];
                 if (p.stage) metaParts.push(`Stage ${escapeHtml(String(p.stage))}`);
                 if (p.date) metaParts.push(escapeHtml(p.date));
@@ -2151,7 +2155,7 @@
                 return (
                   `<li class="map-hover-item" data-hover-key="${escapeHtml(it.key)}">` +
                   `<span class="map-hover-swatch" style="background:${escapeHtml(it.color)};"></span>` +
-                  `<span class="map-hover-text">${labelHtml}${metaHtml}</span>` +
+                  `<span class="map-hover-text">${labelHtml}${subtitleHtml}${metaHtml}</span>` +
                   `</li>`
                 );
               });

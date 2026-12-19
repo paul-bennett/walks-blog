@@ -2219,6 +2219,11 @@ html.has-lint-modal body {
 .map-hover-text a:hover {
   text-decoration: underline;
 }
+.map-hover-subtitle {
+  font-size: 0.78rem;
+  font-style: italic;
+  color: var(--text);
+}
 .map-hover-meta {
   font-size: 0.76rem;
   color: var(--text-muted);
