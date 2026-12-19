@@ -136,13 +136,13 @@ def test_process_track_exclusions_trim_vs_warn():
 
 
 def test_match_gpx_to_hills_hit_nearmiss_and_far():
-    assert prebuild.HILL_MATCH_ELEV_TOLERANCE_M == 50.0
+    assert prebuild.HILL_MATCH_ELEV_TOLERANCE_M == 30.0
     hills = {
         1: {"name": "Direct Hit", "metres": 900.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},
         2: {"name": "Near Miss", "metres": 890.0, "lat": 56.80050, "lon": -5.10000, "classes": ["C"]},  # ~55m north
         3: {"name": "Far Away", "metres": 800.0, "lat": 56.81000, "lon": -5.10000, "classes": ["Ma"]},  # ~1.1km north
-        4: {"name": "Within 50m Elev", "metres": 945.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},  # 40m above 905m
-        5: {"name": "Over 50m Elev", "metres": 965.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},  # 60m above 905m
+        4: {"name": "Within 30m Elev", "metres": 925.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},  # 20m above 905m
+        5: {"name": "Over 30m Elev", "metres": 945.0, "lat": 56.80000, "lon": -5.10000, "classes": ["M"]},  # 40m above 905m
     }
     pts = [
         (56.7990, -5.1000, 850.0),
