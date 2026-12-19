@@ -59,9 +59,11 @@ You can also pass a single string (`maintenance_ignore: missing-track`) or suppr
 | [`broken-links`](#broken-links) | `error` | Structure & Links | Dead internal link, image, or `relref` target |
 | [`unknown-category`](#unknown-category) | `error` | Taxonomy | Post category not defined in `data/taxonomy_tree.yaml` |
 | [`uncategorised`](#uncategorised) | `error` | Taxonomy | Post has no categories assigned |
+| [`duplicate-tags`](#duplicate-tags) | `error` | Taxonomy | Post `tags` list contains duplicate entries (case-/slug-insensitive) |
 | [`invalid-ferry-spec`](#invalid-ferry-spec) | `error` | Walk & GPS | Malformed entry in front-matter `ferries` |
 | [`distance-discrepancy`](#distance-discrepancy) | `warning` | Walk & GPS | Front-matter distance differs significantly from GPX/FIT track |
 | [`ascent-discrepancy`](#ascent-discrepancy) | `warning` | Walk & GPS | Front-matter `ascent_m` differs significantly from GPX/FIT track |
+| [`duration-discrepancy`](#duration-discrepancy) | `warning` | Walk & GPS | Front-matter duration differs significantly from GPX/FIT track |
 | [`implausible-walk-stats`](#implausible-walk-stats) | `warning` | Walk & GPS | `moving_duration > elapsed_duration` or implausible walking pace |
 | [`missing-walk-data`](#missing-walk-data) | `warning` | Walk & GPS | Walk post missing distance, ascent, or duration in front matter |
 | [`missing-subtitle`](#missing-subtitle) | `warning` | Walk & GPS | Walk post (or `walk_legs` entry) missing `subtitle` |
@@ -293,6 +295,39 @@ ascent_m: 1380
 **Fix:** Convert `ascent_m` to metres (or add `maintenance_ignore: [ascent-discrepancy]` if the GPS barometric/SRTM data is known to be noisy):
 ```yaml
 ascent_m: 420
+```
+
+---
+
+### `duration-discrepancy`
+- **Severity:** `warning`
+- **What it checks:** Compares front-matter duration (`elapsed_duration`, `moving_duration`, or `duration`, including summed `walk_legs`) against the elapsed and moving durations derived from the post's GPX/FIT track(s). Triggers when the difference is both **greater than 20 minutes** and **greater than 25%** of the front-matter value. For posts specifying only `duration`, the check compares against whichever of track elapsed or moving time is closer.
+
+**Example infraction:**
+```yaml
+# GPX track spans 3:45 elapsed (3:10 moving), but a typo entered 1:45
+elapsed_duration: "1:45"
+```
+
+**Fix:** Correct the front-matter duration, omit it so it is derived automatically from the track, or dismiss with `maintenance_ignore: [duration-discrepancy]`:
+```yaml
+elapsed_duration: "3:45"
+```
+
+---
+
+### `duplicate-tags`
+- **Severity:** `error`
+- **What it checks:** Verifies that every entry in a post's front-matter `tags` list is unique (matched case- and slug-insensitively, e.g. `"Coast"` and `"coast"`, or `"Wild Camping"` and `"wild-camping"`).
+
+**Example infraction:**
+```yaml
+tags: ["Coast", "Munros", "coast"]
+```
+
+**Fix:** Remove the duplicate tag entry:
+```yaml
+tags: ["Coast", "Munros"]
 ```
 
 ---
