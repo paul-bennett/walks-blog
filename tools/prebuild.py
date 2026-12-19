@@ -45,7 +45,7 @@ KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
 
 # Track cache schema version (bump whenever cached route/hill results change)
-ROUTE_CACHE_VERSION = 5
+ROUTE_CACHE_VERSION = 6
 
 # Track simplification, segmentation & elevation profiles
 SIMPLIFY_DP_EPS_DEG = 0.00015                  # Douglas-Peucker tolerance in degrees (~15 m)
@@ -65,7 +65,7 @@ GAP_FM_DIST_TRUST_RATIO = 0.8                  # Use front-matter distance for s
 
 # DoBIH hill summit matching & near misses
 HILL_MATCH_RADIUS_M = 25.0                     # Max horizontal distance (m) from summit for automatic bag
-HILL_MATCH_ELEV_TOLERANCE_M = 50.0             # Max vertical difference (m) from DoBIH height for automatic bag
+HILL_MATCH_ELEV_TOLERANCE_M = 30.0             # Max vertical difference (m) from DoBIH height for automatic bag
 HILL_NEAR_MISS_RADIUS_M = 100.0                # Outer horizontal radius (m) for reporting DoBIH near misses
 HILL_BBOX_PAD_LAT_DEG = 0.002                  # Latitude bounding-box pre-filter pad (~220 m)
 HILL_BBOX_PAD_LON_DEG = 0.003                  # Longitude bounding-box pre-filter pad (~180 m at UK latitudes)
@@ -1242,7 +1242,7 @@ def match_gpx_to_hills(
     hills: Dict[int, Dict],
     extra_ids: Optional[List[int]] = None,
 ) -> Tuple[List[int], List[Dict], Dict[str, int]]:
-    """Match GPX points against DoBIH summits: hit <= 25m (+ 50m vertical), near miss 25-100m.
+    """Match GPX points against DoBIH summits: hit <= 25m (+ 30m vertical), near miss 25-100m.
 
     Returns (ordered_hits, near_misses, hill_order) where ordered_hits is sorted chronologically
     by first summit pass along pts, and hill_order maps str(hid) -> point index along pts
