@@ -197,6 +197,8 @@ def test_site_lint_modal_inspector_and_stepping(browser, staging_server_url):
         page.goto(f"{staging_server_url}/", wait_until="load")
         badge = page.locator(".post-lint-badge").first
         badge.wait_for(state="visible", timeout=5000)
+        tip = badge.get_attribute("title") or ""
+        assert "lint issue" in tip and "• [" in tip
         badge.click()
         page.wait_for_url("**/maintenance/lint/?post=*", timeout=5000)
         deep_modal = page.locator(".lint-modal.open, .lint-modal-backdrop.open, [role='dialog']").first
