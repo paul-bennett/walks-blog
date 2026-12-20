@@ -249,12 +249,10 @@ def test_header_post_nav_fixed_position_and_keyboard(browser, staging_server_url
         assert page.locator(".calendar-month .cal-dow-short").first.is_visible()
         assert not page.locator(".calendar-month .cal-dow-narrow").first.is_visible()
 
-        # On narrow screens, .walk-nav keeps prev/trail/next on row 1 and drops only stage stats below
-        page.set_viewport_size({"width": 420, "height": 800})
+        # .walk-nav always keeps prev/trail/next on row 1 and stage stats below on row 2
         page.goto(f"{staging_server_url}/2025/05/01/harbour-to-summit/", wait_until="load")
         wnav = page.locator(".walk-nav").first
         wnav.wait_for(state="visible", timeout=5000)
-        assert "is-stacked" in (wnav.get_attribute("class") or "")
         next_box = wnav.locator(".walk-nav-next").bounding_box()
         trail_box = wnav.locator(".walk-trail-name").bounding_box()
         stats_box = wnav.locator(".walk-stage-stats").bounding_box()
