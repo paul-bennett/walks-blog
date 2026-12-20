@@ -248,6 +248,16 @@ def test_header_post_nav_fixed_position_and_keyboard(browser, staging_server_url
         page.goto(f"{staging_server_url}/2025/05/", wait_until="load")
         assert page.locator(".calendar-month .cal-dow-short").first.is_visible()
         assert not page.locator(".calendar-month .cal-dow-narrow").first.is_visible()
+
+        # On narrow screens, .walk-nav keeps prev/next on row 1 and drops trail details below
+        page.set_viewport_size({"width": 420, "height": 800})
+        page.goto(f"{staging_server_url}/2025/05/01/harbour-to-summit/", wait_until="load")
+        wnav = page.locator(".walk-nav").first
+        wnav.wait_for(state="visible", timeout=5000)
+        assert "is-stacked" in (wnav.get_attribute("class") or "")
+        next_box = wnav.locator(".walk-nav-next").bounding_box()
+        badge_box = wnav.locator(".walk-stage-badge").bounding_box()
+        assert badge_box["y"] > next_box["y"], f"Expected trail badge below prev/next row: {next_box} vs {badge_box}"
         assert page_errors == []
     finally:
         ctx.close()

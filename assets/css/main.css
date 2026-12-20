@@ -201,15 +201,50 @@ blockquote {
   margin-top: 0.75rem;
   padding-top: 0.65rem;
   border-top: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "prev badge next";
+  align-items: center;
+  gap: 0.45rem 0.75rem;
   font-size: 0.9rem;
 }
+.walk-nav-prev {
+  grid-area: prev;
+  text-align: left;
+  white-space: nowrap;
+}
 .walk-stage-badge {
+  grid-area: badge;
+  text-align: center;
   color: var(--text-muted);
   font-size: 0.85rem;
+}
+.walk-nav-next {
+  grid-area: next;
+  text-align: right;
+  white-space: nowrap;
+}
+.walk-nav.is-stacked {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "prev next"
+    "badge badge";
+}
+.walk-nav.is-stacked .walk-nav-prev,
+.walk-nav.is-stacked .walk-nav-next {
+  white-space: normal;
+}
+@media (max-width: 600px) {
+  .walk-nav {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "prev next"
+      "badge badge";
+  }
+  .walk-nav-prev,
+  .walk-nav-next {
+    white-space: normal;
+  }
 }
 .unlinked-stage { color: var(--text-muted); font-style: italic; }
 
