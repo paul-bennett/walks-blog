@@ -8,12 +8,14 @@
       {{ end }}
     </div>
     <div class="walk-stage-badge">
-      <a href="{{ printf "/categories/%s/" $nav.walk_slug | relURL }}">{{ $nav.walk_name }}</a>:
-      {{ if $nav.completed -}}
+      <span class="walk-trail-name"><a href="{{ printf "/categories/%s/" $nav.walk_slug | relURL }}">{{ $nav.walk_name }}</a><span class="walk-trail-colon">:</span></span>
+      <span class="walk-stage-stats">
+      {{- if $nav.completed -}}
         Stage {{ partial "num.html" $nav.stage_num }} of {{ partial "num.html" $nav.stage_total }} — {{ partial "num.html" $nav.cum_mi }} of {{ partial "num.html" $nav.total_mi }} mi walked to date
       {{- else -}}
         Stage {{ partial "num.html" $nav.stage_num }} — {{ partial "num.html" $nav.cum_mi }} mi walked to date
-      {{- end }}
+      {{- end -}}
+      </span>
     </div>
     <div class="walk-nav-next">
       {{ with $nav.next }}

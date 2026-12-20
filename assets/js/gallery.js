@@ -227,10 +227,12 @@
       const origAreas = nav.style.gridTemplateAreas;
       const origPrevWS = prev.style.whiteSpace;
       const origBadgeWS = badge.style.whiteSpace;
+      const origBadgeDisp = badge.style.display;
       const origNextWS = next.style.whiteSpace;
       nav.style.gridTemplateColumns = "max-content max-content max-content";
       nav.style.gridTemplateAreas = '"prev badge next"';
       prev.style.whiteSpace = "nowrap";
+      badge.style.display = "block";
       badge.style.whiteSpace = "nowrap";
       next.style.whiteSpace = "nowrap";
       const needed = Math.ceil(
@@ -243,6 +245,7 @@
       nav.style.gridTemplateAreas = origAreas;
       prev.style.whiteSpace = origPrevWS;
       badge.style.whiteSpace = origBadgeWS;
+      badge.style.display = origBadgeDisp;
       next.style.whiteSpace = origNextWS;
       if (wasStacked) nav.classList.add("is-stacked");
       return needed;
