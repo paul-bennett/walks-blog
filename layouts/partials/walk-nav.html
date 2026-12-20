@@ -2,7 +2,7 @@
 {{ if $navs }}
   {{ range $wslug, $nav := $navs }}
   <div class="walk-nav">
-    <div>
+    <div class="walk-nav-prev">
       {{ with $nav.prev }}
         {{ if .url }}&laquo; <a href="{{ .url }}">{{ .place }}</a>{{ else }}&laquo; <span class="unlinked-stage">{{ .place }}</span>{{ end }}
       {{ end }}
@@ -15,7 +15,7 @@
         Stage {{ partial "num.html" $nav.stage_num }} — {{ partial "num.html" $nav.cum_mi }} mi walked to date
       {{- end }}
     </div>
-    <div>
+    <div class="walk-nav-next">
       {{ with $nav.next }}
         {{ if .url }}<a href="{{ .url }}">{{ .place }}</a> &raquo;{{ else }}<span class="unlinked-stage">{{ .place }}</span> &raquo;{{ end }}
       {{ end }}
