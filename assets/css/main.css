@@ -225,10 +225,27 @@ blockquote {
   white-space: nowrap;
 }
 .walk-nav.is-stacked {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   grid-template-areas:
-    "prev next"
-    "badge badge";
+    "prev trail next"
+    "stats stats stats";
+}
+.walk-nav.is-stacked .walk-stage-badge {
+  display: contents;
+}
+.walk-nav.is-stacked .walk-trail-name {
+  grid-area: trail;
+  text-align: center;
+  font-weight: 600;
+}
+.walk-nav.is-stacked .walk-trail-colon {
+  display: none;
+}
+.walk-nav.is-stacked .walk-stage-stats {
+  grid-area: stats;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
 }
 .walk-nav.is-stacked .walk-nav-prev,
 .walk-nav.is-stacked .walk-nav-next {
@@ -236,10 +253,27 @@ blockquote {
 }
 @media (max-width: 600px) {
   .walk-nav {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     grid-template-areas:
-      "prev next"
-      "badge badge";
+      "prev trail next"
+      "stats stats stats";
+  }
+  .walk-stage-badge {
+    display: contents;
+  }
+  .walk-trail-name {
+    grid-area: trail;
+    text-align: center;
+    font-weight: 600;
+  }
+  .walk-trail-colon {
+    display: none;
+  }
+  .walk-stage-stats {
+    grid-area: stats;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.85rem;
   }
   .walk-nav-prev,
   .walk-nav-next {
