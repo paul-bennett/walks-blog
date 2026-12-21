@@ -108,6 +108,29 @@ def make_jpeg_with_gps(lat: float, lon: float) -> bytes:
     return b"\xff\xd8" + app1 + minimal_body
 
 
+# A real, decodable 1000x600 baseline JPEG (flat colour), zlib-compressed + base64.
+# Hugo can process this one (unlike the minimal 1x1 stubs above), so it exercises
+# the responsive WebP srcset path of the render-image hook.
+_REAL_JPEG_1000x600_Z = (
+    "eNr7f+P/AwYBLzdPNwZGRgYGRiBk+H+bwZlBQ0ZOWU5SQ1lRWVdbw8AmxdHG3NymOiLWM2Viw8xp/Q09XQu2PDu8"
+    "YNWttV09J/6fvvXu6////2cfBBK//j/7+/8HyBBGbV1dG1ObMkfHsh9Le5b+IBn8P8AgyMEUwfyCmVGJgUmQkVmQ"
+    "8f8RBlGwU1EASFhEAF2UAaSYEUMxM0ixIKbiWww8zIxAa5gFGewZGrRmMIyCUTAKRsEoGAWjYBSMglEwCkbBKBg5"
+    "wP7/TQBYIXMB"
+)
+
+
+def make_real_jpeg_with_gps(lat: float, lon: float) -> bytes:
+    """Create a decodable 1000x600 JPEG carrying an EXIF APP1 GPSInfo block."""
+    import base64
+
+    base = zlib.decompress(base64.b64decode(_REAL_JPEG_1000x600_Z))
+    stub = make_jpeg_with_gps(lat, lon)
+    app1_len = struct.unpack(">H", stub[4:6])[0]
+    app1 = stub[2 : 4 + app1_len]
+    assert base[:2] == b"\xff\xd8"
+    return b"\xff\xd8" + app1 + base[2:]
+
+
 def make_png_with_exif() -> bytes:
     """Create a tiny valid 1x1 PNG containing an eXIf chunk."""
     return make_png_with_gps(56.812345, -5.123456)
@@ -310,6 +333,8 @@ A fine coastal walk with a ferry crossing.
         for i in range(12)
     ]
     (p2 / "stage2.gpx").write_text(make_gpx([seg_p2], name="Summit to Cove"), encoding="utf-8")
+    # Real decodable photo (outside all exclusion zones, so the original keeps GPS)
+    (p2 / "cliff-view.jpg").write_bytes(make_real_jpeg_with_gps(56.8300, -5.1000))
     (p2 / "index.md").write_text(
         """---
 title: "Summit Point → Cove Bay"
@@ -323,6 +348,8 @@ duration: "0:45"
 ---
 
 Second stage along the cliffs.
+
+![Looking back along the cliffs](cliff-view.jpg "Cliff view")
 """,
         encoding="utf-8",
     )

@@ -1,5 +1,71 @@
+{{- /* Markdown image render hook.
+
+       When the destination resolves to a raster page resource (JPEG/PNG/WebP)
+       that Hugo can decode, emit a responsive WebP srcset (480/800/1200/1600 px,
+       capped at the original width) and expose the untouched original via
+       data-full for the lightbox / "Full size" link. Hugo never writes EXIF to
+       processed images, so derivatives carry no GPS metadata; the original is
+       still published (and GPS-stripped by tools/postbuild.py where required).
+
+       Falls back to a plain <img> for remote URLs, static/ images, SVG/GIF,
+       missing resources, or files Hugo cannot decode. */ -}}
 {{- $dest := strings.TrimSpace .Destination -}}
+{{- $alt := .Text -}}
+{{- $title := .Title -}}
+{{- $src := $dest -}}
+{{- $srcset := slice -}}
+{{- $width := 0 -}}
+{{- $height := 0 -}}
+{{- $full := "" -}}
 {{- with .Page.Resources.GetMatch $dest -}}
-  {{- $dest = .RelPermalink -}}
+  {{- $orig := . -}}
+  {{- $src = $orig.RelPermalink -}}
+  {{- $ext := lower (path.Ext $orig.Name) -}}
+  {{- if and (eq $orig.ResourceType "image") (in (slice ".jpg" ".jpeg" ".png" ".webp") $ext) -}}
+    {{- $w := 0 -}}
+    {{- with try $orig.Width -}}
+      {{- if not .Err -}}{{- $w = .Value -}}{{- end -}}
+    {{- end -}}
+    {{- if gt $w 0 -}}
+      {{- $targets := slice -}}
+      {{- range slice 480 800 1200 1600 -}}
+        {{- if le . $w -}}{{- $targets = $targets | append . -}}{{- end -}}
+      {{- end -}}
+      {{- /* Always include a full-width derivative when the original is
+             narrower than the largest breakpoint (or smaller than 480). */ -}}
+      {{- if and (lt $w 1600) (not (in $targets $w)) -}}
+        {{- $targets = $targets | append $w -}}
+      {{- end -}}
+      {{- $variants := slice -}}
+      {{- $ok := true -}}
+      {{- range $targets -}}
+        {{- if $ok -}}
+          {{- with try ($orig.Resize (printf "%dx webp q80" .)) -}}
+            {{- if .Err -}}
+              {{- $ok = false -}}
+            {{- else -}}
+              {{- $variants = $variants | append .Value -}}
+            {{- end -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if and $ok (gt (len $variants) 0) -}}
+        {{- range $variants -}}
+          {{- $srcset = $srcset | append (printf "%s %dw" .RelPermalink .Width) -}}
+        {{- end -}}
+        {{- /* Mid-size default src: 800px where available, else the largest. */ -}}
+        {{- $mid := index $variants (sub (len $variants) 1) -}}
+        {{- range $variants -}}{{- if eq .Width 800 -}}{{- $mid = . -}}{{- end -}}{{- end -}}
+        {{- $src = $mid.RelPermalink -}}
+        {{- $width = $mid.Width -}}
+        {{- $height = $mid.Height -}}
+        {{- $full = $orig.RelPermalink -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
-<img src="{{ $dest | safeURL }}" alt="{{ .Text }}"{{ with .Title }} title="{{ . }}"{{ end }} loading="lazy">
+{{- if $full -}}
+<img src="{{ $src | safeURL }}" srcset="{{ delimit $srcset ", " }}" sizes="(max-width: 860px) 100vw, 760px" width="{{ $width }}" height="{{ $height }}" alt="{{ $alt }}"{{ with $title }} title="{{ . }}"{{ end }} loading="lazy" decoding="async" data-full="{{ $full | safeURL }}">
+{{- else -}}
+<img src="{{ $src | safeURL }}" alt="{{ $alt }}"{{ with $title }} title="{{ . }}"{{ end }} loading="lazy">
+{{- end -}}

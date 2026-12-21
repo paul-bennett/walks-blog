@@ -6,5 +6,5 @@
        Optional param: cols="2" or cols="3" (default auto-fit). */ -}}
 {{- $cols := .Get "cols" | default "" -}}
 <div class="post-gallery"{{ with $cols }} style="--gallery-cols:{{ . }};"{{ end }}>
-  {{ .Inner | markdownify }}
+  {{ .Inner | .Page.RenderString }}
 </div>
