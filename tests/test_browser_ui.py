@@ -291,3 +291,49 @@ def test_responsive_image_lightbox_uses_original(browser, staging_server_url):
         assert page_errors == []
     finally:
         ctx.close()
+
+
+def test_mobile_responsive_tables(browser, staging_server_url):
+    """Issue #155: Stages and Hills tables use two-row compact layout at 390px; other data tables scroll with sticky col 1."""
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.set_viewport_size({"width": 390, "height": 844})
+
+        # 1. Stages table on chained walk category page
+        page.goto(f"{staging_server_url}/categories/example-coast-path/", wait_until="load")
+        assert page_errors == []
+        stages_tbl = page.locator("#walk-stages-table")
+        stages_tbl.wait_for(state="visible", timeout=5000)
+        assert not stages_tbl.locator("thead").is_visible()
+        title_box = stages_tbl.locator("td.stage-title-cell").first.bounding_box()
+        date_box = stages_tbl.locator("td.stage-date-cell").first.bounding_box()
+        assert title_box["width"] >= 180, f"Stage title should not be crushed: {title_box}"
+        assert date_box["y"] > title_box["y"], f"Stage date should sit on row 2: {title_box} vs {date_box}"
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+        # 2. Hills list table with mobile sort bar
+        page.goto(f"{staging_server_url}/hills/munros/", wait_until="load")
+        assert page_errors == []
+        hills_tbl = page.locator("table.hills-table").first
+        hills_tbl.wait_for(state="visible", timeout=5000)
+        assert not hills_tbl.locator("thead").is_visible()
+        sort_bar = page.locator(".mobile-table-sort").first
+        sort_bar.wait_for(state="visible", timeout=5000)
+        sort_bar.locator(".mobile-sort-select").select_option("2")  # Height
+        assert sort_bar.locator(".mobile-sort-dir").is_visible()
+        name_box = hills_tbl.locator("td.hill-name-cell").first.bounding_box()
+        sec_box = hills_tbl.locator("td.hill-section-cell").first.bounding_box()
+        assert name_box["width"] >= 180, f"Hill name should not be crushed: {name_box}"
+        assert sec_box["y"] > name_box["y"], f"Hill section/feet should sit on row 2: {name_box} vs {sec_box}"
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+        # 3. Non-card data table (/stats/) uses horizontal scroll wrapper + sticky first column
+        page.goto(f"{staging_server_url}/stats/", wait_until="load")
+        assert page_errors == []
+        first_cell = page.locator(".table-scroll > table.data-table td:first-child").first
+        first_cell.wait_for(state="visible", timeout=5000)
+        assert first_cell.evaluate("el => getComputedStyle(el).position") == "sticky"
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        assert page_errors == []
+    finally:
+        ctx.close()

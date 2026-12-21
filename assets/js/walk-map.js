@@ -2714,10 +2714,22 @@
         row.dataset.origIdx = String(i);
       });
 
-      function sortBy(colIdx, th) {
+      let mobileSelect = null;
+      let mobileDirBtn = null;
+
+      function syncMobileSort(colIdx, dir) {
+        if (mobileSelect) mobileSelect.value = String(colIdx);
+        if (mobileDirBtn) {
+          mobileDirBtn.textContent = dir === "ascending" ? "▲" : "▼";
+          mobileDirBtn.setAttribute("aria-label", dir === "ascending" ? "Sort descending" : "Sort ascending");
+          mobileDirBtn.hidden = false;
+        }
+      }
+
+      function sortBy(colIdx, th, forcedDir) {
         const cur = th.getAttribute("aria-sort");
         const defDir = th.dataset.sortDefault === "desc" ? "descending" : "ascending";
-        const nextDir = cur === "ascending" ? "descending" : cur === "descending" ? "ascending" : defDir;
+        const nextDir = forcedDir || (cur === "ascending" ? "descending" : cur === "descending" ? "ascending" : defDir);
         const mult = nextDir === "ascending" ? 1 : -1;
         const isNum = th.dataset.sortType === "num";
 
@@ -2750,6 +2762,7 @@
         const frag = document.createDocumentFragment();
         rows.forEach(function (r) { frag.appendChild(r); });
         tbody.appendChild(frag);
+        syncMobileSort(colIdx, nextDir);
       }
 
       headers.forEach(function (th, colIdx) {
@@ -2762,10 +2775,63 @@
           }
         });
       });
+
+      if (table.classList.contains("mobile-card-table")) {
+        const bar = document.createElement("div");
+        bar.className = "mobile-table-sort";
+        const label = document.createElement("label");
+        label.textContent = "Sort by ";
+        mobileSelect = document.createElement("select");
+        mobileSelect.className = "mobile-sort-select";
+        const defOpt = document.createElement("option");
+        defOpt.value = "";
+        defOpt.textContent = "Default order";
+        mobileSelect.appendChild(defOpt);
+        headers.forEach(function (th, colIdx) {
+          if (th.classList.contains("no-sort")) return;
+          const opt = document.createElement("option");
+          opt.value = String(colIdx);
+          opt.textContent = (th.textContent || "").trim();
+          mobileSelect.appendChild(opt);
+        });
+        label.appendChild(mobileSelect);
+        mobileDirBtn = document.createElement("button");
+        mobileDirBtn.type = "button";
+        mobileDirBtn.className = "mobile-sort-dir";
+        mobileDirBtn.hidden = true;
+        bar.appendChild(label);
+        bar.appendChild(mobileDirBtn);
+        table.parentNode.insertBefore(bar, table);
+
+        mobileSelect.addEventListener("change", function () {
+          if (mobileSelect.value === "") {
+            headers.forEach(function (h) { h.setAttribute("aria-sort", "none"); });
+            const rows = Array.from(tbody.rows).sort(function (a, b) {
+              return Number(a.dataset.origIdx) - Number(b.dataset.origIdx);
+            });
+            const frag = document.createDocumentFragment();
+            rows.forEach(function (r) { frag.appendChild(r); });
+            tbody.appendChild(frag);
+            mobileDirBtn.hidden = true;
+            return;
+          }
+          const colIdx = Number(mobileSelect.value);
+          const th = headers[colIdx];
+          if (!th) return;
+          const defDir = th.dataset.sortDefault === "desc" ? "descending" : "ascending";
+          sortBy(colIdx, th, defDir);
+        });
+        mobileDirBtn.addEventListener("click", function () {
+          if (mobileSelect.value === "") return;
+          const colIdx = Number(mobileSelect.value);
+          const th = headers[colIdx];
+          if (th) sortBy(colIdx, th);
+        });
+      }
     });
 
-    // Ensure every data-table scrolls horizontally inside its panel rather than overlapping the sidebar
-    document.querySelectorAll("table.data-table").forEach(function (table) {
+    // Ensure every data-table and in-post table scrolls horizontally inside its panel rather than overflowing
+    document.querySelectorAll("table.data-table, .post-content table").forEach(function (table) {
       if (table.closest(".table-scroll")) return;
       const wrap = document.createElement("div");
       wrap.className = "table-scroll";

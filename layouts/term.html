@@ -35,7 +35,7 @@
           </div>
           {{ end }}
         </div>
-        <table class="data-table" id="walk-stages-table">
+        <table class="data-table mobile-card-table stages-table" id="walk-stages-table" data-order="route">
           <thead>
             <tr>
               <th id="stages-num-col">#</th>
@@ -52,17 +52,17 @@
             {{- $chronoCum := cond (gt .cum_mi 0) (printf "%s mi" (partial "num.html" .cum_mi)) "—" -}}
             <tr data-route-num="{{ .stage_num }}" data-chrono-num="{{ .chrono_num }}">
               <td class="stage-num-cell">{{ partial "num.html" .stage_num }}</td>
-              <td>
+              <td class="stage-title-cell">
                 {{ if .url }}
                   <a href="{{ .url }}">{{ .title }}</a>
                 {{ else }}
                   <span class="unlinked-stage">{{ .title }} (unpublished)</span>
                 {{ end }}
               </td>
-              <td style="white-space:nowrap;">{{ .date }}</td>
-              <td style="white-space:nowrap;">{{ if gt .distance_mi 0 }}{{ partial "num.html" .distance_mi }} mi{{ else }}—{{ end }}</td>
-              <td class="stage-cum-cell" style="white-space:nowrap;" data-route-cum="{{ $routeCum }}" data-chrono-cum="{{ $chronoCum }}">{{ $routeCum }}</td>
-              <td style="white-space:nowrap;">{{ if gt .ascent_m 0 }}{{ partial "num.html" .ascent_m }} m{{ else }}—{{ end }}</td>
+              <td class="stage-date-cell" style="white-space:nowrap;">{{ .date }}</td>
+              <td class="stage-dist-cell{{ if not (gt .distance_mi 0) }} is-empty{{ end }}" style="white-space:nowrap;">{{ if gt .distance_mi 0 }}{{ partial "num.html" .distance_mi }} mi{{ else }}—{{ end }}</td>
+              <td class="stage-cum-cell{{ if eq $routeCum "—" }} is-empty{{ end }}" style="white-space:nowrap;" data-route-cum="{{ $routeCum }}" data-chrono-cum="{{ $chronoCum }}">{{ $routeCum }}</td>
+              <td class="stage-ascent-cell{{ if not (gt .ascent_m 0) }} is-empty{{ end }}" style="white-space:nowrap;">{{ if gt .ascent_m 0 }}{{ partial "num.html" .ascent_m }} m{{ else }}—{{ end }}</td>
             </tr>
             {{- $stageNum := .stage_num -}}
             {{- range .ferries_after }}
@@ -89,6 +89,7 @@
             const btn = ev.target.closest("button[data-order]");
             if (!btn) return;
             const byDate = btn.dataset.order === "date";
+            table.dataset.order = byDate ? "date" : "route";
             const stageRows = Array.from(tbody.querySelectorAll("tr:not([data-ferry-row])"));
             const ferryRows = Array.from(tbody.querySelectorAll("tr[data-ferry-row]"));
             const ferryAfterMap = new Map();
@@ -104,7 +105,11 @@
             });
             stageRows.forEach(function (tr) {
               const cumTd = tr.querySelector(".stage-cum-cell");
-              if (cumTd) cumTd.textContent = byDate ? cumTd.dataset.chronoCum : cumTd.dataset.routeCum;
+              if (cumTd) {
+                const cumVal = byDate ? cumTd.dataset.chronoCum : cumTd.dataset.routeCum;
+                cumTd.textContent = cumVal;
+                cumTd.classList.toggle("is-empty", cumVal === "—");
+              }
               tbody.appendChild(tr);
               const attached = ferryAfterMap.get(tr.dataset.routeNum || "");
               if (attached) {
