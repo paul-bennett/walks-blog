@@ -275,3 +275,42 @@ def test_gpx10_undated_malformed_and_dry_run(tmp_path: Path):
     assert undated_out.is_file()
     assert 'xmlns="http://www.topografix.com/GPX/1/1"' in dated_out.read_text(encoding="utf-8")
     assert len(_parse_trkpts(undated_out)) == 2
+
+
+def test_trkpt_time_and_ele_attributes_promoted_and_deduped(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    attr_gpx = (
+        GPX11_HEADER
+        + "  <trk><name>Attr Timestamps</name><trkseg>\n"
+        + '    <trkpt lat="51.719314455986" lon="0.824350118637085" ele="12.5" time="2000-10-21 11:19:34Z" />\n'
+        + '    <trkpt lat="51.720000" lon="0.825000" time="2000-10-21 11:20:34Z" />\n'
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    # Same segment in standard GPX 1.1 element form -> should deduplicate cleanly
+    elem_gpx = (
+        GPX11_HEADER
+        + "  <trk><name>Element Timestamps</name><trkseg>\n"
+        + '    <trkpt lat="51.719314" lon="0.824350"><time>2000-10-21T11:19:34Z</time></trkpt>\n'
+        + '    <trkpt lat="51.720000" lon="0.825000"><time>2000-10-21T11:20:34Z</time></trkpt>\n'
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    _write(in_dir / "a_attr.gpx", attr_gpx)
+    _write(in_dir / "b_elem.gpx", elem_gpx)
+
+    stats = import_gpx.run_import(in_dir, out_dir)
+    assert stats.undated_segments == 0
+    assert stats.days_written == 1
+    assert stats.segments_exact_dupes_dropped == 1
+    assert stats.segments_kept == 1
+
+    daily = out_dir / "2000" / "2000-10" / "2000-10-21.gpx"
+    assert daily.is_file()
+    text = daily.read_text(encoding="utf-8")
+    assert 'time="' not in text
+    assert 'ele="' not in text
+    assert "<ele>12.5</ele>" in text
+    assert "<time>2000-10-21T11:19:34Z</time>" in text
+    assert "<time>2000-10-21T11:20:34Z</time>" in text
+

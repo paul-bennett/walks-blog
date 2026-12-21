@@ -139,6 +139,33 @@ def _normalize_gpx_element(el: ET.Element, inside_extensions: bool = False) -> E
     return new_el
 
 
+def _normalize_trkpt(pt_el: ET.Element) -> ET.Element:
+    """Normalize a <trkpt> to GPX 1.1, promoting non-standard time/ele attributes to child elements."""
+    norm = _normalize_gpx_element(pt_el)
+
+    ele_attr = norm.attrib.pop("ele", None)
+    if ele_attr is not None and ele_attr.strip() and _find_child(norm, "ele") is None:
+        ele_el = ET.Element(_gpx_tag("ele"))
+        ele_el.text = ele_attr.strip()
+        norm.insert(0, ele_el)
+
+    time_attr = norm.attrib.pop("time", None)
+    if time_attr is not None and time_attr.strip() and _find_child(norm, "time") is None:
+        dt = _parse_timestamp(time_attr)
+        time_el = ET.Element(_gpx_tag("time"))
+        time_el.text = _canonical_utc_str(dt) if dt is not None else time_attr.strip()
+        insert_idx = 1 if len(norm) > 0 and _split_tag(norm[0].tag)[1] == "ele" else 0
+        norm.insert(insert_idx, time_el)
+    else:
+        time_el = _find_child(norm, "time")
+        if time_el is not None and time_el.text and " " in time_el.text.strip():
+            dt = _parse_timestamp(time_el.text)
+            if dt is not None:
+                time_el.text = _canonical_utc_str(dt)
+
+    return norm
+
+
 def _parse_timestamp(raw: Optional[str]) -> Optional[datetime.datetime]:
     """Parse an ISO-8601 GPX timestamp into a timezone-aware UTC datetime."""
     if not raw:
@@ -639,7 +666,7 @@ def run_import(
                     _, pname = _split_tag(pt_el.tag)
                     if pname != "trkpt":
                         continue
-                    norm_pt = _normalize_gpx_element(pt_el)
+                    norm_pt = _normalize_trkpt(pt_el)
                     key, dt = _make_point_key(norm_pt)
                     if key is None:
                         continue
