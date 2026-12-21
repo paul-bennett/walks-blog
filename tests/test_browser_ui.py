@@ -263,3 +263,31 @@ def test_header_post_nav_fixed_position_and_keyboard(browser, staging_server_url
         assert page_errors == []
     finally:
         ctx.close()
+
+
+def test_responsive_image_lightbox_uses_original(browser, staging_server_url):
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/2026/06/10/summit-to-cove/", wait_until="load")
+        assert page_errors == []
+
+        img = page.locator('.post-content img[alt="Looking back along the cliffs"]').first
+        img.wait_for(state="visible", timeout=5000)
+        assert ".webp" in (img.get_attribute("src") or "")
+        assert ".webp" in (img.get_attribute("srcset") or "")
+        assert (img.get_attribute("data-full") or "").endswith("cliff-view.jpg")
+
+        # Clicking the responsive WebP image opens the lightbox with the full-size original JPEG
+        img.click()
+        lightbox = page.locator(".post-lightbox").first
+        lightbox.wait_for(state="visible", timeout=5000)
+        lb_img = lightbox.locator(".post-lightbox-img").first
+        orig_link = lightbox.locator(".post-lightbox-orig").first
+        assert (lb_img.get_attribute("src") or "").endswith("cliff-view.jpg")
+        assert (orig_link.get_attribute("href") or "").endswith("cliff-view.jpg")
+
+        page.keyboard.press("Escape")
+        assert not lightbox.is_visible()
+        assert page_errors == []
+    finally:
+        ctx.close()

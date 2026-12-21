@@ -396,3 +396,66 @@ def test_chronological_hill_bag_numbers(built_sites):
     # A post with no hills has no counts line.
     p2_html = (live_out / "2026" / "06" / "10" / "summit-to-cove" / "index.html").read_text(encoding="utf-8")
     assert "post-hill-counts" not in p2_html
+
+
+def test_responsive_webp_post_images_and_exif_privacy(built_sites, tmp_path: Path):
+    """Issue #152: raster bundle photos emit responsive WebP srcset while keeping originals for lightbox and dropping EXIF."""
+    import exif_gps
+    from conftest import make_real_jpeg_with_gps, run_postbuild
+
+    live_out: Path = built_sites["live_out"]
+    post_dir = live_out / "2026" / "06" / "10" / "summit-to-cove"
+    post_html = (post_dir / "index.html").read_text(encoding="utf-8")
+
+    # Responsive WebP srcset with 480/800/1000w (capped at 1000px original width) and data-full pointing to original
+    m = re.search(r'<img\b[^>]*alt="Looking back along the cliffs"[^>]*>', post_html)
+    assert m, "Expected cliff-view.jpg <img> tag in post HTML"
+    tag = m.group(0)
+    assert re.search(r'src="?[^"\s>]+\.webp"?', tag), f"Expected .webp default src in {tag}"
+    assert "srcset=" in tag and "480w" in tag and "800w" in tag and "1000w" in tag, f"Missing srcset widths in {tag}"
+    assert "1200w" not in tag and "1600w" not in tag, f"Should not upscale beyond 1000px in {tag}"
+    assert "sizes=" in tag and "width=" in tag and "height=" in tag, f"Missing responsive attrs in {tag}"
+    assert re.search(r'decoding="?async"?', tag), f"Missing decoding=async in {tag}"
+    assert re.search(r'data-full="?[^"\s>]*cliff-view\.jpg"?', tag), f"Missing data-full original in {tag}"
+
+    # Original JPEG is still published alongside WebP derivatives
+    assert (post_dir / "cliff-view.jpg").is_file()
+    webps = sorted(post_dir.glob("cliff-view*.webp"))
+    assert len(webps) == 3, f"Expected 3 WebP derivatives (480, 800, 1000), got {webps}"
+    for wp in webps:
+        raw = wp.read_bytes()
+        assert raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+        # Hugo strips EXIF from processed derivatives even though the source JPEG had GPS
+        assert b"EXIF" not in raw and b"Exif" not in raw, f"Unexpected EXIF data in WebP derivative {wp.name}"
+
+    # Strip-location post with a real GPS-tagged JPEG: original is GPS-stripped by postbuild and WebP has no EXIF
+    site = create_rich_site(tmp_path)
+    sp = site / "content" / "posts" / "2026" / "06" / "20" / "private-photo-walk"
+    sp.mkdir(parents=True)
+    (sp / "secret.jpg").write_bytes(make_real_jpeg_with_gps(56.8123, -5.1234))
+    (sp / "index.md").write_text(
+        """---
+title: "Private Photo Walk"
+slug: "private-photo-walk"
+date: 2026-06-20T09:00:00Z
+categories: ["Walks"]
+strip_location: true
+---
+
+{{< gallery >}}
+![Garden gate](secret.jpg)
+{{< /gallery >}}
+""",
+        encoding="utf-8",
+    )
+    assert run_prebuild(site).returncode == 0
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+    assert run_postbuild(site, out, "--no-search").returncode == 0
+
+    sp_out = out / "2026" / "06" / "20" / "private-photo-walk"
+    assert exif_gps.extract_jpeg_gps((sp_out / "secret.jpg").read_bytes()) is None
+    sp_webps = sorted(sp_out.glob("secret*.webp"))
+    assert len(sp_webps) == 3
+    for wp in sp_webps:
+        assert b"EXIF" not in wp.read_bytes()

@@ -179,6 +179,8 @@ Renders bundle photos in a responsive CSS grid with click-to-zoom lightbox suppo
 
 Pass `cols="2"` or `cols="3"` to force a fixed column count (default is responsive auto-fit).
 
+> **Responsive WebP images:** Post body and `gallery` images that resolve to JPEG, PNG, or WebP page bundle resources are automatically resized by Hugo into a WebP `srcset` (`480`, `800`, `1200`, `1600` px, capped at the original width) with `loading="lazy"` and `decoding="async"`. The untouched original file is still published and referenced via `data-full` so the lightbox and its "Full size ↗" link open full resolution. Hugo strips EXIF from processed derivatives; `tools/postbuild.py` still strips GPS EXIF from published originals where required. Preserve Hugo's `resources/_gen/` directory in CI/deploy caches to avoid reprocessing images on every build.
+
 ### `walk-summary`
 
 Embeds the walk summary card inside the post body — either for the whole post or for a specific 0-indexed entry in `walk_legs`:
