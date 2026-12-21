@@ -21,7 +21,7 @@
       <div class="walk-map" data-point-style="hill" data-points='{{ $pts | jsonify }}'></div>
 
       {{ $baggedMap := hugo.Data.generated.hills.bagged | default dict }}
-      <table class="data-table" data-sortable>
+      <table class="data-table mobile-card-table hills-table" data-sortable>
         <thead>
           <tr>
             <th tabindex="0" aria-sort="none" data-sort-type="num" data-sort-default="desc">Status</th>
@@ -34,17 +34,17 @@
         <tbody>
           {{ range $target.hills }}
           <tr class="{{ if .bagged }}bagged{{ end }}">
-            <td data-sort="{{ if .bagged }}1{{ else }}0{{ end }}">{{ if .bagged }}✓{{ else }}·{{ end }}</td>
-            <td data-sort="{{ .name }}">
+            <td class="hill-status-cell" data-sort="{{ if .bagged }}1{{ else }}0{{ end }}">{{ if .bagged }}✓{{ else }}·{{ end }}</td>
+            <td class="hill-name-cell" data-sort="{{ .name }}">
               {{ if .bagged }}
                 <a href="{{ printf "/hills/%s/" .slug | relURL }}">{{ .name }}</a>
               {{ else }}
                 <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ .id }}" rel="noopener">{{ .name }}</a>
               {{ end }}
             </td>
-            <td data-sort="{{ .metres }}">{{ partial "num.html" .metres }} m ({{ partial "num.html" .feet }} ft)</td>
-            <td data-sort="{{ .section }}">{{ .section }}</td>
-            <td data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}" style="white-space:nowrap;">
+            <td class="hill-height-cell" data-sort="{{ .metres }}"><span class="hill-metres">{{ partial "num.html" .metres }} m</span> <span class="hill-feet">({{ partial "num.html" .feet }} ft)</span></td>
+            <td class="hill-section-cell" data-sort="{{ .section }}" data-feet="{{ partial "num.html" .feet }} ft">{{ .section }}</td>
+            <td class="hill-ascents-cell{{ if not .bagged }} is-empty{{ end }}" data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}" style="white-space:nowrap;">
               {{- if .bagged -}}
                 {{- $ascs := .ascents -}}
                 {{- if not $ascs -}}
@@ -53,12 +53,12 @@
                 {{- if $ascs -}}
                   {{- range $i, $a := $ascs -}}
                     {{- if $i }}<br>{{ end -}}
-                    {{- if $a.url }}<a href="{{ $a.url }}">{{ $a.date }}</a>{{ else }}{{ $a.date }}{{ end -}}
+                    <span class="hill-ascent-item">{{- if $a.url }}<a href="{{ $a.url }}">{{ $a.date }}</a>{{ else }}{{ $a.date }}{{ end -}}</span>
                   {{- end -}}
                 {{- else if .first_url -}}
-                  <a href="{{ .first_url }}">{{ .first_date }}</a>
+                  <span class="hill-ascent-item"><a href="{{ .first_url }}">{{ .first_date }}</a></span>
                 {{- else -}}
-                  {{ .first_date }}
+                  <span class="hill-ascent-item">{{ .first_date }}</span>
                 {{- end -}}
               {{- else -}}—{{- end -}}
             </td>

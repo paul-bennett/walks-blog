@@ -609,7 +609,7 @@ table.data-table th, table.data-table td {
   padding: 0.5rem 0.65rem;
   border-bottom: 1px solid var(--border);
   text-align: left;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 table.data-table code {
   overflow-wrap: anywhere;
@@ -618,6 +618,7 @@ table.data-table th {
   color: var(--brand);
   font-weight: 600;
   user-select: none;
+  white-space: nowrap;
 }
 table.data-table[data-sortable] th:not(.no-sort) {
   cursor: pointer;
@@ -642,6 +643,216 @@ table.data-table[data-sortable] th[aria-sort="descending"]::after {
   opacity: 1;
 }
 table.data-table tr.bagged td:first-child { color: var(--accent-green); font-weight: 600; }
+
+/* Mobile sort bar (shown only when mobile-card-table hides thead) */
+.mobile-table-sort {
+  display: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+.mobile-sort-select,
+.mobile-sort-dir {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.22rem 0.45rem;
+  font-size: 0.84rem;
+  font-family: inherit;
+}
+.mobile-sort-dir {
+  cursor: pointer;
+  line-height: 1.2;
+}
+.mobile-sort-dir:hover {
+  border-color: var(--brand);
+  color: var(--link-hover);
+}
+
+@media (max-width: 640px) {
+  /* Global fallback: non-card tables stay readable and scroll horizontally with sticky first column */
+  .table-scroll > table.data-table:not(.mobile-card-table) {
+    width: max-content;
+    min-width: 100%;
+  }
+  .table-scroll > table.data-table:not(.mobile-card-table) th:first-child,
+  .table-scroll > table.data-table:not(.mobile-card-table) td:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--surface);
+    z-index: 1;
+    max-width: 52vw;
+    box-shadow: 6px 0 10px -6px rgba(0, 0, 0, 0.45);
+  }
+  .table-scroll > table.data-table:not(.mobile-card-table) th:first-child {
+    z-index: 2;
+  }
+
+  /* Two-row compact list layout for Stages and Hills tables */
+  .mobile-table-sort {
+    display: flex;
+  }
+  table.mobile-card-table,
+  table.mobile-card-table tbody {
+    display: block;
+    width: 100%;
+  }
+  table.mobile-card-table thead {
+    display: none;
+  }
+  table.mobile-card-table td {
+    border-bottom: none;
+    padding: 0;
+  }
+  table.mobile-card-table tbody tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.6rem 0.15rem;
+  }
+
+  /* Stages table: row 1 = # + Stage link + Distance; row 2 = Date · Along route · Ascent */
+  table.stages-table tbody tr:not(.stage-ferry-row) {
+    display: grid;
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+    column-gap: 0.45rem;
+    row-gap: 0.2rem;
+    align-items: baseline;
+  }
+  table.stages-table td.stage-num-cell {
+    grid-row: 1;
+    grid-column: 1;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    min-width: 1.5rem;
+  }
+  table.stages-table td.stage-num-cell::before {
+    content: "#";
+  }
+  table.stages-table td.stage-title-cell {
+    grid-row: 1;
+    grid-column: 2 / 5;
+    font-size: 0.96rem;
+    font-weight: 500;
+    min-width: 0;
+  }
+  table.stages-table td.stage-dist-cell {
+    grid-row: 1;
+    grid-column: 5;
+    justify-self: end;
+    font-size: 0.84rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+  table.stages-table td.stage-date-cell,
+  table.stages-table td.stage-cum-cell,
+  table.stages-table td.stage-ascent-cell {
+    grid-row: 2;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  table.stages-table td.stage-date-cell {
+    grid-column: 2;
+  }
+  table.stages-table td.stage-cum-cell {
+    grid-column: 3;
+  }
+  table.stages-table td.stage-cum-cell::before,
+  table.stages-table td.stage-ascent-cell::before {
+    content: "· ";
+  }
+  table.stages-table[data-order="route"] td.stage-cum-cell::after {
+    content: " along route";
+  }
+  table.stages-table[data-order="date"] td.stage-cum-cell::after {
+    content: " walked";
+  }
+  table.stages-table td.stage-ascent-cell {
+    grid-column: 4 / 6;
+  }
+  table.stages-table td.is-empty {
+    display: none;
+  }
+  table.stages-table tr.stage-ferry-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    padding: 0.45rem 0.15rem;
+  }
+  table.stages-table tr.stage-ferry-row td.stage-ferry-tilde {
+    min-width: 1.5rem;
+  }
+  table.stages-table tr.stage-ferry-row td.stage-ferry-tilde::before {
+    content: none;
+  }
+
+  /* Hills list table: row 1 = ✓/· + Hill link + Metres; row 2 = Feet · Section · Ascents */
+  table.hills-table tbody tr {
+    display: grid;
+    grid-template-columns: 1.2rem auto minmax(0, 1fr) auto;
+    column-gap: 0.45rem;
+    row-gap: 0.2rem;
+    align-items: baseline;
+  }
+  table.hills-table td.hill-status-cell {
+    grid-row: 1;
+    grid-column: 1;
+    text-align: center;
+    font-size: 0.88rem;
+  }
+  table.hills-table td.hill-name-cell {
+    grid-row: 1;
+    grid-column: 2 / 4;
+    font-size: 0.96rem;
+    font-weight: 500;
+    min-width: 0;
+  }
+  table.hills-table td.hill-height-cell {
+    grid-row: 1;
+    grid-column: 4;
+    justify-self: end;
+    font-size: 0.84rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  table.hills-table .hill-feet {
+    display: none;
+  }
+  table.hills-table td.hill-section-cell,
+  table.hills-table td.hill-ascents-cell {
+    grid-row: 2;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  table.hills-table td.hill-section-cell {
+    grid-column: 2;
+    white-space: nowrap;
+  }
+  table.hills-table td.hill-section-cell::before {
+    content: attr(data-feet) " · ";
+  }
+  table.hills-table td.hill-ascents-cell {
+    grid-column: 3 / 5;
+    white-space: normal !important;
+  }
+  table.hills-table td.hill-ascents-cell::before {
+    content: "· ";
+  }
+  table.hills-table td.hill-ascents-cell br {
+    display: none;
+  }
+  table.hills-table .hill-ascent-item + .hill-ascent-item::before {
+    content: ", ";
+  }
+  table.hills-table td.is-empty {
+    display: none;
+  }
+}
 
 /* Maintenance source-location button & popover */
 .maint-src-col {
