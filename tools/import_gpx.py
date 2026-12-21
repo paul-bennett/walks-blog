@@ -101,6 +101,18 @@ class SegmentRecord:
 
 
 @dataclass
+class PostRecord:
+    """A Hugo page bundle under content/posts/ indexed for GPX matching."""
+
+    day: str  # "YYYY-MM-DD"
+    bundle_dir: Path
+    slug: str
+    title: str
+    is_walk: bool
+    has_track: bool
+
+
+@dataclass
 class ImportStats:
     files_found: int = 0
     files_identical_skipped: int = 0
@@ -118,6 +130,11 @@ class ImportStats:
     segments_dated_from_filename: int = 0
     days_written: int = 0
     files_written: int = 0
+    posts_matched: int = 0
+    files_written_to_posts: int = 0
+    files_written_to_unposted: int = 0
+    days_skipped_existing_track: int = 0
+    days_ambiguous_posts: int = 0
     undated_segments: int = 0
     warnings: List[str] = field(default_factory=list)
 
@@ -738,6 +755,184 @@ def _write_gpx_file(root: ET.Element, out_path: Path, discovered_ns: Dict[str, s
     tree.write(out_path, encoding="utf-8", xml_declaration=True)
 
 
+def _strip_yaml_quotes(val: str) -> str:
+    s = val.strip()
+    if len(s) >= 2 and ((s[0] == '"' and s[-1] == '"') or (s[0] == "'" and s[-1] == "'")):
+        return s[1:-1]
+    return s
+
+
+def _load_walk_categories(posts_dir: Path) -> Set[str]:
+    """Load lowercase category names under the 'Walks' subtree of data/taxonomy_tree.yaml."""
+    walk_cats: Set[str] = {"walks", "coastwalk"}
+    candidates = [
+        posts_dir.parent.parent / "data" / "taxonomy_tree.yaml",
+        posts_dir.parent / "data" / "taxonomy_tree.yaml",
+    ]
+    tree_path = next((p for p in candidates if p.is_file()), None)
+    if tree_path is None:
+        return walk_cats
+
+    try:
+        lines = tree_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return walk_cats
+
+    walks_indent: Optional[int] = None
+    name_re = re.compile(r"^(\s*)-\s*name:\s*(.+?)\s*$")
+    for raw_line in lines:
+        stripped = raw_line.split("#", 1)[0].rstrip()
+        if not stripped:
+            continue
+        m = name_re.match(stripped)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        name = _strip_yaml_quotes(m.group(2)).lower()
+        if walks_indent is None:
+            if name == "walks":
+                walks_indent = indent
+                walk_cats.add(name)
+        else:
+            if indent <= walks_indent:
+                break
+            walk_cats.add(name)
+
+    return walk_cats
+
+
+def _parse_front_matter(md_path: Path) -> Dict[str, object]:
+    """Lightweight stdlib YAML front-matter parser for Hugo index.md files."""
+    try:
+        text = md_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return {}
+
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+
+    fm_lines: List[str] = []
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        fm_lines.append(line)
+
+    data: Dict[str, object] = {}
+    current_list_key: Optional[str] = None
+    for line in fm_lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if current_list_key is not None and re.match(r"^\s*-\s+", line):
+            item = _strip_yaml_quotes(re.sub(r"^\s*-\s+", "", line))
+            if item:
+                lst = data.setdefault(current_list_key, [])
+                if isinstance(lst, list):
+                    lst.append(item)
+            continue
+
+        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", line)
+        if not m:
+            # Indented nested mapping (e.g. walk_legs entries)
+            continue
+        key = m.group(1)
+        val = m.group(2).strip()
+        if not val:
+            data[key] = []
+            current_list_key = key
+        elif val.startswith("[") and val.endswith("]"):
+            inner = val[1:-1].strip()
+            items = [_strip_yaml_quotes(part) for part in inner.split(",") if part.strip()] if inner else []
+            data[key] = items
+            current_list_key = None
+        else:
+            data[key] = _strip_yaml_quotes(val)
+            current_list_key = None
+
+    return data
+
+
+def _bundle_has_track(bundle_dir: Path) -> bool:
+    """Return True if `bundle_dir` already contains a .gpx or .fit track file."""
+    try:
+        for entry in bundle_dir.iterdir():
+            if entry.is_file() and not entry.name.startswith("._") and entry.suffix.lower() in {".gpx", ".fit"}:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _is_walk_post(fm: Dict[str, object], walk_categories: Set[str], has_track: bool) -> bool:
+    """Determine whether a Hugo post is a walk post (matching prebuild.py heuristics)."""
+    if has_track:
+        return True
+    for num_key in ("distance_mi", "ascent_m"):
+        val = fm.get(num_key)
+        if isinstance(val, str):
+            try:
+                if float(val) > 0:
+                    return True
+            except ValueError:
+                pass
+    for present_key in ("duration", "moving_duration", "elapsed_duration", "walk_legs", "hills", "walks"):
+        val = fm.get(present_key)
+        if val:
+            return True
+    if fm.get("start") and fm.get("end"):
+        return True
+    cats = fm.get("categories")
+    if isinstance(cats, list):
+        for c in cats:
+            if isinstance(c, str) and c.strip().lower() in walk_categories:
+                return True
+    return False
+
+
+def _index_posts_dir(posts_dir: Path) -> Dict[str, List[PostRecord]]:
+    """Index Hugo post bundles under `posts_dir` keyed by YYYY-MM-DD date."""
+    walk_categories = _load_walk_categories(posts_dir)
+    by_day: Dict[str, List[PostRecord]] = defaultdict(list)
+
+    for md_path in sorted(posts_dir.rglob("index.md")):
+        bundle_dir = md_path.parent
+        rel_parts = md_path.relative_to(posts_dir).parts
+        day_str: Optional[str] = None
+        if (
+            len(rel_parts) >= 4
+            and len(rel_parts[0]) == 4 and rel_parts[0].isdigit()
+            and len(rel_parts[1]) == 2 and rel_parts[1].isdigit()
+            and len(rel_parts[2]) == 2 and rel_parts[2].isdigit()
+        ):
+            day_str = f"{rel_parts[0]}-{rel_parts[1]}-{rel_parts[2]}"
+
+        fm = _parse_front_matter(md_path)
+        if day_str is None:
+            raw_date = fm.get("date")
+            if isinstance(raw_date, str):
+                m = re.match(r"^(\d{4}-\d{2}-\d{2})", raw_date.strip())
+                if m:
+                    day_str = m.group(1)
+        if day_str is None:
+            continue
+
+        has_track = _bundle_has_track(bundle_dir)
+        is_walk = _is_walk_post(fm, walk_categories, has_track)
+        title = str(fm.get("title") or bundle_dir.name)
+        by_day[day_str].append(
+            PostRecord(
+                day=day_str,
+                bundle_dir=bundle_dir,
+                slug=bundle_dir.name,
+                title=title,
+                is_walk=is_walk,
+                has_track=has_track,
+            )
+        )
+
+    return by_day
+
+
 def run_import(
     input_dir: Path,
     output_dir: Path,
@@ -746,10 +941,24 @@ def run_import(
     dry_run: bool = False,
     overwrite: bool = False,
     verbose: bool = False,
+    posts_dir: Optional[Path] = None,
+    match_any_post: bool = False,
+    include_existing_tracks: bool = False,
 ) -> ImportStats:
-    """Scan `input_dir`, deduplicate GPX tracks/segments, and write daily GPX files."""
+    """Scan `input_dir`, deduplicate GPX tracks/segments, and write daily GPX files.
+
+    When `posts_dir` is provided (e.g. a Hugo blog's `content/posts` directory), each
+    day's GPX file is written directly into the matching post bundle if an unambiguous
+    suitable post exists; otherwise it is written to `output_dir` (the unposted directory).
+    """
     if not input_dir.is_dir():
         raise FileNotFoundError(f"Input directory does not exist: {input_dir}")
+
+    posts_by_day: Dict[str, List[PostRecord]] = {}
+    if posts_dir is not None:
+        if not posts_dir.is_dir():
+            raise FileNotFoundError(f"Posts directory does not exist: {posts_dir}")
+        posts_by_day = _index_posts_dir(posts_dir)
 
     if not dry_run and output_dir.exists():
         if not output_dir.is_dir():
@@ -875,7 +1084,7 @@ def run_import(
                         )
                     )
 
-    if not dry_run:
+    if not dry_run and posts_dir is None:
         output_dir.mkdir(parents=True, exist_ok=True)
 
     planned_paths: Set[Path] = set()
@@ -893,15 +1102,40 @@ def run_import(
         stats.segments_kept += len(kept_segs)
         stats.points_kept += sum(len(s.points) for s in kept_segs)
 
+        matched_post: Optional[PostRecord] = None
         if day_key is None:
             stats.undated_segments += len(kept_segs)
             target_dir = output_dir / "undated"
             stem = "undated"
         else:
-            stats.days_written += 1
             year, month, _ = day_key.split("-")
-            target_dir = output_dir / year / f"{year}-{month}"
             stem = day_key
+            if posts_dir is not None:
+                day_posts = posts_by_day.get(day_key, [])
+                walk_candidates = [p for p in day_posts if p.is_walk]
+                candidates = walk_candidates if walk_candidates else (day_posts if match_any_post else [])
+                if len(candidates) == 1:
+                    matched_post = candidates[0]
+                    if matched_post.has_track and not include_existing_tracks:
+                        stats.days_skipped_existing_track += 1
+                        if verbose or dry_run:
+                            print(
+                                f"  [skip: post already has track] {day_key} -> {matched_post.bundle_dir}"
+                            )
+                        continue
+                    target_dir = matched_post.bundle_dir
+                    stats.posts_matched += 1
+                else:
+                    if len(candidates) > 1:
+                        slugs = ", ".join(p.slug for p in candidates)
+                        msg = f"WARNING: Multiple candidate posts for {day_key} ({slugs}); writing to unposted"
+                        stats.warnings.append(msg)
+                        stats.days_ambiguous_posts += 1
+                        print(msg, file=sys.stderr)
+                    target_dir = output_dir / year / f"{year}-{month}"
+            else:
+                target_dir = output_dir / year / f"{year}-{month}"
+            stats.days_written += 1
 
         # Group segments back into their original tracks while preserving chronological order
         grouped_tracks: Dict[int, Tuple[List[ET.Element], List[SegmentRecord]]] = {}
@@ -939,11 +1173,17 @@ def run_import(
                 n_segs = sum(len(segs) for _, segs in batch)
                 n_pts = sum(len(s.points) for _, segs in batch for s in segs)
                 prefix = "[dry-run] " if dry_run else ""
-                print(f"{prefix}{out_path} ({n_trks} track(s), {n_segs} segment(s), {n_pts} pts)")
+                dest_tag = "[post] " if matched_post is not None else ("[unposted] " if posts_dir is not None else "")
+                print(f"{prefix}{dest_tag}{out_path} ({n_trks} track(s), {n_segs} segment(s), {n_pts} pts)")
             if not dry_run:
                 doc = _build_gpx_document(doc_name, batch, day_file_meta)
                 _write_gpx_file(doc, out_path, discovered_ns)
             stats.files_written += 1
+            if posts_dir is not None:
+                if matched_post is not None:
+                    stats.files_written_to_posts += 1
+                else:
+                    stats.files_written_to_unposted += 1
 
     return stats
 
@@ -952,11 +1192,40 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Recursively deduplicate GPX files and organize tracks into daily GPX files "
-            "(output/YYYY/YYYY-MM/YYYY-MM-DD.gpx)."
+            "(either under output/YYYY/YYYY-MM/YYYY-MM-DD.gpx or directly into matching "
+            "Hugo blog post bundles with --posts-dir)."
         )
     )
     parser.add_argument("input_dir", type=Path, help="Input directory containing GPX files (scanned recursively)")
-    parser.add_argument("output_dir", type=Path, help="Output directory to create for daily GPX files")
+    parser.add_argument(
+        "output_dir",
+        type=Path,
+        nargs="?",
+        default=None,
+        help="Output directory (or unposted directory when --posts-dir is used)",
+    )
+    parser.add_argument(
+        "--posts-dir",
+        type=Path,
+        default=None,
+        help="Hugo content/posts directory; matching walk posts receive their GPX directly",
+    )
+    parser.add_argument(
+        "--unposted-dir",
+        type=Path,
+        default=None,
+        help="Directory for GPX files that do not match a post (alternative to positional output_dir)",
+    )
+    parser.add_argument(
+        "--match-any-post",
+        action="store_true",
+        help="With --posts-dir, match non-walk posts too instead of restricting to walk posts",
+    )
+    parser.add_argument(
+        "--include-existing-tracks",
+        action="store_true",
+        help="With --posts-dir, also write GPX files into posts that already contain a .gpx or .fit file",
+    )
     parser.add_argument(
         "--timezone",
         default="UTC",
@@ -970,7 +1239,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Allow writing into an existing non-empty output directory (collisions get _HHMMSS suffixes)",
+        help="Allow writing into an existing non-empty output/unposted directory (collisions get _HHMMSS suffixes)",
     )
     parser.add_argument(
         "--dry-run",
@@ -990,21 +1259,40 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
+    if args.output_dir is not None and args.unposted_dir is not None:
+        parser.error("Specify either positional output_dir or --unposted-dir, not both.")
+    resolved_output = args.unposted_dir or args.output_dir
+    if resolved_output is None:
+        if args.posts_dir is not None:
+            parser.error("When using --posts-dir, specify an unposted directory (positional or --unposted-dir).")
+        parser.error("output_dir is required.")
+
     try:
         stats = run_import(
             input_dir=args.input_dir,
-            output_dir=args.output_dir,
+            output_dir=resolved_output,
             timezone_name=args.timezone,
             split_tracks=args.split_tracks,
             dry_run=args.dry_run,
             overwrite=args.overwrite,
             verbose=args.verbose,
+            posts_dir=args.posts_dir,
+            match_any_post=args.match_any_post,
+            include_existing_tracks=args.include_existing_tracks,
         )
     except (FileNotFoundError, FileExistsError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
     action = "Would write" if args.dry_run else "Wrote"
+    posts_summary = ""
+    if args.posts_dir is not None:
+        posts_summary = (
+            f"  Matched posts:              {stats.posts_matched} ({stats.files_written_to_posts} file(s))\n"
+            f"  Unposted files:             {stats.files_written_to_unposted}\n"
+            f"  Skipped (has track):        {stats.days_skipped_existing_track}\n"
+            f"  Ambiguous multi-post days:  {stats.days_ambiguous_posts}\n"
+        )
     print(
         f"\nSummary:\n"
         f"  Input GPX files found:      {stats.files_found}\n"
@@ -1020,6 +1308,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"  Exact duplicate segs:       {stats.segments_exact_dupes_dropped}\n"
         f"  Subset duplicate segs:      {stats.segments_subset_dupes_dropped}\n"
         f"  Segments kept:              {stats.segments_kept} ({stats.points_kept} trackpoints)\n"
+        f"{posts_summary}"
         f"  {action} {stats.files_written} file(s) across {stats.days_written} day(s)"
         + (f" (+ {stats.undated_segments} undated segment(s))" if stats.undated_segments else "")
     )

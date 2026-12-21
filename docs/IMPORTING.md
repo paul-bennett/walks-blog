@@ -105,15 +105,22 @@ To clean up a folder tree of raw GPX files (potentially nested in subfolders wit
 # Preview without writing files
 python3 tools/import_gpx.py /path/to/raw-gpx-dir /path/to/daily-gpx-out --dry-run
 
-# Run the import (standard library only — no venv required)
+# Run the import into a standalone YYYY/YYYY-MM/YYYY-MM-DD.gpx tree (stdlib only — no venv required)
 python3 tools/import_gpx.py /path/to/raw-gpx-dir /path/to/daily-gpx-out
+
+# Or write directly into matching Hugo walk post bundles, sending unmatched days to an unposted directory
+python3 tools/import_gpx.py /path/to/raw-gpx-dir \
+  --posts-dir content/posts \
+  --unposted-dir /path/to/unposted-gpx \
+  --dry-run
 ```
 
 - **Output layout:** `<output_dir>/YYYY/YYYY-MM/YYYY-MM-DD.gpx` (using `YYYY-MM-DD_HHMMSS.gpx` from the first trackpoint's time when multiple files are needed for a day; tracks with no point timestamps go into `undated/undated.gpx`).
+- **Blog posts mode (`--posts-dir` + `--unposted-dir` or positional `output_dir`):** matches each day against `content/posts/YYYY/MM/DD/<slug>/index.md` walk posts (using walk front-matter fields and the `Walks` subtree of `data/taxonomy_tree.yaml` when present). An unambiguous walk post without an existing `.gpx`/`.fit` track receives the GPX directly; unmatched, non-walk, or ambiguous multi-walk days go to the unposted directory, and posts that already have a track are skipped by default (override with `--match-any-post` / `--include-existing-tracks`).
 - **Deduplication:** skips byte-identical files (SHA-256), deduplicates identical `<trkseg>`s across files by normalized `(lat, lon, UTC time)` (keeping the richest copy and merging any extra fields from dropped duplicates), and drops strict-subset segments whose timestamped points are already covered by a longer segment on the same day.
 - **Data preserved:** keeps all `<trkpt>` data (elevation, timestamps, sensor `<extensions>` such as heart rate/cadence/temperature, and original XML namespace prefixes), track metadata (`<name>`, `<desc>`, `<type>`, etc.), and file `<metadata>` (`<author>`, `<copyright>`, `<time>`, `<bounds>`). Waypoints (`<wpt>`) and planned routes (`<rte>`) are ignored.
 - **Recovery & bogus dates:** truncated GPX files are automatically recovered up to the last complete trackpoint/segment (with a warning). Non-standard `time`/`ele` attributes on `<trkpt>` are promoted to GPX 1.1 elements, and bogus pre-1990 timestamps (such as Unix epoch `1970-01-01` or Garmin epoch `1989-12-31`) are stripped — falling back to an unambiguous date in the filename (`YYYY-MM-DD`, `YYYYMMDD`, or `DD-MMM-YY`) when no valid point timestamps remain.
-- **Options:** `--timezone Europe/London` (default `UTC`) to bucket midnight-crossing tracks by local date, `--split-tracks` to write each distinct track on a day to its own `YYYY-MM-DD_HHMMSS.gpx` file, `--overwrite` to allow writing into an existing non-empty output directory (using `_HHMMSS` suffixes on collisions), and `-v`/`--verbose`.
+- **Options:** `--timezone Europe/London` (default `UTC`) to bucket midnight-crossing tracks by local date, `--split-tracks` to write each distinct track on a day to its own `YYYY-MM-DD_HHMMSS.gpx` file, `--overwrite` to allow writing into an existing non-empty output/unposted directory (using `_HHMMSS` suffixes on collisions), and `-v`/`--verbose`.
 
 ---
 

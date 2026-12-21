@@ -407,3 +407,92 @@ def test_pre_1990_timestamps_stripped_and_filename_date_fallback(tmp_path: Path)
     assert (out_dir / "undated" / "undated.gpx").is_file()
 
 
+def test_posts_dir_routing_and_unposted_fallback(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    site_dir = tmp_path / "site"
+    posts_dir = site_dir / "content" / "posts"
+    unposted_dir = tmp_path / "unposted"
+
+    # Set up taxonomy_tree.yaml with a nested walk category ("West Highland Way")
+    _write(
+        site_dir / "data" / "taxonomy_tree.yaml",
+        "categories:\n"
+        "- name: Tech\n"
+        "- name: Walks\n"
+        "  children:\n"
+        "  - name: West Highland Way\n",
+    )
+
+    # Day 1 (2024-05-01): 1 walk post (via taxonomy) + 1 non-walk Tech post -> should match walk post
+    p1_walk = posts_dir / "2024" / "05" / "01" / "whw-stage-1"
+    _write(
+        p1_walk / "index.md",
+        "---\ntitle: Milngavie to Drymen\ncategories:\n- West Highland Way\n---\nWalk report.\n",
+    )
+    _write(
+        posts_dir / "2024" / "05" / "01" / "book-review" / "index.md",
+        "---\ntitle: Book Review\ncategories:\n- Tech\n---\nNot a walk.\n",
+    )
+
+    # Day 2 (2024-05-02): Only a non-walk Tech post -> goes to unposted by default
+    p2_tech = posts_dir / "2024" / "05" / "02" / "coding-notes"
+    _write(p2_tech / "index.md", "---\ntitle: Coding\ncategories:\n- Tech\n---\n")
+
+    # Day 3 (2024-05-03): Two walk posts -> ambiguous, goes to unposted with warning
+    _write(
+        posts_dir / "2024" / "05" / "03" / "walk-a" / "index.md",
+        "---\ntitle: Walk A\ndistance_mi: 10.2\n---\n",
+    )
+    _write(
+        posts_dir / "2024" / "05" / "03" / "walk-b" / "index.md",
+        "---\ntitle: Walk B\ndistance_mi: 2.5\n---\n",
+    )
+
+    # Day 4 (2024-05-04): Walk post that ALREADY has a .fit track -> skipped by default
+    p4_existing = posts_dir / "2024" / "05" / "04" / "already-tracked"
+    _write(p4_existing / "index.md", "---\ntitle: Tracked\ndistance_mi: 5.0\n---\n")
+    _write(p4_existing / "existing.fit", "fake-fit-bytes")
+
+    # Day 5 (2024-05-05): No post at all -> goes to unposted
+    for day in ("2024-05-01", "2024-05-02", "2024-05-03", "2024-05-04", "2024-05-05"):
+        _write(
+            in_dir / f"{day}.gpx",
+            GPX11_HEADER
+            + f"  <trk><name>{day}</name><trkseg>\n"
+            + f"    <trkpt lat='56.100000' lon='-4.100000'><time>{day}T10:00:00Z</time></trkpt>\n"
+            + "  </trkseg></trk>\n</gpx>\n",
+        )
+
+    rc = import_gpx.main([str(in_dir), "--posts-dir", str(posts_dir), "--unposted-dir", str(unposted_dir)])
+    assert rc == 0
+
+    # Day 1 written directly into the matching walk post bundle
+    assert (p1_walk / "2024-05-01.gpx").is_file()
+    assert not (unposted_dir / "2024" / "2024-05" / "2024-05-01.gpx").exists()
+
+    # Day 2 (non-walk post only), Day 3 (ambiguous), Day 5 (no post) -> unposted
+    assert (unposted_dir / "2024" / "2024-05" / "2024-05-02.gpx").is_file()
+    assert not (p2_tech / "2024-05-02.gpx").exists()
+    assert (unposted_dir / "2024" / "2024-05" / "2024-05-03.gpx").is_file()
+    assert (unposted_dir / "2024" / "2024-05" / "2024-05-05.gpx").is_file()
+
+    # Day 4 (already has .fit track) -> skipped (neither written to post nor to unposted)
+    assert not (p4_existing / "2024-05-04.gpx").exists()
+    assert not (unposted_dir / "2024" / "2024-05" / "2024-05-04.gpx").exists()
+
+    # With --match-any-post and --include-existing-tracks, Day 2 and Day 4 also match
+    unposted_dir2 = tmp_path / "unposted2"
+    stats2 = import_gpx.run_import(
+        in_dir,
+        unposted_dir2,
+        posts_dir=posts_dir,
+        match_any_post=True,
+        include_existing_tracks=True,
+    )
+    assert (p2_tech / "2024-05-02.gpx").is_file()
+    assert (p4_existing / "2024-05-04.gpx").is_file()
+    assert stats2.days_skipped_existing_track == 0
+    assert stats2.days_ambiguous_posts == 1
+
+
+
