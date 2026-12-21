@@ -35,6 +35,8 @@ import argparse
 import copy
 import datetime
 import hashlib
+import io
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -46,6 +48,21 @@ from zoneinfo import ZoneInfo
 GPX_11_NS = "http://www.topografix.com/GPX/1/1"
 GPX_10_NS = "http://www.topografix.com/GPX/1/0"
 XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+
+# Any trackpoint timestamp earlier than 1990 (e.g. Unix epoch 1970-01-01 or
+# Garmin epoch 1989-12-31) is treated as bogus/unset.
+MIN_VALID_YEAR = 1990
+
+_MONTH_ABBR = {
+    "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
+    "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
+}
+_RE_DATE_SEP = re.compile(r"(?<!\d)(\d{4})[-_.](\d{2})[-_.](\d{2})(?!\d)")
+_RE_DATE_COMPACT = re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)")
+_RE_DATE_GARMIN = re.compile(
+    r"(?<!\d)(\d{1,2})[-_ ](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[-_ ](\d{2,4})(?!\d)",
+    re.IGNORECASE,
+)
 
 WELL_KNOWN_PREFIXES: Dict[str, str] = {
     GPX_11_NS: "",
@@ -87,6 +104,7 @@ class SegmentRecord:
 class ImportStats:
     files_found: int = 0
     files_identical_skipped: int = 0
+    files_recovered: int = 0
     files_parse_errors: int = 0
     waypoints_ignored: int = 0
     routes_ignored: int = 0
@@ -96,6 +114,8 @@ class ImportStats:
     segments_subset_dupes_dropped: int = 0
     segments_kept: int = 0
     points_kept: int = 0
+    bogus_timestamps_stripped: int = 0
+    segments_dated_from_filename: int = 0
     days_written: int = 0
     files_written: int = 0
     undated_segments: int = 0
@@ -139,9 +159,17 @@ def _normalize_gpx_element(el: ET.Element, inside_extensions: bool = False) -> E
     return new_el
 
 
-def _normalize_trkpt(pt_el: ET.Element) -> ET.Element:
-    """Normalize a <trkpt> to GPX 1.1, promoting non-standard time/ele attributes to child elements."""
+def _normalize_trkpt(pt_el: ET.Element) -> Tuple[ET.Element, bool]:
+    """Normalize a <trkpt> to GPX 1.1.
+
+    Promotes non-standard time/ele attributes to child elements, normalizes
+    space-separated ISO timestamps, and strips bogus pre-1990 timestamps (such
+    as Unix epoch 1970-01-01 or Garmin epoch 1989-12-31).
+
+    Returns (normalized_element, stripped_bogus_timestamp).
+    """
     norm = _normalize_gpx_element(pt_el)
+    stripped_bogus = False
 
     ele_attr = norm.attrib.pop("ele", None)
     if ele_attr is not None and ele_attr.strip() and _find_child(norm, "ele") is None:
@@ -152,18 +180,24 @@ def _normalize_trkpt(pt_el: ET.Element) -> ET.Element:
     time_attr = norm.attrib.pop("time", None)
     if time_attr is not None and time_attr.strip() and _find_child(norm, "time") is None:
         dt = _parse_timestamp(time_attr)
-        time_el = ET.Element(_gpx_tag("time"))
-        time_el.text = _canonical_utc_str(dt) if dt is not None else time_attr.strip()
-        insert_idx = 1 if len(norm) > 0 and _split_tag(norm[0].tag)[1] == "ele" else 0
-        norm.insert(insert_idx, time_el)
+        if dt is not None and dt.year < MIN_VALID_YEAR:
+            stripped_bogus = True
+        else:
+            time_el = ET.Element(_gpx_tag("time"))
+            time_el.text = _canonical_utc_str(dt) if dt is not None else time_attr.strip()
+            insert_idx = 1 if len(norm) > 0 and _split_tag(norm[0].tag)[1] == "ele" else 0
+            norm.insert(insert_idx, time_el)
     else:
         time_el = _find_child(norm, "time")
-        if time_el is not None and time_el.text and " " in time_el.text.strip():
+        if time_el is not None and time_el.text:
             dt = _parse_timestamp(time_el.text)
-            if dt is not None:
+            if dt is not None and dt.year < MIN_VALID_YEAR:
+                norm.remove(time_el)
+                stripped_bogus = True
+            elif dt is not None and " " in time_el.text.strip():
                 time_el.text = _canonical_utc_str(dt)
 
-    return norm
+    return norm, stripped_bogus
 
 
 def _parse_timestamp(raw: Optional[str]) -> Optional[datetime.datetime]:
@@ -301,11 +335,11 @@ def _discover_gpx_files(input_dir: Path) -> List[Path]:
     return found
 
 
-def _parse_gpx_with_namespaces(path: Path) -> Tuple[ET.Element, Dict[str, str]]:
-    """Parse a GPX file and return (root, {uri: prefix}) preserving declared namespace prefixes."""
+def _iterparse_bytes(raw_bytes: bytes) -> Tuple[ET.Element, Dict[str, str]]:
+    """Parse GPX XML bytes and return (root, {uri: prefix})."""
     ns_map: Dict[str, str] = {}
     root: Optional[ET.Element] = None
-    for event, elem in ET.iterparse(path, events=("start", "start-ns")):
+    for event, elem in ET.iterparse(io.BytesIO(raw_bytes), events=("start", "start-ns")):
         if event == "start-ns":
             prefix, uri = elem
             if uri and uri not in (GPX_10_NS, GPX_11_NS):
@@ -316,6 +350,93 @@ def _parse_gpx_with_namespaces(path: Path) -> Tuple[ET.Element, Dict[str, str]]:
     if root is None:
         raise ET.ParseError("Empty XML document")
     return root, ns_map
+
+
+def _repair_truncated_gpx(raw_bytes: bytes) -> Optional[bytes]:
+    """Attempt to recover a GPX file truncated mid-write by trimming to the last complete element."""
+    text = raw_bytes.decode("utf-8", errors="ignore")
+    # Find the rightmost complete trackpoint, segment, or track closing tag
+    markers = [
+        ("</trkpt>", "</trkseg></trk></gpx>"),
+        ("</trkseg>", "</trk></gpx>"),
+        ("</trk>", "</gpx>"),
+    ]
+    candidates: List[Tuple[int, str, str]] = []
+    for marker, suffix in markers:
+        pos = text.rfind(marker)
+        if pos != -1:
+            candidates.append((pos + len(marker), marker, suffix))
+
+    # Also support self-closing <trkpt .../> elements if truncated mid-point
+    last_self_close = None
+    for m in re.finditer(r"<trkpt\b[^>]*/>", text):
+        last_self_close = m.end()
+    if last_self_close is not None:
+        candidates.append((last_self_close, "<trkpt.../>", "</trkseg></trk></gpx>"))
+
+    candidates.sort(key=lambda c: c[0], reverse=True)
+    for cut_pos, _, suffix in candidates:
+        repaired = (text[:cut_pos] + suffix).encode("utf-8")
+        try:
+            _iterparse_bytes(repaired)
+            return repaired
+        except ET.ParseError:
+            continue
+    return None
+
+
+def _parse_gpx_with_namespaces(raw_bytes: bytes) -> Tuple[ET.Element, Dict[str, str], bool]:
+    """Parse GPX bytes and return (root, {uri: prefix}, was_recovered)."""
+    try:
+        root, ns_map = _iterparse_bytes(raw_bytes)
+        return root, ns_map, False
+    except ET.ParseError:
+        repaired = _repair_truncated_gpx(raw_bytes)
+        if repaired is not None:
+            root, ns_map = _iterparse_bytes(repaired)
+            return root, ns_map, True
+        raise
+
+
+def _extract_date_from_filename(path: Path) -> Optional[str]:
+    """Extract a single unambiguous YYYY-MM-DD date (>= 1990) from a GPX filename stem.
+
+    Supports YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD, compact YYYYMMDD, and Garmin
+    DD-MMM-YY / DD-MMM-YYYY formats. Returns None if zero or multiple distinct dates match.
+    """
+    stem = path.stem
+
+    def _valid(year: int, month: int, day: int) -> Optional[str]:
+        if not (MIN_VALID_YEAR <= year <= 2099):
+            return None
+        try:
+            return datetime.date(year, month, day).isoformat()
+        except ValueError:
+            return None
+
+    for pattern in (_RE_DATE_SEP, _RE_DATE_COMPACT):
+        dates: Set[str] = set()
+        for m in pattern.finditer(stem):
+            d = _valid(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            if d:
+                dates.add(d)
+        if len(dates) == 1:
+            return next(iter(dates))
+        if len(dates) > 1:
+            return None
+
+    garmin_dates: Set[str] = set()
+    for m in _RE_DATE_GARMIN.finditer(stem):
+        day = int(m.group(1))
+        month = _MONTH_ABBR[m.group(2).upper()]
+        yr_raw = int(m.group(3))
+        year = (1900 + yr_raw if yr_raw >= 90 else 2000 + yr_raw) if len(m.group(3)) == 2 else yr_raw
+        d = _valid(year, month, day)
+        if d:
+            garmin_dates.add(d)
+    if len(garmin_dates) == 1:
+        return next(iter(garmin_dates))
+    return None
 
 
 def _extract_file_metadata(root: ET.Element) -> Dict[str, ET.Element]:
@@ -667,7 +788,7 @@ def run_import(
         seen_hashes.add(file_hash)
 
         try:
-            root, file_ns = _parse_gpx_with_namespaces(gpx_path)
+            root, file_ns, was_recovered = _parse_gpx_with_namespaces(raw_bytes)
         except ET.ParseError as exc:
             msg = f"WARNING: Failed to parse XML in {gpx_path}: {exc}"
             stats.warnings.append(msg)
@@ -675,10 +796,17 @@ def run_import(
             print(msg, file=sys.stderr)
             continue
 
+        if was_recovered:
+            msg = f"WARNING: Recovered truncated GPX file {gpx_path} (dropped incomplete trailing data)"
+            stats.warnings.append(msg)
+            stats.files_recovered += 1
+            print(msg, file=sys.stderr)
+
         for uri, prefix in file_ns.items():
             discovered_ns.setdefault(uri, prefix)
 
         file_meta = _extract_file_metadata(root)
+        filename_fallback_date = _extract_date_from_filename(gpx_path)
 
         for child in root:
             _, cname = _split_tag(child.tag)
@@ -708,7 +836,9 @@ def run_import(
                     _, pname = _split_tag(pt_el.tag)
                     if pname != "trkpt":
                         continue
-                    norm_pt = _normalize_trkpt(pt_el)
+                    norm_pt, stripped_bogus = _normalize_trkpt(pt_el)
+                    if stripped_bogus:
+                        stats.bogus_timestamps_stripped += 1
                     key, dt = _make_point_key(norm_pt)
                     if key is None:
                         continue
@@ -719,6 +849,9 @@ def run_import(
                     continue
 
                 for day_key, chunk in _split_segment_by_day(pts_with_meta, tz):
+                    if day_key is None and filename_fallback_date is not None:
+                        day_key = filename_fallback_date
+                        stats.segments_dated_from_filename += 1
                     chunk_pts = [p for p, _, _ in chunk]
                     chunk_keys = [k for _, k, _ in chunk]
                     dts = [dt for _, _, dt in chunk if dt is not None]
@@ -876,11 +1009,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"\nSummary:\n"
         f"  Input GPX files found:      {stats.files_found}\n"
         f"  Identical files skipped:    {stats.files_identical_skipped}\n"
+        f"  Truncated files recovered:  {stats.files_recovered}\n"
         f"  Parse/read errors:          {stats.files_parse_errors}\n"
         f"  Waypoints ignored:          {stats.waypoints_ignored}\n"
         f"  Routes ignored:             {stats.routes_ignored}\n"
         f"  Track segments read:        {stats.segments_read}\n"
         f"  Empty segments skipped:     {stats.segments_empty_skipped}\n"
+        f"  Bogus (<1990) times stripped: {stats.bogus_timestamps_stripped}\n"
+        f"  Segments dated by filename: {stats.segments_dated_from_filename}\n"
         f"  Exact duplicate segs:       {stats.segments_exact_dupes_dropped}\n"
         f"  Subset duplicate segs:      {stats.segments_subset_dupes_dropped}\n"
         f"  Segments kept:              {stats.segments_kept} ({stats.points_kept} trackpoints)\n"

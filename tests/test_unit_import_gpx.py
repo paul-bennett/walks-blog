@@ -314,3 +314,96 @@ def test_trkpt_time_and_ele_attributes_promoted_and_deduped(tmp_path: Path):
     assert "<time>2000-10-21T11:19:34Z</time>" in text
     assert "<time>2000-10-21T11:20:34Z</time>" in text
 
+
+def test_truncated_gpx_is_recovered_with_warning(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    # Truncated mid-trackpoint (like a Garmin device losing power mid-write)
+    truncated = (
+        GPX11_HEADER
+        + "  <trk><name>Truncated Walk</name><trkseg>\n"
+        + "    <trkpt lat='52.879757' lon='-4.667512'><ele>24.65</ele><time>2011-04-30T08:38:40Z</time>"
+        + "<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>109</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>\n"
+        + "    <trkpt lat='52.879728' lon='-4.667597'><ele>"
+    )
+    _write(in_dir / "truncated.gpx", truncated)
+
+    stats = import_gpx.run_import(in_dir, out_dir)
+    assert stats.files_recovered == 1
+    assert stats.files_parse_errors == 0
+    assert stats.days_written == 1
+    assert any("Recovered truncated GPX" in w for w in stats.warnings)
+
+    daily = out_dir / "2011" / "2011-04" / "2011-04-30.gpx"
+    assert daily.is_file()
+    assert len(_parse_trkpts(daily)) == 1
+    assert "<gpxtpx:hr>109</gpxtpx:hr>" in daily.read_text(encoding="utf-8")
+
+
+def test_pre_1990_timestamps_stripped_and_filename_date_fallback(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    # 1. Mixed segment: first point has Garmin epoch 1989-12-31, rest are valid 2015-05-01
+    mixed = (
+        GPX11_HEADER
+        + "  <trk><name>Mixed</name><trkseg>\n"
+        + "    <trkpt lat='56.100000' lon='-4.100000'><time>1989-12-31T00:00:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.101000' lon='-4.101000'><time>2015-05-01T10:00:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    # 2. All points have Unix epoch 1970-01-01 -> should strip bogus times and date from filename
+    epoch_unix = (
+        GPX11_HEADER
+        + "  <trk><name>Epoch Walk</name><trkseg>\n"
+        + "    <trkpt lat='56.200000' lon='-4.200000'><time>1970-01-01T00:00:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.201000' lon='-4.201000'><time>1970-01-01T00:00:10Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    # 3. Compact YYYYMMDD filename & Garmin DD-MMM-YY filename
+    garmin_epoch = (
+        GPX11_HEADER
+        + "  <trk><name>Garmin Epoch</name><trkseg>\n"
+        + "    <trkpt lat='56.300000' lon='-4.300000'><time>1989-12-31T00:00:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    # 4. Ambiguous date-range filename -> should stay undated rather than guessing
+    ambiguous = (
+        GPX11_HEADER
+        + "  <trk><name>Multi-day Range</name><trkseg>\n"
+        + "    <trkpt lat='56.400000' lon='-4.400000'><time>1970-01-01T00:00:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+
+    _write(in_dir / "mixed.gpx", mixed)
+    _write(in_dir / "2015-06-14_walk.gpx", epoch_unix)
+    _write(in_dir / "26-APR-11.gpx", garmin_epoch)
+    _write(in_dir / "20110422-20110502.gpx", ambiguous)
+
+    stats = import_gpx.run_import(in_dir, out_dir)
+    assert stats.bogus_timestamps_stripped == 5
+    assert stats.segments_dated_from_filename == 2
+    assert stats.days_written == 3
+    assert stats.undated_segments == 1
+
+    # No 1970 or 1989 directories created!
+    assert not (out_dir / "1970").exists()
+    assert not (out_dir / "1989").exists()
+
+    # Mixed segment went to 2015-05-01 with bogus 1989 timestamp stripped
+    f_mixed = out_dir / "2015" / "2015-05" / "2015-05-01.gpx"
+    assert f_mixed.is_file()
+    assert "1989-12-31" not in f_mixed.read_text(encoding="utf-8")
+    assert len(_parse_trkpts(f_mixed)) == 2
+
+    # Filename-dated segments
+    f_unix = out_dir / "2015" / "2015-06" / "2015-06-14.gpx"
+    assert f_unix.is_file()
+    assert "1970-01-01" not in f_unix.read_text(encoding="utf-8")
+    assert (out_dir / "2011" / "2011-04" / "2011-04-26.gpx").is_file()
+
+    # Ambiguous range went to undated/
+    assert (out_dir / "undated" / "undated.gpx").is_file()
+
+
