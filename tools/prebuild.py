@@ -1412,6 +1412,68 @@ def _merge_hills_in_order(
     )
 
 
+def first_ascent_keys(
+    extra_ascents: List[Tuple[int, str]],
+    post_hills: List[Tuple[str, List[int]]],
+) -> Dict[int, Tuple]:
+    """Return a sortable chronological key for each hill's first ascent.
+
+    extra_ascents is a list of (hill_id, date) in data-file order; post_hills is a list of
+    (date, ordered hill ids) per post in post order (hills already in in-walk order).
+    Keys sort by date, then extra ascents before posts on the same day (matching the
+    ascent ordering used elsewhere), then post order, then in-walk order. The key's
+    second/third elements identify the source: (date, 0, extra_idx, 0) or
+    (date, 1, post_idx, hill_idx)."""
+    keys: Dict[int, Tuple] = {}
+
+    def consider(hid: int, key: Tuple) -> None:
+        if hid not in keys or key < keys[hid]:
+            keys[hid] = key
+
+    for ei, (hid, d) in enumerate(extra_ascents):
+        consider(int(hid), (d or "9999-99-99", 0, ei, 0))
+    for pi, (d, hids) in enumerate(post_hills):
+        for hi, hid in enumerate(hids):
+            consider(int(hid), (d or "9999-99-99", 1, pi, hi))
+    return keys
+
+
+def compute_bag_numbers(
+    first_keys: Dict[int, Tuple],
+    class_members: Dict[str, List[int]],
+) -> Dict[str, Dict[int, int]]:
+    """For each class code, number its bagged members 1..N in order of first ascent
+    (ties broken by hill id). Returns {code: {hill_id: bag_number}}."""
+    out: Dict[str, Dict[int, int]] = {}
+    for code, members in class_members.items():
+        bagged = [hid for hid in set(members) if hid in first_keys]
+        bagged.sort(key=lambda hid: (first_keys[hid], hid))
+        out[code] = {hid: i + 1 for i, hid in enumerate(bagged)}
+    return out
+
+
+def compress_number_ranges(nums: List[int]) -> str:
+    """Format bag numbers compactly: [12, 14, 15, 16] -> '#12, #14–16'."""
+    vals = sorted(set(int(n) for n in nums))
+    parts: List[str] = []
+    i = 0
+    while i < len(vals):
+        j = i
+        while j + 1 < len(vals) and vals[j + 1] == vals[j] + 1:
+            j += 1
+        parts.append(f"#{vals[i]}" if i == j else f"#{vals[i]}\u2013{vals[j]}")
+        i = j + 1
+    return ", ".join(parts)
+
+
+def hill_list_singular(lcfg: Dict) -> str:
+    """Singular display name for a hill list (e.g. 'Munros' -> 'Munro'); override with `singular:`."""
+    if lcfg.get("singular"):
+        return str(lcfg["singular"])
+    name = str(lcfg.get("name") or lcfg.get("code") or "")
+    return name[:-1] if name.endswith("s") and not name.endswith("ss") else name
+
+
 def make_bucket() -> Dict:
     return {
         "distance_mi": 0.0,
@@ -2869,6 +2931,7 @@ def main():
     kept_extra_on_disk = []
     removed_extra = 0
     ascents_by_hill: Dict[int, List[Dict]] = collections.defaultdict(list)
+    counted_extra_ascents: List[Tuple[int, str]] = []
     for ex in extra_ascents_raw:
         if "dobih" not in ex:
             kept_extra_on_disk.append(ex)
@@ -2885,6 +2948,7 @@ def main():
         ascents_by_hill[key[0]].append(
             {"date": key[1], "url": None, "title": ex.get("note") or "Pre-blog ascent", "extra": True}
         )
+        counted_extra_ascents.append(key)
 
     if removed_extra:
         extra_ascents_cfg["ascents"] = kept_extra_on_disk
@@ -2925,6 +2989,38 @@ def main():
                 }
             )
         post_hills_out[p["url"]] = items
+
+    # Chronological bag numbers per tracked hill list (issue #133): each list's bagged hills
+    # are numbered 1..N in order of first ascent (date, then in-walk order). Only first
+    # ascents get numbers; totals are the list's DoBIH membership size.
+    fa_keys = first_ascent_keys(counted_extra_ascents, [(p["date_ymd"], p["hills"]) for p in posts])
+    tracked_lists = [l for l in (hill_lists_cfg.get("lists") or []) if l.get("code")]
+    bag_numbers = compute_bag_numbers(fa_keys, {str(l["code"]): dobih_by_class.get(l["code"], []) for l in tracked_lists})
+    post_counts_out: Dict[str, List[Dict]] = {}
+    hill_bag_numbers: Dict[int, List[Dict]] = collections.defaultdict(list)
+    for lcfg in tracked_lists:
+        code = str(lcfg["code"])
+        total = len(set(dobih_by_class.get(lcfg["code"], [])))
+        nums_by_post: Dict[int, List[int]] = collections.defaultdict(list)
+        for hid, n in bag_numbers.get(code, {}).items():
+            hill_bag_numbers[hid].append(
+                {"code": code, "name": hill_list_singular(lcfg), "slug": lcfg.get("slug", ""), "number": n, "total": total}
+            )
+            k = fa_keys[hid]
+            if k[1] == 1:
+                nums_by_post[k[2]].append(n)
+        for pi, nums in nums_by_post.items():
+            nums.sort()
+            post_counts_out.setdefault(posts[pi]["url"], []).append(
+                {
+                    "code": code,
+                    "name": lcfg.get("name", code),
+                    "slug": lcfg.get("slug", ""),
+                    "numbers": nums,
+                    "total": total,
+                    "label": compress_number_ranges(nums),
+                }
+            )
 
     lists_out = []
     for lcfg in hill_lists_cfg.get("lists") or []:
@@ -2974,7 +3070,7 @@ def main():
     bagged_hills_detail = {}
     for hid, ascs in ascents_by_hill.items():
         h = dobih_hills.get(hid, {"id": hid, "name": f"DoBIH #{hid}", "slug": f"hill-{hid}", "metres": 0, "feet": 0, "classes": [], "lat": None, "lon": None, "grid_ref": "", "area": ""})
-        bagged_hills_detail[h["slug"]] = {**h, "ascents": ascs}
+        bagged_hills_detail[h["slug"]] = {**h, "ascents": ascs, "bag_numbers": hill_bag_numbers.get(hid, [])}
 
     # Write hill-bagging.co.uk import CSV
     with (exports_dir / "hill-bagging.csv").open("w", encoding="utf-8", newline="") as f:
@@ -3232,6 +3328,7 @@ def main():
                 "lists": lists_out,
                 "bagged": bagged_hills_detail,
                 "post_hills": post_hills_out,
+                "post_counts": post_counts_out,
                 "total_bagged_unique": len(ascents_by_hill),
             },
             indent=2,

@@ -11,6 +11,13 @@
       · <a href="https://www.hill-bagging.co.uk/mountaindetails.php?rf={{ $h.id }}" rel="noopener">DoBIH #{{ $h.id }}</a>
     </p>
     {{ partial "hill-class-rows.html" (dict "classes" $h.classes) }}
+    {{ with $h.bag_numbers }}
+    <ul class="hill-bag-numbers" aria-label="Chronological bag numbers">
+      {{- range . }}
+      <li class="hill-bag-number"><a href="{{ printf "/hills/%s/" .slug | relURL }}">{{ .name }}</a> #{{ partial "num.html" .number }} of {{ partial "num.html" .total }}</li>
+      {{- end }}
+    </ul>
+    {{ end }}
 
     {{ if and $h.lat $h.lon }}
       {{ $pts := slice (dict "name" $h.name "lat" $h.lat "lon" $h.lon "metres" $h.metres "bagged" true) }}

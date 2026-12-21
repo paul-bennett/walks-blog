@@ -2,6 +2,13 @@
 {{ if $hills }}
 <section class="post-hills">
   <h3 class="post-hills-title">Hills on this walk</h3>
+  {{- with index (hugo.Data.generated.hills.post_counts | default dict) $.RelPermalink }}
+  <ul class="post-hill-counts" aria-label="Chronological bag numbers for first ascents">
+    {{- range . }}
+    <li class="post-hill-count"><a href="{{ printf "/hills/%s/" .slug | relURL }}">{{ .name }}</a>: <span class="post-hill-count-nums">{{ .label }}</span> of {{ partial "num.html" .total }}</li>
+    {{- end }}
+  </ul>
+  {{- end }}
   <ul class="post-hills-list">
     {{ range $hills }}
     {{- $classes := .classes | default slice -}}
