@@ -1790,6 +1790,7 @@ def main():
     build_nearby_posts(
         posts=posts,
         dobih_hills=dobih_hills,
+        places_index=places_index,
         gaz_places=gaz_places,
         canon_place=canon_place,
         gen_data=gen_data,

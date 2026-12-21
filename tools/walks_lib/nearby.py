@@ -14,6 +14,7 @@ from .tracks import min_points_distance_km, sample_track_points
 def build_nearby_posts(
     posts: List[Dict],
     dobih_hills: Dict[int, Dict],
+    places_index: Dict[str, Dict],
     gaz_places: Dict[str, Dict],
     canon_place: Callable[[str], Tuple[str, str]],
     gen_data: Path,

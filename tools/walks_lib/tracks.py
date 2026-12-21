@@ -39,7 +39,7 @@ from .constants import (
     TRACK_MOVING_MAX_DT_S,
     TRACK_MOVING_MIN_SPEED_MPS,
 )
-from .utils import minutes_to_duration, slugify
+from .utils import minutes_to_duration, read_front_matter, slugify
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
