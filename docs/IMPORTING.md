@@ -109,10 +109,10 @@ python3 tools/import_gpx.py /path/to/raw-gpx-dir /path/to/daily-gpx-out --dry-ru
 python3 tools/import_gpx.py /path/to/raw-gpx-dir /path/to/daily-gpx-out
 ```
 
-- **Output layout:** `<output_dir>/YYYY/YYYY-MM/YYYY-MM-DD.gpx` (adding `_2`, `_3`, ... when multiple files are needed for a day; tracks with no point timestamps go into `undated/undated.gpx`).
+- **Output layout:** `<output_dir>/YYYY/YYYY-MM/YYYY-MM-DD.gpx` (using `YYYY-MM-DD_HHMMSS.gpx` from the first trackpoint's time when multiple files are needed for a day; tracks with no point timestamps go into `undated/undated.gpx`).
 - **Deduplication:** skips byte-identical files (SHA-256), deduplicates identical `<trkseg>`s across files by normalized `(lat, lon, UTC time)` (keeping the richest copy and merging any extra fields from dropped duplicates), and drops strict-subset segments whose timestamped points are already covered by a longer segment on the same day.
 - **Data preserved:** keeps all `<trkpt>` data (elevation, timestamps, sensor `<extensions>` such as heart rate/cadence/temperature, and original XML namespace prefixes), track metadata (`<name>`, `<desc>`, `<type>`, etc.), and file `<metadata>` (`<author>`, `<copyright>`, `<time>`, `<bounds>`). Waypoints (`<wpt>`) and planned routes (`<rte>`) are ignored.
-- **Options:** `--timezone Europe/London` (default `UTC`) to bucket midnight-crossing tracks by local date, `--split-tracks` to write each distinct track on a day to its own `YYYY-MM-DD[_n].gpx` file, `--overwrite` to allow writing into an existing non-empty output directory (using `_n` suffixes on collisions), and `-v`/`--verbose`.
+- **Options:** `--timezone Europe/London` (default `UTC`) to bucket midnight-crossing tracks by local date, `--split-tracks` to write each distinct track on a day to its own `YYYY-MM-DD_HHMMSS.gpx` file, `--overwrite` to allow writing into an existing non-empty output directory (using `_HHMMSS` suffixes on collisions), and `-v`/`--verbose`.
 
 ---
 

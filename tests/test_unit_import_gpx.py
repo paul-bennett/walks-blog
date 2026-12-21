@@ -208,10 +208,10 @@ def test_split_tracks_and_suffix_on_collision(tmp_path: Path):
     two_walks = (
         GPX11_HEADER
         + "  <trk><name>Walk 1</name><trkseg>\n"
-        + "    <trkpt lat='56.500000' lon='-4.500000'><time>2024-08-01T09:00:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.500000' lon='-4.500000'><time>2024-08-01T09:15:05Z</time></trkpt>\n"
         + "  </trkseg></trk>\n"
         + "  <trk><name>Walk 2</name><trkseg>\n"
-        + "    <trkpt lat='56.600000' lon='-4.600000'><time>2024-08-01T15:00:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.600000' lon='-4.600000'><time>2024-08-01T15:30:42Z</time></trkpt>\n"
         + "  </trkseg></trk>\n"
         + "</gpx>\n"
     )
@@ -219,18 +219,18 @@ def test_split_tracks_and_suffix_on_collision(tmp_path: Path):
 
     stats = import_gpx.run_import(in_dir, out_dir, split_tracks=True)
     assert stats.files_written == 2
-    assert (out_dir / "2024" / "2024-08" / "2024-08-01.gpx").is_file()
-    assert (out_dir / "2024" / "2024-08" / "2024-08-01_2.gpx").is_file()
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01_091505.gpx").is_file()
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01_153042.gpx").is_file()
 
     # Without --overwrite, running again into non-empty out_dir should fail
     with pytest.raises(FileExistsError):
         import_gpx.run_import(in_dir, out_dir)
 
-    # With --overwrite, existing files are not clobbered; _3 and _4 are allocated
+    # With --overwrite, existing _HHMMSS files are not clobbered; _2 fallback is allocated
     stats2 = import_gpx.run_import(in_dir, out_dir, split_tracks=True, overwrite=True)
     assert stats2.files_written == 2
-    assert (out_dir / "2024" / "2024-08" / "2024-08-01_3.gpx").is_file()
-    assert (out_dir / "2024" / "2024-08" / "2024-08-01_4.gpx").is_file()
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01_091505_2.gpx").is_file()
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01_153042_2.gpx").is_file()
 
 
 def test_gpx10_undated_malformed_and_dry_run(tmp_path: Path):

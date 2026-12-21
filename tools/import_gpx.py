@@ -10,7 +10,7 @@ Output layout:
       YYYY/
         YYYY-MM/
           YYYY-MM-DD.gpx
-          YYYY-MM-DD_2.gpx   (only if multiple files are needed for a day)
+          YYYY-MM-DD_HHMMSS.gpx  (only if multiple files are needed for a day)
       undated/
         undated.gpx          (only if tracks without point timestamps are found)
 
@@ -550,15 +550,57 @@ def _build_gpx_document(
     return gpx
 
 
-def _next_available_path(directory: Path, stem: str, planned: Set[Path]) -> Path:
-    """Return <directory>/<stem>.gpx, or <stem>_2.gpx, <stem>_3.gpx on collision."""
-    candidate = directory / f"{stem}.gpx"
-    if candidate not in planned and not candidate.exists():
-        planned.add(candidate)
-        return candidate
+def _first_point_time_suffix(
+    batch: Sequence[Tuple[List[ET.Element], List[SegmentRecord]]],
+    tz: ZoneInfo,
+) -> Optional[str]:
+    """Return HHMMSS in `tz` for the first timestamped point in `batch`, or None if undated."""
+    for _, segs in batch:
+        for seg in segs:
+            for pt in seg.points:
+                time_el = _find_child(pt, "time")
+                dt = _parse_timestamp(time_el.text if time_el is not None else None)
+                if dt is not None:
+                    return dt.astimezone(tz).strftime("%H%M%S")
+            if seg.earliest_utc is not None:
+                return seg.earliest_utc.astimezone(tz).strftime("%H%M%S")
+    return None
+
+
+def _next_available_path(
+    directory: Path,
+    stem: str,
+    planned: Set[Path],
+    time_suffix: Optional[str] = None,
+    prefer_time_suffix: bool = False,
+) -> Path:
+    """Return <directory>/<stem>.gpx, or <stem>_<HHMMSS>.gpx when multiple files exist for a day.
+
+    Falls back to a numeric suffix only if the _HHMMSS name also collides (or for undated tracks).
+    """
+    if prefer_time_suffix and time_suffix:
+        base_stem = f"{stem}_{time_suffix}"
+        candidate = directory / f"{base_stem}.gpx"
+        if candidate not in planned and not candidate.exists():
+            planned.add(candidate)
+            return candidate
+    else:
+        candidate = directory / f"{stem}.gpx"
+        if candidate not in planned and not candidate.exists():
+            planned.add(candidate)
+            return candidate
+        if time_suffix:
+            base_stem = f"{stem}_{time_suffix}"
+            candidate = directory / f"{base_stem}.gpx"
+            if candidate not in planned and not candidate.exists():
+                planned.add(candidate)
+                return candidate
+        else:
+            base_stem = stem
+
     idx = 2
     while True:
-        candidate = directory / f"{stem}_{idx}.gpx"
+        candidate = directory / f"{base_stem}_{idx}.gpx"
         if candidate not in planned and not candidate.exists():
             planned.add(candidate)
             return candidate
@@ -748,8 +790,16 @@ def run_import(
         else:
             file_batches = [tracks_list]
 
+        multi_for_day = len(file_batches) > 1
         for batch in file_batches:
-            out_path = _next_available_path(target_dir, stem, planned_paths)
+            time_suffix = _first_point_time_suffix(batch, tz) if day_key is not None else None
+            out_path = _next_available_path(
+                target_dir,
+                stem,
+                planned_paths,
+                time_suffix=time_suffix,
+                prefer_time_suffix=multi_for_day,
+            )
             doc_name = stem if day_key is not None else "undated"
             if verbose or dry_run:
                 n_trks = len(batch)
@@ -782,12 +832,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--split-tracks",
         action="store_true",
-        help="Write each distinct track on the same day into its own YYYY-MM-DD[_n].gpx file",
+        help="Write each distinct track on the same day into its own YYYY-MM-DD_HHMMSS.gpx file",
     )
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Allow writing into an existing non-empty output directory (collisions get _2, _3 suffixes)",
+        help="Allow writing into an existing non-empty output directory (collisions get _HHMMSS suffixes)",
     )
     parser.add_argument(
         "--dry-run",
