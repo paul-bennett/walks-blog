@@ -157,7 +157,7 @@ python3 themes/walks-blog/tools/find_ferries.py --root . --offline
 | --- | --- |
 | `data/taxonomy_tree.yaml` | Hierarchical category tree. Supports `chained: true` (stage-to-stage prev/next navigation and cumulative distance), `completed: true` (`Stage X of Y` totals), `color: "#hex"`, and `color_priority: <int>` (higher wins when a post has multiple categories). All properties inherit down the tree. |
 | `data/gazetteer.yaml` | Cached place coordinates (`lat`, `lon`) and `aliases` for start/end markers on posts without tracks. Populated via `prebuild.py --lookup-gazetteer`. |
-| `data/hill_lists.yaml` | Configures which DoBIH hill classifications appear on `/hills/` and their display order. |
+| `data/hill_lists.yaml` | Configures which DoBIH hill classifications appear on `/hills/`, their display order, and chronological bag numbering on walk posts and hill pages (optional `singular` overrides the singular label used on hill pages). |
 | `data/ascents_extra.yaml` | Hills bagged before the blog or without an accompanying walk post (automatically deduplicated when a matching post is published). |
 | `data/location_exclusions.yaml` | Private geographic exclusion zones (`strip_radius_m`, `warn_radius_m`, `track_policy`). See [`docs/IMPORTING.md`](IMPORTING.md#5-photo-exif-gps-markers--location-privacy-toolsprebuildpy-toolspostbuildpy). |
 | `data/blogroll.yaml` | Optional list of external links rendered in the sidebar. |

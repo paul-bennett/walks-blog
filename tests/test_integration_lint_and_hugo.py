@@ -360,3 +360,39 @@ All stats should be derived from the GPX track without triggering missing-walk-d
     assert "150 m" in html
     assert "Moving time:" in html and "0:10" in html
     assert "Elapsed time:" in html and "0:15" in html
+
+
+def test_chronological_hill_bag_numbers(built_sites):
+    """Issue #133: posts show per-list bag numbers for first ascents; hill pages show each hill's number."""
+    import json
+
+    live_site: Path = built_sites["live_site"]
+    live_out: Path = built_sites["live_out"]
+    hills = json.loads((live_site / "data" / "generated" / "hills.json").read_text(encoding="utf-8"))
+
+    post_url = "/2025/05/01/harbour-to-summit/"
+    counts = {c["code"]: c for c in hills["post_counts"][post_url]}
+    assert counts["M"]["numbers"] == [1] and counts["M"]["total"] == 1 and counts["M"]["label"] == "#1"
+    assert counts["Ma"]["numbers"] == [1] and counts["Ma"]["total"] == 2
+    assert "C" not in counts  # Meall Near (the only Corbett) was not climbed
+    assert [c["code"] for c in hills["post_counts"][post_url]] == ["M", "Ma"]  # hill_lists.yaml order
+
+    slug, ben = next((s, h) for s, h in hills["bagged"].items() if h["name"] == "Ben Example")
+    assert {(b["code"], b["name"], b["number"], b["total"]) for b in ben["bag_numbers"]} == {
+        ("M", "Munro", 1, 1),
+        ("Ma", "Marilyn", 1, 2),
+    }
+
+    post_html = (live_out / "2025" / "05" / "01" / "harbour-to-summit" / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'class="?post-hill-counts"?', post_html)
+    assert re.search(r'>Munros</a>:\s*<span class="?post-hill-count-nums"?>#1</span>\s*of 1<', post_html)
+    assert re.search(r'>Marilyns</a>:\s*<span class="?post-hill-count-nums"?>#1</span>\s*of 2<', post_html)
+
+    hill_html = (live_out / "hills" / slug / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'class="?hill-bag-numbers"?', hill_html)
+    assert re.search(r">Munro</a>\s*#1 of 1<", hill_html)
+    assert re.search(r">Marilyn</a>\s*#1 of 2<", hill_html)
+
+    # A post with no hills has no counts line.
+    p2_html = (live_out / "2026" / "06" / "10" / "summit-to-cove" / "index.html").read_text(encoding="utf-8")
+    assert "post-hill-counts" not in p2_html

@@ -563,6 +563,10 @@ span.badge[title] { cursor: help; }
 .post-hill-head .badge { margin-right: 0; }
 .post-hill-height { color: var(--text-muted); font-size: 0.9rem; }
 .post-hill .hill-class-rows { margin-top: 0.3rem; }
+.post-hill-counts, .hill-bag-numbers { list-style: none; margin: 0 0 0.75rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; font-size: 0.9rem; color: var(--text-muted); }
+.post-hill-count a, .hill-bag-number a { font-weight: 600; }
+.post-hill-count-nums { color: var(--text); font-variant-numeric: tabular-nums; }
+.hill-bag-numbers { margin-top: -0.5rem; }
 
 /* Hill classification rows (post hills section + individual hill pages) */
 .hill-class-rows { display: flex; flex-direction: column; gap: 0.3rem; margin: 0 0 1rem; }
