@@ -97,6 +97,23 @@ Install the new release into `data/dobih/hillcsv.csv` (and optionally import any
 OS_API_KEY=... .venv/bin/python3 tools/prebuild.py --lookup-gazetteer
 ```
 
+### Deduplicating & organising a GPX archive by day (`tools/import_gpx.py`)
+
+To clean up a folder tree of raw GPX files (potentially nested in subfolders with duplicate files, tracks, or segments) into one deduplicated GPX 1.1 file per day:
+
+```bash
+# Preview without writing files
+python3 tools/import_gpx.py /path/to/raw-gpx-dir /path/to/daily-gpx-out --dry-run
+
+# Run the import (standard library only — no venv required)
+python3 tools/import_gpx.py /path/to/raw-gpx-dir /path/to/daily-gpx-out
+```
+
+- **Output layout:** `<output_dir>/YYYY/YYYY-MM/YYYY-MM-DD.gpx` (adding `_2`, `_3`, ... when multiple files are needed for a day; tracks with no point timestamps go into `undated/undated.gpx`).
+- **Deduplication:** skips byte-identical files (SHA-256), deduplicates identical `<trkseg>`s across files by normalized `(lat, lon, UTC time)` (keeping the richest copy and merging any extra fields from dropped duplicates), and drops strict-subset segments whose timestamped points are already covered by a longer segment on the same day.
+- **Data preserved:** keeps all `<trkpt>` data (elevation, timestamps, sensor `<extensions>` such as heart rate/cadence/temperature, and original XML namespace prefixes), track metadata (`<name>`, `<desc>`, `<type>`, etc.), and file `<metadata>` (`<author>`, `<copyright>`, `<time>`, `<bounds>`). Waypoints (`<wpt>`) and planned routes (`<rte>`) are ignored.
+- **Options:** `--timezone Europe/London` (default `UTC`) to bucket midnight-crossing tracks by local date, `--split-tracks` to write each distinct track on a day to its own `YYYY-MM-DD[_n].gpx` file, `--overwrite` to allow writing into an existing non-empty output directory (using `_n` suffixes on collisions), and `-v`/`--verbose`.
+
 ---
 
 ## 5. Photo EXIF GPS markers & location privacy (`tools/prebuild.py`, `tools/postbuild.py`)

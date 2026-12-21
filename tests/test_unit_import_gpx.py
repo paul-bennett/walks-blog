@@ -1,0 +1,277 @@
+"""Unit tests for tools/import_gpx.py (GPX archive deduplication and daily organization)."""
+
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+import import_gpx
+
+
+GPX11_HEADER = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<gpx version="1.1" creator="test" '
+    'xmlns="http://www.topografix.com/GPX/1/1" '
+    'xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">\n'
+)
+
+
+def _write(path: Path, content: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _parse_trkpts(gpx_path: Path) -> list[ET.Element]:
+    root = ET.parse(gpx_path).getroot()
+    return [el for el in root.iter() if el.tag.endswith("}trkpt") or el.tag == "trkpt"]
+
+
+def _parse_trksegs(gpx_path: Path) -> list[ET.Element]:
+    root = ET.parse(gpx_path).getroot()
+    return [el for el in root.iter() if el.tag.endswith("}trkseg") or el.tag == "trkseg"]
+
+
+def test_recursive_discovery_and_directory_layout(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    gpx_a = (
+        GPX11_HEADER
+        + "  <metadata><author><name>Paul</name></author></metadata>\n"
+        + "  <wpt lat='56.1' lon='-4.1'><name>Car Park</name></wpt>\n"
+        + "  <rte><name>Planned</name><rtept lat='56.1' lon='-4.1'/></rte>\n"
+        + "  <trk>\n"
+        + "    <name>Morning Walk</name>\n"
+        + "    <type>hiking</type>\n"
+        + "    <trkseg>\n"
+        + "      <trkpt lat='56.100000' lon='-4.100000'><ele>120.5</ele><time>2024-05-03T09:00:00Z</time></trkpt>\n"
+        + "      <trkpt lat='56.101000' lon='-4.101000'><ele>135.0</ele><time>2024-05-03T09:05:00Z</time></trkpt>\n"
+        + "    </trkseg>\n"
+        + "  </trk>\n"
+        + "</gpx>\n"
+    )
+    # Nested folder, uppercase extension, and macOS AppleDouble junk file
+    _write(in_dir / "nested" / "sub" / "walk1.GPX", gpx_a)
+    _write(in_dir / "nested" / "sub" / "._walk1.gpx", "not xml garbage")
+    # Exact duplicate file in another folder
+    _write(in_dir / "backup" / "copy.gpx", gpx_a)
+
+    stats = import_gpx.run_import(in_dir, out_dir)
+    assert stats.files_found == 2
+    assert stats.files_identical_skipped == 1
+    assert stats.waypoints_ignored == 1
+    assert stats.routes_ignored == 1
+    assert stats.days_written == 1
+    assert stats.files_written == 1
+
+    daily = out_dir / "2024" / "2024-05" / "2024-05-03.gpx"
+    assert daily.is_file()
+
+    xml_text = daily.read_text(encoding="utf-8")
+    # Default GPX 1.1 namespace without ns0: prefix
+    assert "<gpx " in xml_text
+    assert "ns0:" not in xml_text
+    assert "<wpt" not in xml_text
+    assert "<rte" not in xml_text
+    assert "<name>Morning Walk</name>" in xml_text
+    assert "<type>hiking</type>" in xml_text
+    assert "<author>" in xml_text
+    assert "<bounds " in xml_text
+
+    assert len(_parse_trksegs(daily)) == 1
+    assert len(_parse_trkpts(daily)) == 2
+
+    # Output must also parse cleanly with walks-blog prebuild.parse_gpx when pyyaml is available
+    try:
+        import prebuild
+    except ModuleNotFoundError:
+        pass
+    else:
+        parsed = prebuild.parse_gpx(daily)
+        assert len(parsed["raw_segments"]) == 1
+        assert len(parsed["raw_segments"][0]) == 2
+
+
+def test_dedupes_segments_across_files_prefers_richer_and_preserves_extensions(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    # Bare version (e.g. re-exported without extensions, using +01:00 and .000Z)
+    bare = (
+        GPX11_HEADER
+        + "  <trk><name>Bare Export</name><trkseg>\n"
+        + "    <trkpt lat='56.2000' lon='-4.2000'><time>2024-06-10T10:00:00+01:00</time></trkpt>\n"
+        + "    <trkpt lat='56.2010' lon='-4.2010'><time>2024-06-10T09:05:00.000Z</time><hdop>1.2</hdop></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    # Rich Garmin version with elevation, HR, temp, cadence
+    rich = (
+        GPX11_HEADER
+        + "  <trk><name>Garmin Original</name><desc>Sunny</desc><trkseg>\n"
+        + "    <trkpt lat='56.200000' lon='-4.200000'><ele>250.2</ele><time>2024-06-10T09:00:00Z</time>"
+        + "<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>132</gpxtpx:hr><gpxtpx:atemp>14.5</gpxtpx:atemp></gpxtpx:TrackPointExtension></extensions></trkpt>\n"
+        + "    <trkpt lat='56.201000' lon='-4.201000'><ele>265.8</ele><time>2024-06-10T09:05:00Z</time>"
+        + "<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>140</gpxtpx:hr><gpxtpx:cad>84</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    # Write bare alphabetically BEFORE rich so richness preference is actually tested
+    _write(in_dir / "a_bare.gpx", bare)
+    _write(in_dir / "b_rich.gpx", rich)
+
+    stats = import_gpx.run_import(in_dir, out_dir)
+    assert stats.segments_read == 2
+    assert stats.segments_exact_dupes_dropped == 1
+    assert stats.segments_kept == 1
+
+    daily = out_dir / "2024" / "2024-06" / "2024-06-10.gpx"
+    text = daily.read_text(encoding="utf-8")
+    assert "Garmin Original" in text
+    assert "<gpxtpx:hr>132</gpxtpx:hr>" in text
+    assert "<gpxtpx:atemp>14.5</gpxtpx:atemp>" in text
+    assert "<gpxtpx:cad>84</gpxtpx:cad>" in text
+    # Enriched from bare donor too (<hdop> was only on bare)
+    assert "<hdop>1.2</hdop>" in text
+    assert len(_parse_trksegs(daily)) == 1
+
+
+def test_subset_segment_dedup_and_enrichment(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    full_seg = (
+        GPX11_HEADER
+        + "  <trk><name>Full Day</name><trkseg>\n"
+        + "    <trkpt lat='56.300000' lon='-4.300000'><ele>100</ele><time>2024-07-01T08:00:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.301000' lon='-4.301000'><ele>110</ele><time>2024-07-01T08:05:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.302000' lon='-4.302000'><ele>120</ele><time>2024-07-01T08:10:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.303000' lon='-4.303000'><ele>130</ele><time>2024-07-01T08:15:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    # Subset of the first two points, carrying an extra <extensions> tag
+    sub_seg = (
+        GPX11_HEADER
+        + "  <trk><name>First Half</name><trkseg>\n"
+        + "    <trkpt lat='56.300000' lon='-4.300000'><time>2024-07-01T08:00:00Z</time>"
+        + "<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>118</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>\n"
+        + "    <trkpt lat='56.301000' lon='-4.301000'><time>2024-07-01T08:05:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    _write(in_dir / "full.gpx", full_seg)
+    _write(in_dir / "part.gpx", sub_seg)
+
+    stats = import_gpx.run_import(in_dir, out_dir)
+    assert stats.segments_subset_dupes_dropped == 1
+    assert stats.segments_kept == 1
+
+    daily = out_dir / "2024" / "2024-07" / "2024-07-01.gpx"
+    assert len(_parse_trkpts(daily)) == 4
+    assert "<gpxtpx:hr>118</gpxtpx:hr>" in daily.read_text(encoding="utf-8")
+
+
+def test_midnight_crossing_and_timezone_bucketing(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_utc = tmp_path / "out_utc"
+    out_uk = tmp_path / "out_uk"
+
+    # 23:30 UTC in July is 00:30 BST (next day in Europe/London!)
+    overnight = (
+        GPX11_HEADER
+        + "  <trk><name>Late Walk</name><trkseg>\n"
+        + "    <trkpt lat='56.400000' lon='-4.400000'><time>2024-07-15T23:30:00Z</time></trkpt>\n"
+        + "    <trkpt lat='56.401000' lon='-4.401000'><time>2024-07-16T00:15:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n</gpx>\n"
+    )
+    _write(in_dir / "night.gpx", overnight)
+
+    # In UTC: split across 2024-07-15 and 2024-07-16
+    stats_utc = import_gpx.run_import(in_dir, out_utc, timezone_name="UTC")
+    assert stats_utc.days_written == 2
+    assert (out_utc / "2024" / "2024-07" / "2024-07-15.gpx").is_file()
+    assert (out_utc / "2024" / "2024-07" / "2024-07-16.gpx").is_file()
+
+    # In Europe/London (BST = UTC+1): both points belong to 2024-07-16
+    stats_uk = import_gpx.run_import(in_dir, out_uk, timezone_name="Europe/London")
+    assert stats_uk.days_written == 1
+    assert not (out_uk / "2024" / "2024-07" / "2024-07-15.gpx").exists()
+    uk_file = out_uk / "2024" / "2024-07" / "2024-07-16.gpx"
+    assert uk_file.is_file()
+    assert len(_parse_trkpts(uk_file)) == 2
+
+
+def test_split_tracks_and_suffix_on_collision(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    two_walks = (
+        GPX11_HEADER
+        + "  <trk><name>Walk 1</name><trkseg>\n"
+        + "    <trkpt lat='56.500000' lon='-4.500000'><time>2024-08-01T09:00:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n"
+        + "  <trk><name>Walk 2</name><trkseg>\n"
+        + "    <trkpt lat='56.600000' lon='-4.600000'><time>2024-08-01T15:00:00Z</time></trkpt>\n"
+        + "  </trkseg></trk>\n"
+        + "</gpx>\n"
+    )
+    _write(in_dir / "day.gpx", two_walks)
+
+    stats = import_gpx.run_import(in_dir, out_dir, split_tracks=True)
+    assert stats.files_written == 2
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01.gpx").is_file()
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01_2.gpx").is_file()
+
+    # Without --overwrite, running again into non-empty out_dir should fail
+    with pytest.raises(FileExistsError):
+        import_gpx.run_import(in_dir, out_dir)
+
+    # With --overwrite, existing files are not clobbered; _3 and _4 are allocated
+    stats2 = import_gpx.run_import(in_dir, out_dir, split_tracks=True, overwrite=True)
+    assert stats2.files_written == 2
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01_3.gpx").is_file()
+    assert (out_dir / "2024" / "2024-08" / "2024-08-01_4.gpx").is_file()
+
+
+def test_gpx10_undated_malformed_and_dry_run(tmp_path: Path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+
+    gpx10 = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<gpx version="1.0" creator="old-gps" xmlns="http://www.topografix.com/GPX/1/0">\n'
+        "  <trk><name>Legacy GPX 1.0</name><trkseg>\n"
+        "    <trkpt lat='55.900000' lon='-3.200000'><ele>85.0</ele><time>2022-03-12T11:00:00Z</time></trkpt>\n"
+        "  </trkseg></trk>\n"
+        "</gpx>\n"
+    )
+    undated = (
+        '<gpx version="1.1">\n'
+        "  <trk><name>No Timestamps</name><trkseg>\n"
+        "    <trkpt lat='55.910000' lon='-3.210000'><ele>90.0</ele></trkpt>\n"
+        "    <trkpt lat='55.920000' lon='-3.220000'><ele>95.0</ele></trkpt>\n"
+        "  </trkseg></trk>\n"
+        "</gpx>\n"
+    )
+    _write(in_dir / "old.gpx", gpx10)
+    _write(in_dir / "undated1.gpx", undated)
+    _write(in_dir / "undated2.gpx", undated.replace("No Timestamps", "Duplicate Untimed"))
+    _write(in_dir / "broken.gpx", "<gpx><trk><unclosed>")
+
+    # Dry run creates nothing
+    dry_stats = import_gpx.run_import(in_dir, out_dir, dry_run=True)
+    assert not out_dir.exists()
+    assert dry_stats.files_parse_errors == 1
+    assert dry_stats.days_written == 1
+    assert dry_stats.undated_segments == 1
+    assert dry_stats.segments_exact_dupes_dropped == 1
+
+    # Real run writes both dated GPX 1.1 and undated/undated.gpx
+    stats = import_gpx.run_import(in_dir, out_dir)
+    assert stats.files_written == 2
+    dated_out = out_dir / "2022" / "2022-03" / "2022-03-12.gpx"
+    undated_out = out_dir / "undated" / "undated.gpx"
+    assert dated_out.is_file()
+    assert undated_out.is_file()
+    assert 'xmlns="http://www.topografix.com/GPX/1/1"' in dated_out.read_text(encoding="utf-8")
+    assert len(_parse_trkpts(undated_out)) == 2

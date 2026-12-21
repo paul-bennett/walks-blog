@@ -1,0 +1,817 @@
+#!/usr/bin/env python3
+"""
+Deduplicate a directory tree of GPX files and organize tracks into one GPX file per day.
+
+Usage:
+    python3 tools/import_gpx.py <input_dir> <output_dir> [options]
+
+Output layout:
+    <output_dir>/
+      YYYY/
+        YYYY-MM/
+          YYYY-MM-DD.gpx
+          YYYY-MM-DD_2.gpx   (only if multiple files are needed for a day)
+      undated/
+        undated.gpx          (only if tracks without point timestamps are found)
+
+Features:
+- Recursively scans <input_dir> for *.gpx files (case-insensitive, skipping macOS ._ files).
+- Deduplicates at three levels:
+    1. Byte-identical files (SHA-256).
+    2. Identical track segments across files (normalized lat/lon/UTC time, keeping the
+       richest copy with the most point data/extensions and enriching any missing fields).
+    3. Strict-subset track segments whose timestamped points are already fully contained
+       in a longer segment on the same day (enriching the longer segment before dropping).
+- Preserves all trackpoint data (<ele>, <time>, <extensions> such as heart rate, cadence,
+  temperature, etc., and XML namespace prefixes) as well as track and file metadata.
+- Ignores waypoints (<wpt>) and planned routes (<rte>).
+- Splits midnight-crossing segments across calendar days in the chosen timezone (default UTC).
+- Pure Python standard library — no third-party dependencies required.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime
+import hashlib
+import sys
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from zoneinfo import ZoneInfo
+
+GPX_11_NS = "http://www.topografix.com/GPX/1/1"
+GPX_10_NS = "http://www.topografix.com/GPX/1/0"
+XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+
+WELL_KNOWN_PREFIXES: Dict[str, str] = {
+    GPX_11_NS: "",
+    XSI_NS: "xsi",
+    "http://www.garmin.com/xmlschemas/TrackPointExtension/v1": "gpxtpx",
+    "http://www.garmin.com/xmlschemas/TrackPointExtension/v2": "gpxtpx",
+    "http://www.garmin.com/xmlschemas/GpxExtensions/v3": "gpxx",
+    "http://www.garmin.com/xmlschemas/WaypointExtension/v1": "wptx1",
+    "http://www.cluetrust.com/XML/GPXDATA/1/0": "gpxdata",
+}
+
+# Track-level metadata child tags in GPX 1.1 order (excluding <trkseg>)
+TRK_META_TAGS = ("name", "cmt", "desc", "src", "link", "number", "type", "extensions")
+
+# Point-level canonical key:
+#   Timed point:   (lat6, lon6, utc_iso_str, None)
+#   Untimed point: (lat6, lon6, None, ele1_or_none)
+PointKey = Tuple[float, float, Optional[str], Optional[float]]
+
+
+@dataclass
+class SegmentRecord:
+    """A single day-scoped <trkseg> with its canonical point keys and parent track info."""
+
+    day: Optional[str]  # "YYYY-MM-DD" or None if undated
+    points: List[ET.Element]
+    keys: List[PointKey]
+    has_all_timestamps: bool
+    earliest_utc: Optional[datetime.datetime]
+    richness: int
+    seg_extensions: Optional[ET.Element]
+    track_uid: int
+    track_meta: List[ET.Element]
+    file_meta: Dict[str, ET.Element]
+    source_file: Path
+
+
+@dataclass
+class ImportStats:
+    files_found: int = 0
+    files_identical_skipped: int = 0
+    files_parse_errors: int = 0
+    waypoints_ignored: int = 0
+    routes_ignored: int = 0
+    segments_read: int = 0
+    segments_empty_skipped: int = 0
+    segments_exact_dupes_dropped: int = 0
+    segments_subset_dupes_dropped: int = 0
+    segments_kept: int = 0
+    points_kept: int = 0
+    days_written: int = 0
+    files_written: int = 0
+    undated_segments: int = 0
+    warnings: List[str] = field(default_factory=list)
+
+
+def _split_tag(tag: str) -> Tuple[str, str]:
+    """Split '{uri}local' into (uri, local). Returns ('', tag) if unnamespaced."""
+    if tag.startswith("{"):
+        end = tag.find("}")
+        if end != -1:
+            return tag[1:end], tag[end + 1 :]
+    return "", tag
+
+
+def _gpx_tag(local: str) -> str:
+    return f"{{{GPX_11_NS}}}{local}"
+
+
+def _normalize_gpx_element(el: ET.Element, inside_extensions: bool = False) -> ET.Element:
+    """Deep-copy an element, promoting GPX 1.0 or unnamespaced GPX tags to GPX 1.1.
+
+    Elements inside <extensions> are preserved verbatim with their original namespaces.
+    """
+    ns, local = _split_tag(el.tag)
+    if inside_extensions:
+        new_tag = el.tag
+        child_in_ext = True
+    else:
+        if ns in ("", GPX_10_NS, GPX_11_NS):
+            new_tag = _gpx_tag(local)
+        else:
+            new_tag = el.tag
+        child_in_ext = local == "extensions"
+
+    new_el = ET.Element(new_tag, dict(el.attrib))
+    new_el.text = el.text
+    new_el.tail = None
+    for child in el:
+        new_el.append(_normalize_gpx_element(child, inside_extensions=child_in_ext))
+    return new_el
+
+
+def _parse_timestamp(raw: Optional[str]) -> Optional[datetime.datetime]:
+    """Parse an ISO-8601 GPX timestamp into a timezone-aware UTC datetime."""
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        # Handle occasional trailing 'Z' with spaces or non-standard fractional precision
+        if text.endswith(("Z", "z")):
+            try:
+                dt = datetime.datetime.fromisoformat(text[:-1] + "+00:00")
+            except ValueError:
+                return None
+        else:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def _canonical_utc_str(dt: datetime.datetime) -> str:
+    """Canonical UTC ISO string so 09:00:00Z, 09:00:00.000Z, and 10:00:00+01:00 match."""
+    dt_utc = dt.astimezone(datetime.timezone.utc)
+    if dt_utc.microsecond == 0:
+        return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    frac = f"{dt_utc.microsecond:06d}".rstrip("0")
+    return dt_utc.strftime("%Y-%m-%dT%H:%M:%S") + f".{frac}Z"
+
+
+def _find_child(el: ET.Element, local: str) -> Optional[ET.Element]:
+    """Find first direct child with the given local tag name (any GPX namespace)."""
+    for child in el:
+        _, cname = _split_tag(child.tag)
+        if cname == local:
+            return child
+    return None
+
+
+def _point_richness(pt: ET.Element) -> int:
+    """Score how much data a <trkpt> carries so deduplication prefers richer copies."""
+    score = 0
+    for child in pt:
+        _, cname = _split_tag(child.tag)
+        if cname == "extensions":
+            # Weight extension subtrees higher than bare tags
+            ext_descendants = sum(1 for _ in child.iter()) - 1
+            score += 5 + ext_descendants * 3
+        elif cname == "ele":
+            score += 3
+        else:
+            score += 1
+    return score
+
+
+def _track_meta_richness(meta: Sequence[ET.Element]) -> int:
+    return sum(1 + sum(1 for _ in el.iter()) for el in meta)
+
+
+def _make_point_key(pt: ET.Element) -> Tuple[Optional[PointKey], Optional[datetime.datetime]]:
+    """Build canonical dedup key and parsed UTC timestamp for a <trkpt>."""
+    lat_raw = pt.attrib.get("lat")
+    lon_raw = pt.attrib.get("lon")
+    if lat_raw is None or lon_raw is None:
+        return None, None
+    try:
+        lat = round(float(lat_raw), 6)
+        lon = round(float(lon_raw), 6)
+    except ValueError:
+        return None, None
+
+    time_el = _find_child(pt, "time")
+    dt = _parse_timestamp(time_el.text if time_el is not None else None)
+    if dt is not None:
+        return (lat, lon, _canonical_utc_str(dt), None), dt
+
+    ele_el = _find_child(pt, "ele")
+    ele_val: Optional[float] = None
+    if ele_el is not None and ele_el.text:
+        try:
+            ele_val = round(float(ele_el.text.strip()), 1)
+        except ValueError:
+            ele_val = None
+    return (lat, lon, None, ele_val), None
+
+
+def _enrich_point(target: ET.Element, donor: ET.Element) -> None:
+    """Copy any missing child elements (or missing extension children) from donor into target."""
+    existing_tags = {_split_tag(c.tag)[1]: c for c in target}
+    for dchild in donor:
+        _, dname = _split_tag(dchild.tag)
+        if dname not in existing_tags:
+            target.append(copy.deepcopy(dchild))
+            existing_tags[dname] = target[-1]
+        elif dname == "extensions":
+            target_ext = existing_tags["extensions"]
+            target_ext_tags = {c.tag for c in target_ext}
+            for ext_child in dchild:
+                if ext_child.tag not in target_ext_tags:
+                    target_ext.append(copy.deepcopy(ext_child))
+                    target_ext_tags.add(ext_child.tag)
+
+
+def _enrich_segment_from_donor(target: SegmentRecord, donor: SegmentRecord) -> None:
+    """Enrich points in target segment using matching points from a duplicate donor segment."""
+    donor_by_key: Dict[PointKey, ET.Element] = {}
+    for key, pt in zip(donor.keys, donor.points):
+        if key not in donor_by_key:
+            donor_by_key[key] = pt
+    for key, pt in zip(target.keys, target.points):
+        dpt = donor_by_key.get(key)
+        if dpt is not None:
+            _enrich_point(pt, dpt)
+    if target.seg_extensions is None and donor.seg_extensions is not None:
+        target.seg_extensions = copy.deepcopy(donor.seg_extensions)
+    if not target.track_meta and donor.track_meta:
+        target.track_meta = [copy.deepcopy(el) for el in donor.track_meta]
+
+
+def _discover_gpx_files(input_dir: Path) -> List[Path]:
+    """Recursively find all *.gpx files (case-insensitive), ignoring macOS ._ resource forks."""
+    found: List[Path] = []
+    for path in input_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.name.startswith("._"):
+            continue
+        if path.suffix.lower() == ".gpx":
+            found.append(path)
+    found.sort(key=lambda p: p.relative_to(input_dir).as_posix())
+    return found
+
+
+def _parse_gpx_with_namespaces(path: Path) -> Tuple[ET.Element, Dict[str, str]]:
+    """Parse a GPX file and return (root, {uri: prefix}) preserving declared namespace prefixes."""
+    ns_map: Dict[str, str] = {}
+    root: Optional[ET.Element] = None
+    for event, elem in ET.iterparse(path, events=("start", "start-ns")):
+        if event == "start-ns":
+            prefix, uri = elem
+            if uri and uri not in (GPX_10_NS, GPX_11_NS):
+                if prefix and uri not in ns_map:
+                    ns_map[uri] = prefix
+        elif event == "start" and root is None:
+            root = elem
+    if root is None:
+        raise ET.ParseError("Empty XML document")
+    return root, ns_map
+
+
+def _extract_file_metadata(root: ET.Element) -> Dict[str, ET.Element]:
+    """Extract portable file-level metadata (<author>, <copyright>) from <gpx><metadata>."""
+    out: Dict[str, ET.Element] = {}
+    meta_el = _find_child(root, "metadata")
+    if meta_el is None:
+        return out
+    for tag in ("author", "copyright"):
+        child = _find_child(meta_el, tag)
+        if child is not None:
+            out[tag] = _normalize_gpx_element(child)
+    return out
+
+
+def _extract_track_metadata(trk_el: ET.Element) -> List[ET.Element]:
+    """Extract track-level metadata elements in GPX 1.1 schema order."""
+    by_local: Dict[str, List[ET.Element]] = defaultdict(list)
+    for child in trk_el:
+        _, local = _split_tag(child.tag)
+        if local in TRK_META_TAGS:
+            by_local[local].append(_normalize_gpx_element(child))
+    ordered: List[ET.Element] = []
+    for tag in TRK_META_TAGS:
+        ordered.extend(by_local.get(tag, []))
+    return ordered
+
+
+def _split_segment_by_day(
+    points_with_meta: List[Tuple[ET.Element, PointKey, Optional[datetime.datetime]]],
+    tz: ZoneInfo,
+) -> List[Tuple[Optional[str], List[Tuple[ET.Element, PointKey, Optional[datetime.datetime]]]]]:
+    """Split a segment's points into contiguous day-scoped chunks in timezone `tz`.
+
+    Untimed points inside a timed segment inherit the current day (or the first timed
+    point's day if they appear at the very start of the segment).
+    """
+    if not points_with_meta:
+        return []
+
+    first_day: Optional[str] = None
+    for _, _, dt in points_with_meta:
+        if dt is not None:
+            first_day = dt.astimezone(tz).date().isoformat()
+            break
+
+    if first_day is None:
+        # Entire segment is undated
+        return [(None, points_with_meta)]
+
+    chunks: List[Tuple[Optional[str], List[Tuple[ET.Element, PointKey, Optional[datetime.datetime]]]]] = []
+    current_day = first_day
+    current_pts: List[Tuple[ET.Element, PointKey, Optional[datetime.datetime]]] = []
+
+    for item in points_with_meta:
+        _, _, dt = item
+        pt_day = dt.astimezone(tz).date().isoformat() if dt is not None else current_day
+        if pt_day != current_day and current_pts:
+            chunks.append((current_day, current_pts))
+            current_pts = []
+            current_day = pt_day
+        current_pts.append(item)
+
+    if current_pts:
+        chunks.append((current_day, current_pts))
+    return chunks
+
+
+def _deduplicate_day_segments(
+    segments: List[SegmentRecord], stats: ImportStats
+) -> List[SegmentRecord]:
+    """Deduplicate segments belonging to the same day (or all undated segments).
+
+    1. Exact canonical point-sequence duplicates -> keep richest, enrich from dropped.
+    2. Strict-subset timed segments whose points are all already covered by a longer
+       accepted segment on the same day -> enrich the covering segment and drop subset.
+    """
+    # Step 1: exact sequence dedup
+    by_exact_key: Dict[Tuple[PointKey, ...], SegmentRecord] = {}
+    for seg in segments:
+        sig = tuple(seg.keys)
+        existing = by_exact_key.get(sig)
+        if existing is None:
+            by_exact_key[sig] = seg
+            continue
+
+        stats.segments_exact_dupes_dropped += 1
+        existing_score = (existing.richness, _track_meta_richness(existing.track_meta))
+        candidate_score = (seg.richness, _track_meta_richness(seg.track_meta))
+        if candidate_score > existing_score:
+            _enrich_segment_from_donor(seg, existing)
+            by_exact_key[sig] = seg
+        else:
+            _enrich_segment_from_donor(existing, seg)
+
+    unique_segs = list(by_exact_key.values())
+
+    # Step 2: strict-subset dedup for timed segments
+    timed = [s for s in unique_segs if s.has_all_timestamps]
+    untimed = [s for s in unique_segs if not s.has_all_timestamps]
+
+    # Sort longest first, then richest first, so full segments are accepted before slices
+    timed.sort(key=lambda s: (-len(s.keys), -s.richness, s.earliest_utc or datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)))
+
+    accepted_timed: List[SegmentRecord] = []
+    accepted_key_sets: List[Set[PointKey]] = []
+
+    for seg in timed:
+        seg_key_set = set(seg.keys)
+        covering_idx: Optional[int] = None
+        for idx, acc_keys in enumerate(accepted_key_sets):
+            if seg_key_set.issubset(acc_keys):
+                covering_idx = idx
+                break
+        if covering_idx is not None:
+            _enrich_segment_from_donor(accepted_timed[covering_idx], seg)
+            stats.segments_subset_dupes_dropped += 1
+        else:
+            accepted_timed.append(seg)
+            accepted_key_sets.append(seg_key_set)
+
+    kept = accepted_timed + untimed
+    # Sort chronologically (undated last)
+    max_dt = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
+    kept.sort(key=lambda s: (s.earliest_utc or max_dt, s.track_uid))
+    return kept
+
+
+def _collect_used_namespaces(root: ET.Element) -> Set[str]:
+    """Return all non-GPX namespace URIs actually referenced in `root`."""
+    uris: Set[str] = set()
+    for el in root.iter():
+        ns, _ = _split_tag(el.tag)
+        if ns and ns != GPX_11_NS:
+            uris.add(ns)
+        for attr in el.attrib:
+            ans, _ = _split_tag(attr)
+            if ans and ans != GPX_11_NS:
+                uris.add(ans)
+    return uris
+
+
+def _register_output_namespaces(used_uris: Iterable[str], discovered: Dict[str, str]) -> None:
+    """Register default GPX 1.1 namespace and collision-free prefixes for extension URIs."""
+    ET.register_namespace("", GPX_11_NS)
+    used_prefixes: Set[str] = {""}
+
+    for uri in sorted(set(used_uris)):
+        preferred = WELL_KNOWN_PREFIXES.get(uri) or discovered.get(uri) or "ext"
+        prefix = preferred
+        suffix = 2
+        while prefix in used_prefixes:
+            prefix = f"{preferred}{suffix}"
+            suffix += 1
+        used_prefixes.add(prefix)
+        ET.register_namespace(prefix, uri)
+
+
+def _build_gpx_document(
+    name: str,
+    tracks: List[Tuple[List[ET.Element], List[SegmentRecord]]],
+    file_meta: Dict[str, ET.Element],
+) -> ET.Element:
+    """Construct a GPX 1.1 XML root element for a day (or single track)."""
+    gpx = ET.Element(
+        _gpx_tag("gpx"),
+        {
+            "version": "1.1",
+            "creator": "walks-blog import_gpx.py",
+        },
+    )
+
+    # Compute metadata: earliest time and bounds across all trackpoints
+    min_lat = float("inf")
+    max_lat = float("-inf")
+    min_lon = float("inf")
+    max_lon = float("-inf")
+    earliest_utc: Optional[datetime.datetime] = None
+
+    for _, segs in tracks:
+        for seg in segs:
+            if seg.earliest_utc is not None:
+                if earliest_utc is None or seg.earliest_utc < earliest_utc:
+                    earliest_utc = seg.earliest_utc
+            for pt in seg.points:
+                try:
+                    lat = float(pt.attrib["lat"])
+                    lon = float(pt.attrib["lon"])
+                except (KeyError, ValueError):
+                    continue
+                if lat < min_lat:
+                    min_lat = lat
+                if lat > max_lat:
+                    max_lat = lat
+                if lon < min_lon:
+                    min_lon = lon
+                if lon > max_lon:
+                    max_lon = lon
+
+    meta = ET.SubElement(gpx, _gpx_tag("metadata"))
+    name_el = ET.SubElement(meta, _gpx_tag("name"))
+    name_el.text = name
+    for tag in ("author", "copyright"):
+        if tag in file_meta:
+            meta.append(copy.deepcopy(file_meta[tag]))
+    if earliest_utc is not None:
+        time_el = ET.SubElement(meta, _gpx_tag("time"))
+        time_el.text = _canonical_utc_str(earliest_utc)
+    if min_lat <= max_lat and min_lon <= max_lon:
+        ET.SubElement(
+            meta,
+            _gpx_tag("bounds"),
+            {
+                "minlat": f"{min_lat:.6f}",
+                "minlon": f"{min_lon:.6f}",
+                "maxlat": f"{max_lat:.6f}",
+                "maxlon": f"{max_lon:.6f}",
+            },
+        )
+
+    for trk_meta, segs in tracks:
+        trk = ET.SubElement(gpx, _gpx_tag("trk"))
+        for m_el in trk_meta:
+            trk.append(copy.deepcopy(m_el))
+        for seg in segs:
+            trkseg = ET.SubElement(trk, _gpx_tag("trkseg"))
+            for pt in seg.points:
+                trkseg.append(copy.deepcopy(pt))
+            if seg.seg_extensions is not None:
+                trkseg.append(copy.deepcopy(seg.seg_extensions))
+
+    return gpx
+
+
+def _next_available_path(directory: Path, stem: str, planned: Set[Path]) -> Path:
+    """Return <directory>/<stem>.gpx, or <stem>_2.gpx, <stem>_3.gpx on collision."""
+    candidate = directory / f"{stem}.gpx"
+    if candidate not in planned and not candidate.exists():
+        planned.add(candidate)
+        return candidate
+    idx = 2
+    while True:
+        candidate = directory / f"{stem}_{idx}.gpx"
+        if candidate not in planned and not candidate.exists():
+            planned.add(candidate)
+            return candidate
+        idx += 1
+
+
+def _write_gpx_file(root: ET.Element, out_path: Path, discovered_ns: Dict[str, str]) -> None:
+    """Serialize a GPX 1.1 element tree with clean indentation and namespace prefixes."""
+    used_uris = _collect_used_namespaces(root)
+    _register_output_namespaces(used_uris, discovered_ns)
+    ET.indent(root, space="  ")
+    tree = ET.ElementTree(root)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(out_path, encoding="utf-8", xml_declaration=True)
+
+
+def run_import(
+    input_dir: Path,
+    output_dir: Path,
+    timezone_name: str = "UTC",
+    split_tracks: bool = False,
+    dry_run: bool = False,
+    overwrite: bool = False,
+    verbose: bool = False,
+) -> ImportStats:
+    """Scan `input_dir`, deduplicate GPX tracks/segments, and write daily GPX files."""
+    if not input_dir.is_dir():
+        raise FileNotFoundError(f"Input directory does not exist: {input_dir}")
+
+    if not dry_run and output_dir.exists():
+        if not output_dir.is_dir():
+            raise FileExistsError(f"Output path exists and is not a directory: {output_dir}")
+        if not overwrite and any(output_dir.iterdir()):
+            raise FileExistsError(
+                f"Output directory is not empty: {output_dir} (pass --overwrite to allow writing into it)"
+            )
+
+    tz = ZoneInfo(timezone_name)
+    stats = ImportStats()
+    gpx_files = _discover_gpx_files(input_dir)
+    stats.files_found = len(gpx_files)
+
+    seen_hashes: Set[str] = set()
+    discovered_ns: Dict[str, str] = {}
+    segments_by_day: Dict[Optional[str], List[SegmentRecord]] = defaultdict(list)
+    track_counter = 0
+
+    for gpx_path in gpx_files:
+        try:
+            raw_bytes = gpx_path.read_bytes()
+        except OSError as exc:
+            msg = f"WARNING: Could not read {gpx_path}: {exc}"
+            stats.warnings.append(msg)
+            stats.files_parse_errors += 1
+            print(msg, file=sys.stderr)
+            continue
+
+        file_hash = hashlib.sha256(raw_bytes).hexdigest()
+        if file_hash in seen_hashes:
+            stats.files_identical_skipped += 1
+            if verbose:
+                print(f"  [skip exact file duplicate] {gpx_path.relative_to(input_dir)}")
+            continue
+        seen_hashes.add(file_hash)
+
+        try:
+            root, file_ns = _parse_gpx_with_namespaces(gpx_path)
+        except ET.ParseError as exc:
+            msg = f"WARNING: Failed to parse XML in {gpx_path}: {exc}"
+            stats.warnings.append(msg)
+            stats.files_parse_errors += 1
+            print(msg, file=sys.stderr)
+            continue
+
+        for uri, prefix in file_ns.items():
+            discovered_ns.setdefault(uri, prefix)
+
+        file_meta = _extract_file_metadata(root)
+
+        for child in root:
+            _, cname = _split_tag(child.tag)
+            if cname == "wpt":
+                stats.waypoints_ignored += 1
+                continue
+            if cname == "rte":
+                stats.routes_ignored += 1
+                continue
+            if cname != "trk":
+                continue
+
+            track_counter += 1
+            trk_meta = _extract_track_metadata(child)
+
+            for trk_child in child:
+                _, tname = _split_tag(trk_child.tag)
+                if tname != "trkseg":
+                    continue
+
+                stats.segments_read += 1
+                seg_ext_raw = _find_child(trk_child, "extensions")
+                seg_ext = _normalize_gpx_element(seg_ext_raw) if seg_ext_raw is not None else None
+
+                pts_with_meta: List[Tuple[ET.Element, PointKey, Optional[datetime.datetime]]] = []
+                for pt_el in trk_child:
+                    _, pname = _split_tag(pt_el.tag)
+                    if pname != "trkpt":
+                        continue
+                    norm_pt = _normalize_gpx_element(pt_el)
+                    key, dt = _make_point_key(norm_pt)
+                    if key is None:
+                        continue
+                    pts_with_meta.append((norm_pt, key, dt))
+
+                if not pts_with_meta:
+                    stats.segments_empty_skipped += 1
+                    continue
+
+                for day_key, chunk in _split_segment_by_day(pts_with_meta, tz):
+                    chunk_pts = [p for p, _, _ in chunk]
+                    chunk_keys = [k for _, k, _ in chunk]
+                    dts = [dt for _, _, dt in chunk if dt is not None]
+                    has_all_ts = len(dts) == len(chunk)
+                    earliest = min(dts) if dts else None
+                    richness = sum(_point_richness(p) for p in chunk_pts)
+
+                    segments_by_day[day_key].append(
+                        SegmentRecord(
+                            day=day_key,
+                            points=chunk_pts,
+                            keys=chunk_keys,
+                            has_all_timestamps=has_all_ts,
+                            earliest_utc=earliest,
+                            richness=richness,
+                            seg_extensions=copy.deepcopy(seg_ext) if seg_ext is not None else None,
+                            track_uid=track_counter,
+                            track_meta=[copy.deepcopy(m) for m in trk_meta],
+                            file_meta=file_meta,
+                            source_file=gpx_path,
+                        )
+                    )
+
+    if not dry_run:
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    planned_paths: Set[Path] = set()
+    # Deterministic order: dated days chronologically, then undated (None) last
+    sorted_days = sorted(d for d in segments_by_day if d is not None)
+    all_day_keys: List[Optional[str]] = list(sorted_days)
+    if None in segments_by_day:
+        all_day_keys.append(None)
+
+    for day_key in all_day_keys:
+        kept_segs = _deduplicate_day_segments(segments_by_day[day_key], stats)
+        if not kept_segs:
+            continue
+
+        stats.segments_kept += len(kept_segs)
+        stats.points_kept += sum(len(s.points) for s in kept_segs)
+
+        if day_key is None:
+            stats.undated_segments += len(kept_segs)
+            target_dir = output_dir / "undated"
+            stem = "undated"
+        else:
+            stats.days_written += 1
+            year, month, _ = day_key.split("-")
+            target_dir = output_dir / year / f"{year}-{month}"
+            stem = day_key
+
+        # Group segments back into their original tracks while preserving chronological order
+        grouped_tracks: Dict[int, Tuple[List[ET.Element], List[SegmentRecord]]] = {}
+        track_order: List[int] = []
+        day_file_meta: Dict[str, ET.Element] = {}
+        for seg in kept_segs:
+            for k, v in seg.file_meta.items():
+                day_file_meta.setdefault(k, v)
+            if seg.track_uid not in grouped_tracks:
+                grouped_tracks[seg.track_uid] = (seg.track_meta, [])
+                track_order.append(seg.track_uid)
+            grouped_tracks[seg.track_uid][1].append(seg)
+
+        tracks_list = [grouped_tracks[uid] for uid in track_order]
+
+        file_batches: List[List[Tuple[List[ET.Element], List[SegmentRecord]]]]
+        if split_tracks and len(tracks_list) > 1:
+            file_batches = [[t] for t in tracks_list]
+        else:
+            file_batches = [tracks_list]
+
+        for batch in file_batches:
+            out_path = _next_available_path(target_dir, stem, planned_paths)
+            doc_name = stem if day_key is not None else "undated"
+            if verbose or dry_run:
+                n_trks = len(batch)
+                n_segs = sum(len(segs) for _, segs in batch)
+                n_pts = sum(len(s.points) for _, segs in batch for s in segs)
+                prefix = "[dry-run] " if dry_run else ""
+                print(f"{prefix}{out_path} ({n_trks} track(s), {n_segs} segment(s), {n_pts} pts)")
+            if not dry_run:
+                doc = _build_gpx_document(doc_name, batch, day_file_meta)
+                _write_gpx_file(doc, out_path, discovered_ns)
+            stats.files_written += 1
+
+    return stats
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Recursively deduplicate GPX files and organize tracks into daily GPX files "
+            "(output/YYYY/YYYY-MM/YYYY-MM-DD.gpx)."
+        )
+    )
+    parser.add_argument("input_dir", type=Path, help="Input directory containing GPX files (scanned recursively)")
+    parser.add_argument("output_dir", type=Path, help="Output directory to create for daily GPX files")
+    parser.add_argument(
+        "--timezone",
+        default="UTC",
+        help="IANA timezone used to bucket trackpoints into calendar days (default: UTC, e.g. Europe/London)",
+    )
+    parser.add_argument(
+        "--split-tracks",
+        action="store_true",
+        help="Write each distinct track on the same day into its own YYYY-MM-DD[_n].gpx file",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow writing into an existing non-empty output directory (collisions get _2, _3 suffixes)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview what files would be written without creating or modifying anything",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Print per-file details as tracks are processed",
+    )
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        stats = run_import(
+            input_dir=args.input_dir,
+            output_dir=args.output_dir,
+            timezone_name=args.timezone,
+            split_tracks=args.split_tracks,
+            dry_run=args.dry_run,
+            overwrite=args.overwrite,
+            verbose=args.verbose,
+        )
+    except (FileNotFoundError, FileExistsError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    action = "Would write" if args.dry_run else "Wrote"
+    print(
+        f"\nSummary:\n"
+        f"  Input GPX files found:      {stats.files_found}\n"
+        f"  Identical files skipped:    {stats.files_identical_skipped}\n"
+        f"  Parse/read errors:          {stats.files_parse_errors}\n"
+        f"  Waypoints ignored:          {stats.waypoints_ignored}\n"
+        f"  Routes ignored:             {stats.routes_ignored}\n"
+        f"  Track segments read:        {stats.segments_read}\n"
+        f"  Empty segments skipped:     {stats.segments_empty_skipped}\n"
+        f"  Exact duplicate segs:       {stats.segments_exact_dupes_dropped}\n"
+        f"  Subset duplicate segs:      {stats.segments_subset_dupes_dropped}\n"
+        f"  Segments kept:              {stats.segments_kept} ({stats.points_kept} trackpoints)\n"
+        f"  {action} {stats.files_written} file(s) across {stats.days_written} day(s)"
+        + (f" (+ {stats.undated_segments} undated segment(s))" if stats.undated_segments else "")
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
