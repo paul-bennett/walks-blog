@@ -87,11 +87,24 @@ jobs:
           hugo-version: "0.172.1"
           extended: true
 
+      - name: Cache Hugo image processing & prebuild route cache
+        if: steps.check.outputs.should_build == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .hugo_cache
+            resources/_gen
+            data/generated/track_cache.json
+            static/generated/routes
+          key: walks-build-v1-${{ hashFiles('content/**/*.jpg', 'content/**/*.JPG', 'content/**/*.jpeg', 'content/**/*.JPEG', 'content/**/*.png', 'content/**/*.PNG', 'content/**/*.webp', 'content/**/*.gpx', 'content/**/*.GPX', 'content/**/*.fit', 'content/**/*.FIT', 'themes/walks-blog/layouts/_default/_markup/render-image.html') }}
+          restore-keys: |
+            walks-build-v1-
+
       - name: Pre-build and build live site
         if: steps.check.outputs.should_build == 'true'
         run: |
           python3 themes/walks-blog/tools/prebuild.py
-          hugo --minify --gc --destination public-live
+          hugo --minify --gc --cacheDir .hugo_cache --destination public-live
           python3 themes/walks-blog/tools/postbuild.py public-live
 
       - name: Pre-build and build staging site (drafts + future + noindex)
@@ -103,7 +116,7 @@ jobs:
           python3 themes/walks-blog/tools/prebuild.py --staging
           hugo --config hugo.toml,config/staging/hugo.toml \
             --baseURL "$STAGING_BASE_URL" \
-            --minify --gc --destination public-staging
+            --minify --gc --cacheDir .hugo_cache --destination public-staging
           python3 themes/walks-blog/tools/postbuild.py public-staging
 
       - name: Incrementally push live & staging branches to private deploy repo

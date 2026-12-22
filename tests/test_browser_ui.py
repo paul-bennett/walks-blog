@@ -305,6 +305,7 @@ def test_mobile_responsive_tables(browser, staging_server_url):
         stages_tbl = page.locator("#walk-stages-table")
         stages_tbl.wait_for(state="visible", timeout=5000)
         assert not stages_tbl.locator("thead").is_visible()
+        assert stages_tbl.locator("td.stage-num-cell").first.evaluate("el => getComputedStyle(el).whiteSpace") == "nowrap"
         title_box = stages_tbl.locator("td.stage-title-cell").first.bounding_box()
         date_box = stages_tbl.locator("td.stage-date-cell").first.bounding_box()
         assert title_box["width"] >= 180, f"Stage title should not be crushed: {title_box}"

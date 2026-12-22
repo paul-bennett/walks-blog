@@ -51,14 +51,23 @@
                   {{- with index $baggedMap .slug }}{{ $ascs = .ascents }}{{ end -}}
                 {{- end -}}
                 {{- if $ascs -}}
-                  {{- range $i, $a := $ascs -}}
-                    {{- if $i }}<br>{{ end -}}
-                    <span class="hill-ascent-item">{{- if $a.url }}<a href="{{ $a.url }}">{{ $a.date }}</a>{{ else }}{{ $a.date }}{{ end -}}</span>
+                  {{- $first := index $ascs 0 -}}
+                  <span class="hill-ascent-first">{{- if $first.url }}<a href="{{ $first.url }}">{{ $first.date }}</a>{{ else }}{{ $first.date }}{{ end -}}</span>
+                  {{- if gt (len $ascs) 1 -}}
+                    {{- $more := after 1 $ascs -}}
+                    <details class="hill-ascents-more">
+                      <summary class="hill-ascents-toggle" aria-label="Show {{ len $more }} more {{ cond (eq (len $more) 1) "ascent" "ascents" }}">+{{ len $more }}</summary>
+                      <ul class="hill-ascents-dropdown">
+                        {{- range $more -}}
+                          <li>{{- if .url }}<a href="{{ .url }}">{{ .date }}</a>{{ else }}{{ .date }}{{ end -}}</li>
+                        {{- end -}}
+                      </ul>
+                    </details>
                   {{- end -}}
                 {{- else if .first_url -}}
-                  <span class="hill-ascent-item"><a href="{{ .first_url }}">{{ .first_date }}</a></span>
+                  <span class="hill-ascent-first"><a href="{{ .first_url }}">{{ .first_date }}</a></span>
                 {{- else -}}
-                  <span class="hill-ascent-item">{{ .first_date }}</span>
+                  <span class="hill-ascent-first">{{ .first_date }}</span>
                 {{- end -}}
               {{- else -}}—{{- end -}}
             </td>
