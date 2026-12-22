@@ -185,3 +185,42 @@ def test_entirely_transport_file_moves_to_transport_only(tmp_path: Path):
     assert (tmp_path / "2024-05-04-transport.gpx").is_file()
     assert not gpx.exists()
     assert _count_trkpts(tmp_path / "2024-05-04-transport.gpx") == 30
+
+
+def test_lazy_ferry_loader_and_empty_overpass_error(tmp_path: Path, monkeypatch):
+    """Issue #170: pure walks never invoke ferry_loader; transport runs pass a tight bbox; empty Overpass body fails clearly."""
+    t0 = datetime.datetime(2024, 5, 5, 9, 0, 0, tzinfo=datetime.timezone.utc)
+    walk_pts, _, _, _ = _make_leg_pts(56.5, -5.2, speed_kmh=4.5, n_pts=20, step_sec=15, start_dt=t0)
+    walk_gpx = _write_gpx(tmp_path / "2024-05-05-walk.gpx", [walk_pts])
+
+    calls = []
+
+    def fake_loader(bbox):
+        calls.append(bbox)
+        return []
+
+    split_gpx.split_gpx_file(walk_gpx, ferry_ways=[], dry_run=True, ferry_loader=fake_loader)
+    assert calls == [], "Pure walk should not trigger any Overpass ferry lookup"
+
+    car_pts, _, _, _ = _make_leg_pts(56.5, -5.2, speed_kmh=60.0, n_pts=25, step_sec=10, start_dt=t0)
+    car_gpx = _write_gpx(tmp_path / "2024-05-05-car.gpx", [car_pts])
+    split_gpx.split_gpx_file(car_gpx, ferry_ways=[], dry_run=True, ferry_loader=fake_loader)
+    assert len(calls) == 1
+    s, w, n, e = calls[0]
+    assert (n - s) < 0.3 and (e - w) < 0.3, f"Expected tight bbox around transport segment, got {calls[0]}"
+
+    # Empty Overpass body produces a clear error message rather than raw JSONDecodeError
+    class _EmptyResp:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return b""
+
+    monkeypatch.setattr(split_gpx.urllib.request, "urlopen", lambda req, timeout=20: _EmptyResp())
+    import pytest
+
+    with pytest.raises(RuntimeError, match="empty response body"):
+        split_gpx.load_ferry_ways(cache_path=None, bbox=(56.4, -5.3, 56.6, -5.1), fetch_if_missing=True)
+
