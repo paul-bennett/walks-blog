@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import csv
+import math
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -82,6 +83,10 @@ def match_gpx_to_hills(
 ) -> Tuple[List[int], List[Dict], Dict[str, int]]:
     """Match GPX points against DoBIH summits: hit <= 25m (+ 30m vertical), near miss 25-100m.
 
+    Uses a 2D spatial grid over candidate hills so each trackpoint only checks hills in its
+    3x3 cell neighbourhood (~220m+ radius, well above HILL_NEAR_MISS_RADIUS_M), turning
+    O(H * P) into O(H + P) for large multi-track posts while preserving exact results.
+
     Returns (ordered_hits, near_misses, hill_order) where ordered_hits is sorted chronologically
     by first summit pass along pts, and hill_order maps str(hid) -> point index along pts
     for hits, near misses, and any extra_ids (manual front-matter hills).
@@ -94,61 +99,118 @@ def match_gpx_to_hills(
     min_lon, max_lon = min(lons) - HILL_BBOX_PAD_LON_DEG, max(lons) + HILL_BBOX_PAD_LON_DEG
     extra_set = set(extra_ids or [])
 
+    # Grid cell size: 0.002 deg lat (~222 m) x 0.004 deg lon (~216 m at 61°N).
+    # Checking the 3x3 neighbourhood guarantees finding every hill within 100 m.
+    cell_lat = 0.002
+    cell_lon = 0.004
+    grid: Dict[Tuple[int, int], List[Tuple[int, Dict]]] = {}
+    in_bbox_ids = set()
+    for hid, h in hills.items():
+        h_lat, h_lon = h["lat"], h["lon"]
+        if min_lat <= h_lat <= max_lat and min_lon <= h_lon <= max_lon:
+            in_bbox_ids.add(hid)
+            ck = (math.floor(h_lat / cell_lat), math.floor(h_lon / cell_lon))
+            grid.setdefault(ck, []).append((hid, h))
+
+    # Track best distance, elevation, point index, and first valid hit index per candidate hill
+    best_d: Dict[int, float] = {}
+    best_ele: Dict[int, Optional[float]] = {}
+    best_idx: Dict[int, int] = {}
+    first_hit_idx: Dict[int, int] = {}
+
+    if grid:
+        _floor = math.floor
+        _hav = haversine_m
+        _grid_get = grid.get
+        for idx, pt in enumerate(pts):
+            lat, lon, ele = pt[0], pt[1], pt[2]
+            cy = _floor(lat / cell_lat)
+            cx = _floor(lon / cell_lon)
+            for dy in (-1, 0, 1):
+                ny = cy + dy
+                for dx in (-1, 0, 1):
+                    bucket = _grid_get((ny, cx + dx))
+                    if not bucket:
+                        continue
+                    for hid, h in bucket:
+                        d = _hav(lat, lon, h["lat"], h["lon"])
+                        if d < best_d.get(hid, 1e9):
+                            best_d[hid] = d
+                            best_ele[hid] = ele
+                            best_idx[hid] = idx
+                        if (
+                            hid not in first_hit_idx
+                            and d <= HILL_MATCH_RADIUS_M
+                            and (ele is None or abs(ele - h["metres"]) <= HILL_MATCH_ELEV_TOLERANCE_M)
+                        ):
+                            first_hit_idx[hid] = idx
+
+    # Exact fallback for any manual front-matter extra_ids not encountered in the grid
+    for hid in extra_set:
+        if hid in best_d or hid not in hills:
+            continue
+        h = hills[hid]
+        h_lat, h_lon, h_m = h["lat"], h["lon"], h["metres"]
+        bd = 1e9
+        be = None
+        bi = 0
+        fhi: Optional[int] = None
+        for idx, pt in enumerate(pts):
+            lat, lon, ele = pt[0], pt[1], pt[2]
+            d = haversine_m(lat, lon, h_lat, h_lon)
+            if d < bd:
+                bd = d
+                be = ele
+                bi = idx
+            if fhi is None and d <= HILL_MATCH_RADIUS_M and (ele is None or abs(ele - h_m) <= HILL_MATCH_ELEV_TOLERANCE_M):
+                fhi = idx
+        best_d[hid] = bd
+        best_ele[hid] = be
+        best_idx[hid] = bi
+        if fhi is not None:
+            first_hit_idx[hid] = fhi
+
     hits: List[Tuple[int, int]] = []
     near_misses: List[Dict] = []
     hill_order: Dict[str, int] = {}
-    for hid, h in hills.items():
-        in_bbox = min_lat <= h["lat"] <= max_lat and min_lon <= h["lon"] <= max_lon
-        if not in_bbox and hid not in extra_set:
+    for hid in extra_set:
+        if hid in best_idx:
+            hill_order[str(hid)] = first_hit_idx.get(hid, best_idx[hid])
+
+    for hid, d in best_d.items():
+        if hid not in in_bbox_ids:
             continue
-        best_d = 1e9
-        best_ele = None
-        best_idx = 0
-        first_hit_idx: Optional[int] = None
-        for idx, (lat, lon, ele, *_) in enumerate(pts):
-            d = haversine_m(lat, lon, h["lat"], h["lon"])
-            if d < best_d:
-                best_d = d
-                best_ele = ele
-                best_idx = idx
-            if (
-                first_hit_idx is None
-                and d <= HILL_MATCH_RADIUS_M
-                and (ele is None or abs(ele - h["metres"]) <= HILL_MATCH_ELEV_TOLERANCE_M)
-            ):
-                first_hit_idx = idx
-        if hid in extra_set:
-            hill_order[str(hid)] = first_hit_idx if first_hit_idx is not None else best_idx
-        if not in_bbox:
-            continue
-        if best_d <= HILL_MATCH_RADIUS_M:
-            if best_ele is None or abs(best_ele - h["metres"]) <= HILL_MATCH_ELEV_TOLERANCE_M:
-                order_idx = first_hit_idx if first_hit_idx is not None else best_idx
+        h = hills[hid]
+        ele = best_ele[hid]
+        idx = best_idx[hid]
+        if d <= HILL_MATCH_RADIUS_M:
+            if ele is None or abs(ele - h["metres"]) <= HILL_MATCH_ELEV_TOLERANCE_M:
+                order_idx = first_hit_idx.get(hid, idx)
                 hits.append((order_idx, hid))
                 hill_order[str(hid)] = order_idx
             else:
-                hill_order[str(hid)] = best_idx
+                hill_order[str(hid)] = idx
                 near_misses.append(
                     {
                         "id": hid,
                         "name": h["name"],
                         "metres": h["metres"],
                         "classes": h.get("classes") or [],
-                        "dist_m": round(best_d, 1),
-                        "track_ele_m": round(best_ele, 1),
+                        "dist_m": round(d, 1),
+                        "track_ele_m": round(ele, 1),
                         "reason": "elevation",
                     }
                 )
-        elif best_d <= HILL_NEAR_MISS_RADIUS_M:
-            hill_order[str(hid)] = best_idx
+        elif d <= HILL_NEAR_MISS_RADIUS_M:
+            hill_order[str(hid)] = idx
             near_misses.append(
                 {
                     "id": hid,
                     "name": h["name"],
                     "metres": h["metres"],
                     "classes": h.get("classes") or [],
-                    "dist_m": round(best_d, 1),
-                    "track_ele_m": round(best_ele, 1) if best_ele is not None else None,
+                    "dist_m": round(d, 1),
+                    "track_ele_m": round(ele, 1) if ele is not None else None,
                     "reason": "25-100m",
                 }
             )

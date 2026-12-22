@@ -209,3 +209,38 @@ def test_derive_moving_and_elapsed_time_from_gpx(tmp_path: Path):
     assert res["moving_min"] == 20
     assert res["ascent_m"] == 200
     assert res["distance_km"] > 1.4
+
+
+def test_match_gpx_to_hills_scales_with_spatial_grid():
+    """Issue #166: 5,000 hills x 20,000 trackpoints must finish well under 2s with exact hits/near-misses."""
+    import time
+
+    hills = {
+        i: {
+            "id": i,
+            "name": f"Hill {i}",
+            "lat": 55.0 + (i % 100) * 0.03,
+            "lon": -6.0 + (i // 100) * 0.05,
+            "metres": 600.0,
+            "classes": ["M"],
+        }
+        for i in range(1, 5001)
+    }
+    # Target hit on Hill 100 (exact summit) and near-miss on Hill 200 (~60m off), plus far manual extra_id 300
+    h100 = hills[100]
+    h200 = hills[200]
+    pts = [(55.0 + (i % 1000) * 0.0029, -5.99 + (i // 1000) * 0.1, 400.0) for i in range(20000)]
+    pts[5000] = (h100["lat"], h100["lon"], h100["metres"])
+    pts[12000] = (h200["lat"] + 0.00055, h200["lon"], h200["metres"])  # ~61 m north
+
+    t0 = time.monotonic()
+    hits, nears, order = prebuild.match_gpx_to_hills(pts, hills, extra_ids=[300])
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 2.0, f"Expected spatial grid match < 2s, took {elapsed:.2f}s"
+    assert 100 in hits
+    assert any(n["id"] == 200 and n["reason"] == "25-100m" for n in nears)
+    assert order["100"] == 5000
+    assert order["200"] == 12000
+    assert "300" in order
+

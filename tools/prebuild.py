@@ -221,9 +221,23 @@ def main():
         action="store_true",
         help="Force re-parsing all GPX/FIT tracks and rebuilding cached route files",
     )
+    ap.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Print phase-by-phase progress and elapsed timings",
+    )
     args = ap.parse_args()
     if args.lint:
         args.staging = True
+
+    t0 = time.monotonic()
+
+    def vlog(msg: str) -> None:
+        if args.verbose:
+            print(f"[+{time.monotonic() - t0:6.2f}s] {msg}", flush=True)
+
+    vlog(f"Starting prebuild (staging={args.staging}, rebuild_routes={args.rebuild_routes})")
 
     root = Path(args.root).resolve()
     posts_dir = root / "content" / "posts"
@@ -433,7 +447,11 @@ def main():
     discrepancies = []
     distance_discrepancies: List[Dict] = []
 
-    for md in sorted(posts_dir.rglob("index.md")):
+    md_files = sorted(posts_dir.rglob("index.md"))
+    vlog(f"Scanning {len(md_files)} post bundles (DoBIH hills loaded: {len(dobih_hills)})...")
+    for md_idx, md in enumerate(md_files, start=1):
+        if args.verbose and (md_idx % 250 == 0 or md_idx == len(md_files)):
+            vlog(f"  scanned {md_idx}/{len(md_files)} posts ({routes_cached} cached, {routes_rebuilt} rebuilt)")
         fm, body = read_front_matter(md)
         if not fm:
             continue
@@ -511,6 +529,8 @@ def main():
         gpx_files = [f for f in all_gpx if not f.name.lower().startswith("ferry")]
         fit_files = [f for f in all_fit if not f.name.lower().startswith("ferry")]
         track_files = gpx_files if gpx_files else fit_files
+        if args.verbose and len(track_files) > 5:
+            vlog(f"  processing {len(track_files)} track files in {url}")
         raw_ferries = fm.get("ferries")
         ferry_specs = raw_ferries if isinstance(raw_ferries, list) else []
         gpx_rel = None
@@ -1787,6 +1807,7 @@ def main():
 
 
     # 3b. Nearby posts (data/generated/nearby.json)
+    vlog("Building nearby posts index...")
     build_nearby_posts(
         posts=posts,
         dobih_hills=dobih_hills,
@@ -1820,9 +1841,12 @@ def main():
     )
 
     # 5b. Year, Month, and Day calendar archives (data/generated/archives.json)
+    vlog("Building calendar archives...")
     build_archives(posts=posts, staging=args.staging, gen_data=gen_data)
 
     # 6. Staging maintenance audit & Site Lint
+    if args.staging:
+        vlog("Running staging maintenance audit & Site Lint...")
     lint_summary = run_staging_maintenance(
         args=args,
         root=root,
