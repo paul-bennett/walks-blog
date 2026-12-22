@@ -339,3 +339,65 @@ def test_mobile_responsive_tables(browser, staging_server_url):
         assert page_errors == []
     finally:
         ctx.close()
+
+
+def test_disjoint_segments_dotted_gap_connectors(browser, staging_server_url, tmp_path):
+    """Issue #168: adjacent disjoint segments < 5 km apart get a dotted connector; >= 5 km and ferry gaps do not."""
+    from conftest import create_rich_site, make_gpx, run_hugo, run_prebuild
+
+    # 1. Ferry-covered gap on harbour-to-summit must NOT draw a land gap connector
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/2025/05/01/harbour-to-summit/", wait_until="load")
+        page.locator(".map-ferry-layer").first.wait_for(state="attached", timeout=8000)
+        assert page.locator("path.map-gap-connector").count() == 0
+        assert page_errors == []
+    finally:
+        ctx.close()
+
+    # 2. Post with 3 disjoint segments: gap 1 ~ 1.5 km (< 5 km -> dotted), gap 2 ~ 8 km (>= 5 km -> none)
+    site = create_rich_site(tmp_path)
+    p_dir = site / "content" / "posts" / "2026" / "07" / "01" / "disjoint-walk"
+    p_dir.mkdir(parents=True)
+    seg1 = [(57.0000 + i * 0.0005, -5.1000, 100.0, f"2026-07-01T09:0{i}:00Z") for i in range(4)]
+    # ~1.5 km north of seg1 end (0.0135 deg lat ≈ 1500 m)
+    seg2 = [(57.0150 + i * 0.0005, -5.1000, 110.0, f"2026-07-01T10:0{i}:00Z") for i in range(4)]
+    # ~8.0 km north of seg2 end (0.072 deg lat ≈ 8000 m)
+    seg3 = [(57.0890 + i * 0.0005, -5.1000, 120.0, f"2026-07-01T11:0{i}:00Z") for i in range(4)]
+    (p_dir / "route.gpx").write_text(make_gpx([seg1, seg2, seg3], name="Disjoint Walk"), encoding="utf-8")
+    (p_dir / "index.md").write_text(
+        """---
+title: "Disjoint Walk"
+slug: "disjoint-walk"
+subtitle: "Three disjoint sections"
+date: 2026-07-01T09:00:00Z
+categories: ["Walks"]
+---
+Three sections with one short gap and one long gap.
+""",
+        encoding="utf-8",
+    )
+    assert run_prebuild(site).returncode == 0
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+
+    handler = functools.partial(_QuietHandler, directory=str(out))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        ctx2, page2, page_errors2, _ = _new_page(browser)
+        try:
+            page2.goto(f"http://127.0.0.1:{port}/2026/07/01/disjoint-walk/", wait_until="load")
+            connector = page2.locator("path.map-gap-connector").first
+            connector.wait_for(state="attached", timeout=8000)
+            assert page2.locator("path.map-gap-connector").count() == 1
+            dash = connector.get_attribute("stroke-dasharray") or ""
+            assert dash.strip() != "", f"Expected dotted stroke-dasharray, got {dash!r}"
+            assert page_errors2 == []
+        finally:
+            ctx2.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
