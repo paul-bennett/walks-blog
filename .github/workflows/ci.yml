@@ -22,11 +22,10 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r tools/requirements.txt pytest
 
-      - name: Install Hugo Extended
+      - name: Install Hugo
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
         with:
-          hugo-version: "0.171.0"
-          extended: true
+          hugo-version: "0.172.4"
 
       - name: Check JS syntax
         run: |
@@ -65,11 +64,10 @@ jobs:
           pip install pyyaml fitdecode pytest playwright
           playwright install --with-deps chromium
 
-      - name: Install Hugo Extended
+      - name: Install Hugo
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
         with:
-          hugo-version: "0.171.0"
-          extended: true
+          hugo-version: "0.172.4"
 
       - name: Run Playwright browser UI tests (Layer 3)
         run: pytest -v -m browser
