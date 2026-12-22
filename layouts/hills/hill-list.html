@@ -28,11 +28,20 @@
             <th tabindex="0" aria-sort="none" data-sort-type="text">Hill</th>
             <th tabindex="0" aria-sort="none" data-sort-type="num" data-sort-default="desc">Height</th>
             <th tabindex="0" aria-sort="none" data-sort-type="text">Section</th>
-            <th tabindex="0" aria-sort="none" data-sort-type="text">Ascents</th>
+            <th tabindex="0" aria-sort="none" data-sort-type="text">First ascent</th>
+            <th tabindex="0" aria-sort="none" data-sort-type="num" data-sort-default="desc">Ascents</th>
           </tr>
         </thead>
         <tbody>
           {{ range $target.hills }}
+          {{- $ascs := slice -}}
+          {{- if .bagged -}}
+            {{- $ascs = .ascents | default slice -}}
+            {{- if not $ascs -}}
+              {{- with index $baggedMap .slug }}{{ $ascs = .ascents | default slice }}{{ end -}}
+            {{- end -}}
+          {{- end -}}
+          {{- $ascentCount := cond .bagged (cond (gt (len $ascs) 0) (len $ascs) 1) 0 -}}
           <tr class="{{ if .bagged }}bagged{{ end }}">
             <td class="hill-status-cell" data-sort="{{ if .bagged }}1{{ else }}0{{ end }}">{{ if .bagged }}✓{{ else }}·{{ end }}</td>
             <td class="hill-name-cell" data-sort="{{ .name }}">
@@ -44,32 +53,30 @@
             </td>
             <td class="hill-height-cell" data-sort="{{ .metres }}"><span class="hill-metres">{{ partial "num.html" .metres }} m</span> <span class="hill-feet">({{ partial "num.html" .feet }} ft)</span></td>
             <td class="hill-section-cell" data-sort="{{ .section }}" data-feet="{{ partial "num.html" .feet }} ft">{{ .section }}</td>
-            <td class="hill-ascents-cell{{ if not .bagged }} is-empty{{ end }}" data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}" style="white-space:nowrap;">
+            <td class="hill-first-ascent-cell{{ if not .bagged }} is-empty{{ end }}" data-sort="{{ if .bagged }}{{ .first_date }}{{ end }}" style="white-space:nowrap;">
               {{- if .bagged -}}
-                {{- $ascs := .ascents -}}
-                {{- if not $ascs -}}
-                  {{- with index $baggedMap .slug }}{{ $ascs = .ascents }}{{ end -}}
-                {{- end -}}
-                {{- if $ascs -}}
+                {{- if gt (len $ascs) 0 -}}
                   {{- $first := index $ascs 0 -}}
                   <span class="hill-ascent-first">{{- if $first.url }}<a href="{{ $first.url }}">{{ $first.date }}</a>{{ else }}{{ $first.date }}{{ end -}}</span>
-                  {{- if gt (len $ascs) 1 -}}
-                    {{- $more := after 1 $ascs -}}
-                    <details class="hill-ascents-more">
-                      <summary class="hill-ascents-toggle" aria-label="Show {{ len $more }} more {{ cond (eq (len $more) 1) "ascent" "ascents" }}">+{{ len $more }}</summary>
-                      <ul class="hill-ascents-dropdown">
-                        {{- range $more -}}
-                          <li>{{- if .url }}<a href="{{ .url }}">{{ .date }}</a>{{ else }}{{ .date }}{{ end -}}</li>
-                        {{- end -}}
-                      </ul>
-                    </details>
-                  {{- end -}}
                 {{- else if .first_url -}}
                   <span class="hill-ascent-first"><a href="{{ .first_url }}">{{ .first_date }}</a></span>
                 {{- else -}}
                   <span class="hill-ascent-first">{{ .first_date }}</span>
                 {{- end -}}
               {{- else -}}—{{- end -}}
+            </td>
+            <td class="hill-ascents-cell{{ if eq $ascentCount 0 }} is-empty{{ else if eq $ascentCount 1 }} is-single{{ end }}" data-sort="{{ if gt $ascentCount 0 }}{{ $ascentCount }}{{ end }}">
+              {{- if gt $ascentCount 1 -}}
+                {{- $more := after 1 $ascs -}}
+                <details class="hill-ascents-more">
+                  <summary class="hill-ascents-toggle" aria-label="{{ $ascentCount }} ascents; show {{ len $more }} subsequent {{ cond (eq (len $more) 1) "ascent" "ascents" }}">{{ $ascentCount }}</summary>
+                  <ul class="hill-ascents-dropdown">
+                    {{- range $more -}}
+                      <li>{{- if .url }}<a href="{{ .url }}">{{ .date }}</a>{{ else }}{{ .date }}{{ end -}}</li>
+                    {{- end -}}
+                  </ul>
+                </details>
+              {{- else if eq $ascentCount 1 -}}1{{- else -}}—{{- end -}}
             </td>
           </tr>
           {{ end }}
