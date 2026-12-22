@@ -224,3 +224,27 @@ def test_lazy_ferry_loader_and_empty_overpass_error(tmp_path: Path, monkeypatch)
     with pytest.raises(RuntimeError, match="empty response body"):
         split_gpx.load_ferry_ways(cache_path=None, bbox=(56.4, -5.3, 56.6, -5.1), fetch_if_missing=True)
 
+
+def test_bundled_uk_ferries_offline_in_split_gpx_and_find_ferries(monkeypatch):
+    """Issue #172: bundled tools/data/osm_ferries_uk.json loads offline with zero network calls."""
+    import find_ferries
+
+    def _forbid_network(*args, **kwargs):
+        raise AssertionError("Network call attempted despite bundled UK ferry dataset")
+
+    monkeypatch.setattr(split_gpx.urllib.request, "urlopen", _forbid_network)
+    monkeypatch.setattr(find_ferries.urllib.request, "urlopen", _forbid_network)
+
+    assert split_gpx.BUNDLED_FERRIES_PATH.is_file(), "Bundled tools/data/osm_ferries_uk.json missing"
+    assert find_ferries.BUNDLED_FERRIES_PATH == split_gpx.BUNDLED_FERRIES_PATH
+
+    split_ways = split_gpx.load_ferry_ways(cache_path=split_gpx.BUNDLED_FERRIES_PATH, fetch_if_missing=False)
+    assert len(split_ways) > 100
+    assert all(w.pts and len(w.pts) >= 2 for w in split_ways)
+
+    # find_ferries default call loads the bundled dataset without touching Overpass
+    ff_ways = find_ferries.fetch_osm_ferries(find_ferries.DEFAULT_BBOX)
+    assert len(ff_ways) == len(split_ways)
+    assert any("woolwich" in w["name"].lower() or "ferry" in w["name"].lower() for w in ff_ways)
+
+

@@ -53,6 +53,7 @@ OVERPASS_URLS = (
 
 # Default UK + Ireland bounding box (matches tools/find_ferries.py)
 DEFAULT_FERRY_BBOX = (49.8, -8.5, 61.0, 2.0)
+BUNDLED_FERRIES_PATH = Path(__file__).resolve().parent / "data" / "osm_ferries_uk.json"
 DEFAULT_FERRIES_CACHE = Path.home() / ".cache" / "walks-blog" / "osm_ferries.json"
 
 _RE_TRAILING_HHMMSS = re.compile(r"_\d{6}$")
@@ -746,12 +747,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--ferries-cache",
         type=Path,
         default=DEFAULT_FERRIES_CACHE,
-        help=f"Path to cached OSM route=ferry JSON (default: {DEFAULT_FERRIES_CACHE})",
+        help=f"Optional custom cached OSM route=ferry JSON (falls back to bundled UK & Ireland dataset)",
+    )
+    parser.add_argument(
+        "--fetch-ferries",
+        action="store_true",
+        help="Query Overpass API lazily for nearby ferry routes instead of using the bundled UK & Ireland dataset",
     )
     parser.add_argument(
         "--no-ferries",
         action="store_true",
-        help="Do not query or load OSM ferry corridors (offline mode without cache)",
+        help="Disable OSM ferry corridor protection",
     )
     parser.add_argument(
         "--timezone",
@@ -784,12 +790,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ferry_ways: List[FerryWay] = []
     ferry_loader: Optional[Callable[[Tuple[float, float, float, float]], Sequence[FerryWay]]] = None
     if not args.no_ferries:
-        if args.ferries_cache and args.ferries_cache.is_file():
+        local_cache: Optional[Path] = None
+        if not args.fetch_ferries:
+            if args.ferries_cache and args.ferries_cache.is_file():
+                local_cache = args.ferries_cache
+            elif BUNDLED_FERRIES_PATH.is_file():
+                local_cache = BUNDLED_FERRIES_PATH
+
+        if local_cache is not None:
             try:
-                ferry_ways = load_ferry_ways(cache_path=args.ferries_cache, fetch_if_missing=False)
+                ferry_ways = load_ferry_ways(cache_path=local_cache, fetch_if_missing=False)
             except Exception as exc:
                 print(
-                    f"WARNING: Could not read ferry cache {args.ferries_cache} ({exc}); continuing without ferry protection.",
+                    f"WARNING: Could not read ferry dataset {local_cache} ({exc}); continuing without ferry protection.",
                     file=sys.stderr,
                 )
         else:
