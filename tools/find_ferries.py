@@ -25,35 +25,52 @@ import prebuild  # noqa: E402
 
 OVERPASS_URLS = [
     "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 ]
 
-# Default UK + Ireland bounding box
+# Default UK + Ireland bounding box and bundled offline dataset
 DEFAULT_BBOX = (49.8, -8.5, 61.0, 2.0)
+BUNDLED_FERRIES_PATH = Path(__file__).resolve().parent / "data" / "osm_ferries_uk.json"
 FERRY_WORD_RE = re.compile(r"\bferr(?:y|ies|yman)\b", re.IGNORECASE)
 
 
-def fetch_osm_ferries(bbox: Tuple[float, float, float, float], cache_path: Optional[Path] = None) -> List[Dict]:
-    """Fetch OSM `way[route=ferry]` geometries within bbox (south, west, north, east)."""
-    if cache_path and cache_path.exists():
-        return json.loads(cache_path.read_text(encoding="utf-8"))
+def fetch_osm_ferries(
+    bbox: Tuple[float, float, float, float],
+    cache_path: Optional[Path] = None,
+    refresh: bool = False,
+) -> List[Dict]:
+    """Load OSM `way[route=ferry]` geometries from cache or bundled dataset (querying Overpass only if needed)."""
+    if not refresh:
+        if cache_path and cache_path.exists():
+            return json.loads(cache_path.read_text(encoding="utf-8"))
+        if BUNDLED_FERRIES_PATH.is_file():
+            return json.loads(BUNDLED_FERRIES_PATH.read_text(encoding="utf-8"))
 
     s, w, n, e = bbox
-    query = f"[out:json][timeout:45];way[\"route\"=\"ferry\"]({s},{w},{n},{e});out tags geom;"
+    query = f'[out:json][timeout:30];way["route"="ferry"]({s},{w},{n},{e});out tags geom;'
     data = urllib.parse.urlencode({"data": query}).encode("utf-8")
 
     raw = None
-    last_err = None
+    errors: List[str] = []
     for url in OVERPASS_URLS:
+        host = urllib.parse.urlparse(url).netloc
         try:
-            req = urllib.request.Request(url, data=data, headers={"User-Agent": "walks-blog-find-ferries/1.0"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
+            req = urllib.request.Request(
+                url,
+                data=data,
+                headers={"User-Agent": "walks-blog-find-ferries/1.0", "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=35) as resp:
+                body = resp.read().decode("utf-8", errors="replace").strip()
+            if not body or not body.startswith("{"):
+                raise ValueError("empty or non-JSON response")
+            raw = json.loads(body)
             break
         except Exception as exc:
-            last_err = exc
+            errors.append(f"{host}: {exc}")
     if raw is None:
-        raise RuntimeError(f"Overpass query failed: {last_err}")
+        raise RuntimeError("Overpass query failed (" + "; ".join(errors) + ")")
 
     ferries: List[Dict] = []
     for el in raw.get("elements") or []:
@@ -400,16 +417,16 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Detect ferry crossings in walk GPX/FIT tracks using OSM route=ferry.")
     ap.add_argument("--root", type=Path, required=True, help="Site root directory containing content/posts/")
     ap.add_argument("--cache", type=Path, default=None, help="Optional JSON cache path for Overpass ferry data")
+    ap.add_argument("--refresh", action="store_true", help="Re-query Overpass API instead of using the bundled UK & Ireland dataset")
     ap.add_argument("--json", type=Path, default=None, help="Optional path to write full JSON report")
-    ap.add_argument("--offline", action="store_true", help="Skip Overpass API and use local speed/gap/text heuristics")
+    ap.add_argument("--offline", action="store_true", help="Skip OSM ferry geometries and use local speed/gap/text heuristics")
     args = ap.parse_args()
 
     ferries: Optional[List[Dict]] = None
     grid: Dict[Tuple[int, int], List[int]] = {}
     if not args.offline:
-        print("Fetching OSM route=ferry ways...")
         try:
-            ferries = fetch_osm_ferries(DEFAULT_BBOX, cache_path=args.cache)
+            ferries = fetch_osm_ferries(DEFAULT_BBOX, cache_path=args.cache, refresh=args.refresh)
             print(f"Loaded {len(ferries)} OSM ferry ways.")
             grid = build_ferry_grid(ferries)
         except Exception as exc:

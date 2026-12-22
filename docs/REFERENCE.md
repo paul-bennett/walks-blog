@@ -142,10 +142,13 @@ You can also set `segment: <1-indexed>` to mark an entire track segment as a fer
 To scan existing posts for candidate ferry crossings automatically, run `tools/find_ferries.py`:
 
 ```bash
-# Query OpenStreetMap Overpass API for ferry routes intersecting your tracks
-python3 themes/walks-blog/tools/find_ferries.py --root . --cache /tmp/ferries-cache.json
+# Match tracks and gaps against the bundled offline UK & Ireland OSM ferry dataset (no network required)
+python3 themes/walks-blog/tools/find_ferries.py --root .
 
-# Offline heuristic mode (speed/gap/text analysis, no network required)
+# Refresh from OpenStreetMap Overpass API (e.g. for routes outside UK & Ireland)
+python3 themes/walks-blog/tools/find_ferries.py --root . --refresh --cache /tmp/ferries-cache.json
+
+# Heuristic-only mode (speed/gap/text analysis without OSM geometries)
 python3 themes/walks-blog/tools/find_ferries.py --root . --offline
 ```
 
@@ -234,5 +237,5 @@ Hill data from DoBIH {{< dobih-version >}}.
 | `tools/prebuild.py` | `--root DIR`, `--staging`, `--lint`, `--rebuild-routes`, `--lookup-gazetteer`, `--lookup-exclusions` | Parses posts, GPX/FIT tracks, DoBIH hills, and emits `data/generated/` + `static/generated/`. |
 | `tools/postbuild.py` | `<public_dir>`, `--root DIR`, `--no-search` | Lossless EXIF/XMP GPS stripping and Pagefind search indexing. |
 | `tools/dobih-upgrade.py` | `--csv FILE`, `--version VER`, `--import-climbed`, `--dry-run` | Upgrades the DoBIH CSV dataset and reports changes to bagged hills. |
-| `tools/find_ferries.py` | `--root DIR`, `--cache FILE`, `--json FILE`, `--offline` | Detects candidate ferry crossings in existing walk posts. |
+| `tools/find_ferries.py` | `--root DIR`, `--cache FILE`, `--refresh`, `--json FILE`, `--offline` | Detects candidate ferry crossings in existing walk posts. |
 | `tools/check_scheduled.py` | `--root DIR`, `--live-paths FILE`, `--daily-hour N`, `--github-output FILE` | Fast CI gate for hourly scheduled-post publishing. |
