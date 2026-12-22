@@ -459,3 +459,30 @@ strip_location: true
     assert len(sp_webps) == 3
     for wp in sp_webps:
         assert b"EXIF" not in wp.read_bytes()
+
+
+def test_hill_list_multi_ascent_dropdown(tmp_path: Path):
+    """Issue #159: hills with multiple ascents show first ascent date + compact +N details dropdown."""
+    site = create_rich_site(tmp_path)
+    # Add two extra ascents for Ben Example (DoBIH #1001, already climbed in 2025-05-01 post)
+    (site / "data" / "ascents_extra.yaml").write_text(
+        """ascents:
+  - dobih: 1001
+    date: "2020-07-04"
+    note: "Pre-blog ascent"
+  - dobih: 1001
+    date: "2023-08-12"
+    note: "Summer return"
+""",
+        encoding="utf-8",
+    )
+    assert run_prebuild(site).returncode == 0
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+
+    munros_html = (out / "hills" / "munros" / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'class="?hill-ascent-first"?>2020-07-04<', munros_html)
+    assert re.search(r'class="?hill-ascents-more"?', munros_html)
+    assert re.search(r'>\+2</summary>', munros_html)
+    assert "2023-08-12" in munros_html and "2025-05-01" in munros_html
+

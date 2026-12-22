@@ -673,6 +673,59 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   color: var(--link-hover);
 }
 
+/* Keep stage number column unbreakable on all viewports */
+table.stages-table th#stages-num-col,
+table.stages-table td.stage-num-cell {
+  white-space: nowrap;
+}
+
+/* Multi-ascent dropdown on hill list tables */
+.hill-ascents-more {
+  display: inline-block;
+  position: relative;
+  margin-left: 0.35rem;
+  vertical-align: baseline;
+}
+.hill-ascents-toggle {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.05rem 0.38rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  user-select: none;
+}
+.hill-ascents-toggle::-webkit-details-marker { display: none; }
+.hill-ascents-toggle::after { content: "▾"; font-size: 0.68rem; }
+.hill-ascents-more[open] > .hill-ascents-toggle {
+  border-color: var(--brand);
+  color: var(--text);
+}
+.hill-ascents-more[open] > .hill-ascents-toggle::after { content: "▴"; }
+.hill-ascents-dropdown {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0.3rem 0.55rem;
+  position: absolute;
+  right: 0;
+  z-index: 20;
+  min-width: 7.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+.hill-ascents-dropdown li { white-space: nowrap; }
+
 @media (max-width: 640px) {
   /* Global fallback: non-card tables stay readable and scroll horizontally with sticky first column */
   .table-scroll > table.data-table:not(.mobile-card-table) {
@@ -727,7 +780,8 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
     color: var(--text-muted);
     font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
-    min-width: 1.5rem;
+    white-space: nowrap;
+    min-width: 1.8rem;
   }
   table.stages-table td.stage-num-cell::before {
     content: "#";
@@ -784,7 +838,7 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
     padding: 0.45rem 0.15rem;
   }
   table.stages-table tr.stage-ferry-row td.stage-ferry-tilde {
-    min-width: 1.5rem;
+    min-width: 1.8rem;
   }
   table.stages-table tr.stage-ferry-row td.stage-ferry-tilde::before {
     content: none;
@@ -843,11 +897,11 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
   table.hills-table td.hill-ascents-cell::before {
     content: "· ";
   }
-  table.hills-table td.hill-ascents-cell br {
-    display: none;
-  }
-  table.hills-table .hill-ascent-item + .hill-ascent-item::before {
-    content: ", ";
+  table.hills-table .hill-ascents-dropdown {
+    position: static;
+    box-shadow: none;
+    margin-top: 0.25rem;
+    display: inline-block;
   }
   table.hills-table td.is-empty {
     display: none;
