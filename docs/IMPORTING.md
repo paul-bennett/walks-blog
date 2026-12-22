@@ -122,6 +122,22 @@ python3 tools/import_gpx.py /path/to/raw-gpx-dir \
 - **Recovery & bogus dates:** truncated GPX files are automatically recovered up to the last complete trackpoint/segment (with a warning). Non-standard `time`/`ele` attributes on `<trkpt>` are promoted to GPX 1.1 elements, and bogus pre-1990 timestamps (such as Unix epoch `1970-01-01` or Garmin epoch `1989-12-31`) are stripped — falling back to an unambiguous date in the filename (`YYYY-MM-DD`, `YYYYMMDD`, or `DD-MMM-YY`) when no valid point timestamps remain.
 - **Options:** `--timezone Europe/London` (default `UTC`) to bucket midnight-crossing tracks by local date, `--split-tracks` to write each distinct track on a day to its own `YYYY-MM-DD_HHMMSS.gpx` file, `--overwrite` to allow writing into an existing non-empty output/unposted directory (using `_HHMMSS` suffixes on collisions), and `-v`/`--verbose`.
 
+### Splitting accidental car/bus/train sections & >5 km gaps in-place (`tools/split_gpx.py`)
+
+To separate accidental car, bus, or train sections out of an already-imported GPX file (while keeping ferries intact) and split walking tracks separated by more than 5 km:
+
+```bash
+# Preview splits on one or more files without modifying anything
+python3 tools/split_gpx.py content/posts/2024/05/01/my-walk/2024-05-01.gpx --dry-run
+
+# Split in-place (moves original to 2024-05-01.gpx.orig)
+python3 tools/split_gpx.py content/posts/2024/05/01/my-walk/2024-05-01.gpx
+```
+
+- **Safe in-place workflow:** if no transport sections and no >5 km walking gaps are detected, the file is left completely untouched. Otherwise, the original is moved to `<file>.orig`, walking segments are written back under `<stem>.gpx` (with additional walking groups >5 km apart written to `<stem>_HHMMSS.gpx`), and car/bus/train sections are written to `<stem>-transport.gpx`. Remove `.gpx.orig` backups once you have verified the split (or exclude `\.gpx\.orig$` in `hugo.toml`'s `ignoreFiles`).
+- **Ferry protection:** queries OpenStreetMap `way["route"="ferry"]` once and caches it locally (default `~/.cache/walks-blog/osm_ferries.json`, override with `--ferries-cache` or disable with `--no-ferries`), keeping high-speed segments that run along a ferry corridor inside the walking file.
+- **Tuning options:** `--max-walk-kmh 15`, `--boundary-kmh 9`, `--min-transport-sec 60`, `--min-transport-m 300`, `--split-gap-km 5` (`0` to disable), `--timezone`, `--overwrite`, and `--dry-run`.
+
 ---
 
 ## 5. Photo EXIF GPS markers & location privacy (`tools/prebuild.py`, `tools/postbuild.py`)
