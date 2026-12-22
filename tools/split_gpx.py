@@ -36,7 +36,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 # Reuse XML/GPX normalization & serialization helpers from import_gpx.py
@@ -47,6 +47,7 @@ EARTH_R_M = 6371000.0
 
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 )
 
@@ -143,20 +144,32 @@ def load_ferry_ways(
         raw_list = json.loads(cache_path.read_text(encoding="utf-8"))
     elif fetch_if_missing:
         s, w, n, e = bbox
-        query = f'[out:json][timeout:45];way["route"="ferry"]({s},{w},{n},{e});out tags geom;'
+        query = f'[out:json][timeout:18];way["route"="ferry"]({s:.4f},{w:.4f},{n:.4f},{e:.4f});out tags geom;'
         data = urllib.parse.urlencode({"data": query}).encode("utf-8")
         raw_resp = None
-        last_err: Optional[Exception] = None
+        errors: List[str] = []
         for url in OVERPASS_URLS:
+            host = urllib.parse.urlparse(url).netloc
+            print(f"Fetching nearby OSM ferry routes from {host}...", file=sys.stderr, flush=True)
             try:
-                req = urllib.request.Request(url, data=data, headers={"User-Agent": "walks-blog-split-gpx/1.0"})
-                with urllib.request.urlopen(req, timeout=60) as resp:
-                    raw_resp = json.loads(resp.read().decode("utf-8"))
+                req = urllib.request.Request(
+                    url,
+                    data=data,
+                    headers={"User-Agent": "walks-blog-split-gpx/1.0", "Accept": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    body = resp.read().decode("utf-8", errors="replace").strip()
+                if not body:
+                    raise ValueError("empty response body")
+                if not body.startswith("{"):
+                    snippet = re.sub(r"\s+", " ", body)[:120]
+                    raise ValueError(f"non-JSON response: {snippet!r}")
+                raw_resp = json.loads(body)
                 break
             except Exception as exc:
-                last_err = exc
+                errors.append(f"{host}: {exc}")
         if raw_resp is None:
-            raise RuntimeError(f"Overpass ferry query failed: {last_err}")
+            raise RuntimeError("Overpass ferry query failed (" + "; ".join(errors) + ")")
 
         raw_list = []
         for el in raw_resp.get("elements") or []:
@@ -323,6 +336,7 @@ def classify_segment_transport(
     bridge_gap_sec: float = 300.0,
     bridge_gap_m: float = 250.0,
     ferry_buffer_m: float = 350.0,
+    ferry_loader: Optional[Callable[[Tuple[float, float, float, float]], Sequence[FerryWay]]] = None,
 ) -> List[Tuple[int, int, bool, Optional[str], float, float, float]]:
     """Split a point list into contiguous (start_idx, end_idx_incl, is_transport, ferry_name, dist_m, dur_s, max_kmh).
 
@@ -382,6 +396,14 @@ def classify_segment_transport(
             expanded_runs.append((s, e))
 
     # 4. Check each candidate transport run against OSM ferry corridors
+    active_ferries: Sequence[FerryWay] = ferry_ways
+    if not active_ferries and ferry_loader is not None and expanded_runs:
+        cand_lats = [pts[k].lat for s, e in expanded_runs for k in range(s, e + 2)]
+        cand_lons = [pts[k].lon for s, e in expanded_runs for k in range(s, e + 2)]
+        pad = 0.05  # ~5.5 km margin around candidate transport segments
+        bbox = (min(cand_lats) - pad, min(cand_lons) - pad, max(cand_lats) + pad, max(cand_lons) + pad)
+        active_ferries = ferry_loader(bbox)
+
     step_is_transport = [False] * m
     ferry_spans: List[Tuple[int, int, str]] = []
     for s, e in expanded_runs:
@@ -390,7 +412,7 @@ def classify_segment_transport(
         p90 = run_speeds[int(0.9 * (len(run_speeds) - 1))] if run_speeds else 0.0
         ferry_name = match_ferry_corridor(
             run_pts,
-            ferry_ways,
+            active_ferries,
             buffer_m=ferry_buffer_m,
             p90_kmh=p90,
         )
@@ -532,6 +554,7 @@ def split_gpx_file(
     dry_run: bool = False,
     overwrite: bool = False,
     verbose: bool = False,
+    ferry_loader: Optional[Callable[[Tuple[float, float, float, float]], Sequence[FerryWay]]] = None,
 ) -> SplitResult:
     """Inspect a GPX file and split transport sections and >5 km walking gaps in-place."""
     if not gpx_path.is_file():
@@ -593,6 +616,7 @@ def split_gpx_file(
                 bridge_gap_sec=bridge_gap_sec,
                 bridge_gap_m=bridge_gap_m,
                 ferry_buffer_m=ferry_buffer_m,
+                ferry_loader=ferry_loader,
             )
             for s_idx, e_idx, is_tr, ferry_name, dist_m, dur_s, max_kmh in spans:
                 sub_pts = pts[s_idx : e_idx + 1]
@@ -758,15 +782,41 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     ferry_ways: List[FerryWay] = []
+    ferry_loader: Optional[Callable[[Tuple[float, float, float, float]], Sequence[FerryWay]]] = None
     if not args.no_ferries:
-        try:
-            ferry_ways = load_ferry_ways(cache_path=args.ferries_cache, fetch_if_missing=True)
-        except Exception as exc:
-            print(
-                f"WARNING: Could not load OSM ferry routes ({exc}); continuing without ferry protection "
-                "(pass --no-ferries to silence or provide a cached --ferries-cache).",
-                file=sys.stderr,
-            )
+        if args.ferries_cache and args.ferries_cache.is_file():
+            try:
+                ferry_ways = load_ferry_ways(cache_path=args.ferries_cache, fetch_if_missing=False)
+            except Exception as exc:
+                print(
+                    f"WARNING: Could not read ferry cache {args.ferries_cache} ({exc}); continuing without ferry protection.",
+                    file=sys.stderr,
+                )
+        else:
+            bbox_cache: Dict[Tuple[float, float, float, float], List[FerryWay]] = {}
+            warned = False
+
+            def _lazy_load_ferries(bbox: Tuple[float, float, float, float]) -> Sequence[FerryWay]:
+                nonlocal warned
+                key = tuple(round(v, 2) for v in bbox)  # type: ignore[assignment]
+                if key in bbox_cache:
+                    return bbox_cache[key]
+                try:
+                    ways = load_ferry_ways(cache_path=None, bbox=bbox, fetch_if_missing=True)
+                    bbox_cache[key] = ways
+                    return ways
+                except Exception as exc:
+                    if not warned:
+                        print(
+                            f"WARNING: Could not load OSM ferry routes ({exc}); continuing without ferry protection "
+                            "(pass --no-ferries to silence or provide a cached --ferries-cache).",
+                            file=sys.stderr,
+                        )
+                        warned = True
+                    bbox_cache[key] = []
+                    return []
+
+            ferry_loader = _lazy_load_ferries
 
     exit_code = 0
     for gpx_path in args.gpx_files:
@@ -783,6 +833,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 dry_run=args.dry_run,
                 overwrite=args.overwrite,
                 verbose=args.verbose,
+                ferry_loader=ferry_loader,
             )
         except (FileNotFoundError, FileExistsError, ET.ParseError) as exc:
             print(f"Error processing {gpx_path}: {exc}", file=sys.stderr)
