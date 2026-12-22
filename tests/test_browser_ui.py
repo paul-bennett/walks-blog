@@ -320,8 +320,9 @@ def test_mobile_responsive_tables(browser, staging_server_url):
         assert not hills_tbl.locator("thead").is_visible()
         sort_bar = page.locator(".mobile-table-sort").first
         sort_bar.wait_for(state="visible", timeout=5000)
-        sort_bar.locator(".mobile-sort-select").select_option("2")  # Height
+        sort_bar.locator(".mobile-sort-select").select_option("5")  # Ascents (numeric count)
         assert sort_bar.locator(".mobile-sort-dir").is_visible()
+        sort_bar.locator(".mobile-sort-select").select_option("2")  # Height
         name_box = hills_tbl.locator("td.hill-name-cell").first.bounding_box()
         sec_box = hills_tbl.locator("td.hill-section-cell").first.bounding_box()
         assert name_box["width"] >= 180, f"Hill name should not be crushed: {name_box}"

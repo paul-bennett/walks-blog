@@ -481,8 +481,11 @@ def test_hill_list_multi_ascent_dropdown(tmp_path: Path):
     assert run_hugo(site, out).returncode == 0
 
     munros_html = (out / "hills" / "munros" / "index.html").read_text(encoding="utf-8")
+    assert ">First ascent</th>" in munros_html
+    assert re.search(r'data-sort-type="?num"?[^>]*>Ascents</th>', munros_html)
     assert re.search(r'class="?hill-ascent-first"?>2020-07-04<', munros_html)
+    assert re.search(r'class="?hill-ascents-cell"?[^>]*data-sort="?3"?', munros_html)
     assert re.search(r'class="?hill-ascents-more"?', munros_html)
-    assert re.search(r'>\+2</summary>', munros_html)
+    assert re.search(r'>3</summary>', munros_html)
     assert "2023-08-12" in munros_html and "2025-05-01" in munros_html
 

@@ -680,10 +680,13 @@ table.stages-table td.stage-num-cell {
 }
 
 /* Multi-ascent dropdown on hill list tables */
+table.hills-table td.hill-ascents-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .hill-ascents-more {
   display: inline-block;
   position: relative;
-  margin-left: 0.35rem;
   vertical-align: baseline;
 }
 .hill-ascents-toggle {
@@ -691,24 +694,24 @@ table.stages-table td.stage-num-cell {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 0.15rem;
-  padding: 0.05rem 0.38rem;
+  gap: 0.18rem;
+  padding: 0.05rem 0.42rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-alt);
-  color: var(--text-muted);
-  font-size: 0.74rem;
+  color: var(--text);
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
   user-select: none;
 }
 .hill-ascents-toggle::-webkit-details-marker { display: none; }
-.hill-ascents-toggle::after { content: "▾"; font-size: 0.68rem; }
+.hill-ascents-toggle::after { content: "▾"; font-size: 0.68rem; color: var(--text-muted); }
 .hill-ascents-more[open] > .hill-ascents-toggle {
   border-color: var(--brand);
   color: var(--text);
 }
-.hill-ascents-more[open] > .hill-ascents-toggle::after { content: "▴"; }
+.hill-ascents-more[open] > .hill-ascents-toggle::after { content: "▴"; color: var(--brand); }
 .hill-ascents-dropdown {
   list-style: none;
   margin: 0.25rem 0 0;
@@ -723,6 +726,7 @@ table.stages-table td.stage-num-cell {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
   font-size: 0.82rem;
   line-height: 1.55;
+  text-align: left;
 }
 .hill-ascents-dropdown li { white-space: nowrap; }
 
@@ -844,10 +848,10 @@ table.stages-table td.stage-num-cell {
     content: none;
   }
 
-  /* Hills list table: row 1 = ✓/· + Hill link + Metres; row 2 = Feet · Section · Ascents */
+  /* Hills list table: row 1 = ✓/· + Hill link + Metres; row 2 = Feet · Section · First ascent [×N ▾] */
   table.hills-table tbody tr {
     display: grid;
-    grid-template-columns: 1.2rem auto minmax(0, 1fr) auto;
+    grid-template-columns: 1.2rem auto auto minmax(0, 1fr) auto;
     column-gap: 0.45rem;
     row-gap: 0.2rem;
     align-items: baseline;
@@ -860,14 +864,14 @@ table.stages-table td.stage-num-cell {
   }
   table.hills-table td.hill-name-cell {
     grid-row: 1;
-    grid-column: 2 / 4;
+    grid-column: 2 / 5;
     font-size: 0.96rem;
     font-weight: 500;
     min-width: 0;
   }
   table.hills-table td.hill-height-cell {
     grid-row: 1;
-    grid-column: 4;
+    grid-column: 5;
     justify-self: end;
     font-size: 0.84rem;
     font-variant-numeric: tabular-nums;
@@ -877,6 +881,7 @@ table.stages-table td.stage-num-cell {
     display: none;
   }
   table.hills-table td.hill-section-cell,
+  table.hills-table td.hill-first-ascent-cell,
   table.hills-table td.hill-ascents-cell {
     grid-row: 2;
     font-size: 0.8rem;
@@ -890,20 +895,30 @@ table.stages-table td.stage-num-cell {
   table.hills-table td.hill-section-cell::before {
     content: attr(data-feet) " · ";
   }
-  table.hills-table td.hill-ascents-cell {
-    grid-column: 3 / 5;
-    white-space: normal !important;
+  table.hills-table td.hill-first-ascent-cell {
+    grid-column: 3;
+    white-space: nowrap;
   }
-  table.hills-table td.hill-ascents-cell::before {
+  table.hills-table td.hill-first-ascent-cell::before {
     content: "· ";
+  }
+  table.hills-table td.hill-ascents-cell {
+    grid-column: 4 / 6;
+    white-space: normal;
+  }
+  table.hills-table td.hill-ascents-cell .hill-ascents-toggle::before {
+    content: "×";
+    font-size: 0.74rem;
+    color: var(--text-muted);
   }
   table.hills-table .hill-ascents-dropdown {
     position: static;
     box-shadow: none;
     margin-top: 0.25rem;
-    display: inline-block;
+    display: block;
   }
-  table.hills-table td.is-empty {
+  table.hills-table td.is-empty,
+  table.hills-table td.is-single {
     display: none;
   }
 }
