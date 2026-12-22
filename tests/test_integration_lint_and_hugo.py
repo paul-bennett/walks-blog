@@ -476,7 +476,9 @@ def test_hill_list_multi_ascent_dropdown(tmp_path: Path):
 """,
         encoding="utf-8",
     )
-    assert run_prebuild(site).returncode == 0
+    res = run_prebuild(site, "--verbose")
+    assert res.returncode == 0, res.stderr
+    assert "Scanning" in res.stdout and "Building nearby posts index" in res.stdout
     out = tmp_path / "public"
     assert run_hugo(site, out).returncode == 0
 
