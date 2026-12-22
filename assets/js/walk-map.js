@@ -1424,6 +1424,82 @@
       return ferries;
     }
 
+    const GAP_CONNECTOR_MAX_M = 5000;
+    const FERRY_GAP_MATCH_M = 250;
+
+    function extractGeoJsonGapConnectors(gj, ferries) {
+      const gaps = [];
+      const ferryEndpoints = (ferries || []).map(function (fr) {
+        const pts = fr.latLngs || [];
+        return pts.length >= 2 ? [pts[0], pts[pts.length - 1]] : null;
+      }).filter(Boolean);
+
+      function isCoveredByFerry(a, b) {
+        for (let i = 0; i < ferryEndpoints.length; i++) {
+          const [fa, fb] = ferryEndpoints[i];
+          if (
+            (a.distanceTo(fa) <= FERRY_GAP_MATCH_M && b.distanceTo(fb) <= FERRY_GAP_MATCH_M) ||
+            (a.distanceTo(fb) <= FERRY_GAP_MATCH_M && b.distanceTo(fa) <= FERRY_GAP_MATCH_M)
+          ) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function scanGeom(g, color) {
+        if (!g || g.type !== "MultiLineString" || !Array.isArray(g.coordinates) || g.coordinates.length < 2) return;
+        const col = color || DEFAULT_TRACK_COLOR;
+        const parts = g.coordinates.filter(function (part) { return Array.isArray(part) && part.length >= 2; });
+        for (let i = 0; i + 1 < parts.length; i++) {
+          const prev = parts[i];
+          const next = parts[i + 1];
+          const endCoord = prev[prev.length - 1];
+          const startCoord = next[0];
+          const a = L.latLng(endCoord[1], endCoord[0]);
+          const b = L.latLng(startCoord[1], startCoord[0]);
+          const distM = a.distanceTo(b);
+          if (distM > 0 && distM < GAP_CONNECTOR_MAX_M && !isCoveredByFerry(a, b)) {
+            gaps.push({ latLngs: [a, b], color: col });
+          }
+        }
+      }
+
+      if (gj && gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
+        gj.features.forEach(function (f) {
+          if (!f || (f.properties && f.properties.kind === "ferry")) return;
+          const col = (f.properties && f.properties.color) || DEFAULT_TRACK_COLOR;
+          scanGeom(f.geometry, col);
+        });
+      } else if (gj && gj.type === "Feature") {
+        if (!(gj.properties && gj.properties.kind === "ferry")) {
+          const col = (gj.properties && gj.properties.color) || DEFAULT_TRACK_COLOR;
+          scanGeom(gj.geometry, col);
+        }
+      } else if (gj) {
+        scanGeom(gj, DEFAULT_TRACK_COLOR);
+      }
+      return gaps;
+    }
+
+    function buildGapConnectorLayer(gj, ferries) {
+      const gaps = extractGeoJsonGapConnectors(gj, ferries);
+      if (!gaps.length) return null;
+      const group = L.layerGroup();
+      gaps.forEach(function (gap) {
+        L.polyline(gap.latLngs, {
+          color: gap.color,
+          weight: 2.5,
+          opacity: 0.75,
+          dashArray: "2, 7",
+          lineCap: "round",
+          interactive: false,
+          className: "map-gap-connector",
+        }).addTo(group);
+      });
+      return group;
+    }
+
     // Smoothly blend from solid line (0) when viewport >= 22 km wide to full chevrons (1) when <= 9 km wide
     function computeChevronBlend(map) {
       const b = map.getBounds();
@@ -1982,6 +2058,7 @@
           let routeLayer = null;
           let chevronLayer = null;
           let ferryLayer = null;
+          let gapConnectorLayer = null;
           if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
             routeLayer = L.geoJSON(gj, {
               style: featureStyle,
@@ -2009,6 +2086,11 @@
                 if (fr.bounds && fr.bounds.isValid()) allBounds.extend(fr.bounds);
               });
             }
+          }
+
+          gapConnectorLayer = buildGapConnectorLayer(gj, ferryItems);
+          if (gapConnectorLayer) {
+            gapConnectorLayer.addTo(map);
           }
 
           // Multi-track hover highlight & multi-track popup controller (e.g. /map/ and trail/category maps)
@@ -2312,8 +2394,16 @@
                 chevronLayer.setBaseLayer(routeLayer);
                 chevronLayer.setTracks(extractGeoJsonLines(filteredFc));
               }
+              const filteredFerries = extractGeoJsonFerries(filteredFc);
               if (ferryLayer) {
-                ferryLayer.setTracks(extractGeoJsonFerries(filteredFc));
+                ferryLayer.setTracks(filteredFerries);
+              }
+              if (gapConnectorLayer) {
+                map.removeLayer(gapConnectorLayer);
+              }
+              gapConnectorLayer = buildGapConnectorLayer(filteredFc, filteredFerries);
+              if (gapConnectorLayer) {
+                gapConnectorLayer.addTo(map);
               }
               if (setHoverFeatures) {
                 setHoverFeatures(filteredFc);
