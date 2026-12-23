@@ -581,16 +581,17 @@ def test_track_styles_filename_frontmatter_and_overview(tmp_path: Path):
     """Issue #174: track_styles.yaml, filename convention, front-matter overrides, and overview exclusion."""
     site = create_rich_site(tmp_path)
     (site / "data" / "track_styles.yaml").write_text(
-        """styles:
+        """default: walk
+styles:
   cycle:
     label: "Bike leg"
     pattern: cycle
-    color: category
+    colour: category
     overview: true
   approach:
     label: "Approach"
     pattern: dashed
-    color: "#8a8680"
+    colour: "#8a8680"
     overview: false
   return:
     label: "Return"
@@ -640,7 +641,8 @@ Multi-style GPX test.
     assert set(styled.keys()) == {"approach", "cycle", "return"}
     assert styled["cycle"]["pattern"] == "cycle"
     assert styled["cycle"]["label"] == "Bike leg"
-    assert styled["cycle"]["color"] == "#7b2cbf"  # inherited from Example Coast Path category
+    assert styled["cycle"]["colour"] == "#7b2cbf"  # inherited from Example Coast Path category
+    assert styled["return"]["colour"] == "#8a8680"  # US `color` fallback accepted
     assert styled["return"]["label"] == "Return to car"
     assert len(rj["properties"].get("track_legend") or []) == 4
 
@@ -708,7 +710,7 @@ def test_composable_track_styles_and_aliases(tmp_path: Path):
     for spec in (ab, ba, rc):
         assert spec["style"] == "approach+cycle"
         assert spec["pattern"] == "cycle"
-        assert spec["color"] == "#8a8680"
+        assert spec["colour"] == "#8a8680"
         assert spec["opacity"] == 0.65
         assert spec["overview"] is False
 
@@ -741,7 +743,7 @@ Bike in, walk, bike out.
     assert len(styled) == 1
     assert styled[0]["style"] == "approach+cycle"
     assert styled[0]["pattern"] == "cycle"
-    assert styled[0]["color"] == "#8a8680"
+    assert styled[0]["colour"] == "#8a8680"
     assert styled[0]["opacity"] == 0.65
     assert styled[0]["overview"] is False
     assert len(styled[0]["coords"]) == 2  # both approach-bike and retreat-cycle grouped cleanly

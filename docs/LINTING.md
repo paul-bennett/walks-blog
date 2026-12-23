@@ -84,7 +84,7 @@ You can also pass a single string (`maintenance_ignore: missing-track`) or suppr
 - **What it checks:** Flags any front-matter key not in the built-in set of standard Hugo keys, `walks-blog` keys, and `[params.lint] extraKeys`. Catches silent typos like `subtile` or `distnace_mi` that Hugo would otherwise ignore.
 - **Built-in accepted keys:**
   - *Hugo:* `title`, `date`, `lastmod`, `publishDate`, `expiryDate`, `draft`, `slug`, `url`, `aliases`, `summary`, `description`, `keywords`, `weight`, `type`, `layout`, `outputs`, `build`, `resources`, `params`, `markup`, `series`, `categories`, `tags`
-  - *walks-blog:* `author`, `subtitle`, `start`, `end`, `distance_mi`, `distance_km`, `ascent_m`, `duration`, `moving_duration`, `elapsed_duration`, `walk_legs`, `walks`, `hills`, `hills_reviewed`, `ferries`, `lat`, `lon`, `color`, `map_color`, `track_color`, `strip_location`, `unpublished`, `maintenance_ignore`, `mt_id`, `source`, `approximate`
+  - *walks-blog:* `author`, `subtitle`, `start`, `end`, `distance_mi`, `distance_km`, `ascent_m`, `duration`, `moving_duration`, `elapsed_duration`, `walk_legs`, `walks`, `hills`, `hills_reviewed`, `ferries`, `tracks`, `lat`, `lon`, `colour`, `map_colour`, `track_colour`, `color`, `map_color`, `track_color`, `strip_location`, `unpublished`, `maintenance_ignore`, `mt_id`, `source`, `approximate`
 
 **Example infraction:**
 ```yaml

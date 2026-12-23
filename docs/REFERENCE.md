@@ -74,7 +74,7 @@ Customise Site Lint thresholds and allow-lists (see [`docs/LINTING.md`](LINTING.
 | `moving_duration`, `elapsed_duration` | string (`"H:MM"`) | Optional pair of moving and total elapsed times (displayed together in walk summary & stats). |
 | `hills` | list of ints | DoBIH hill numbers climbed on this walk (e.g. `[253, 254]`). Auto-matched from GPX/FIT tracks within 25 m. |
 | `lat`, `lon` | number | Optional manual map pin coordinates for posts without a GPX/FIT track or gazetteer match. |
-| `map_color` | string (`"#hex"`) | Per-post track colour override (also accepts `color` or `track_color`). |
+| `map_colour` | string (`"#hex"`) | Per-post track colour override (also accepts `colour`, `track_colour`, or US `color` / `map_color` / `track_color`). |
 | `strip_location` | boolean | When `true`, omits map markers/tracks and losslessly strips EXIF/XMP GPS from all published bundle photos. |
 | `unpublished` | boolean | Keeps a walk in trail statistics/chaining without publishing a public post page (usually paired with `build: { list: never, render: never }`). |
 | `maintenance_ignore` | list or string | Suppress specific Site Lint rules on this post (e.g. `[distance-discrepancy, near-misses]` or `all`). |
@@ -158,7 +158,7 @@ python3 themes/walks-blog/tools/find_ferries.py --root . --offline
 
 | File | Purpose |
 | --- | --- |
-| `data/taxonomy_tree.yaml` | Hierarchical category tree. Supports `chained: true` (stage-to-stage prev/next navigation and cumulative distance), `completed: true` (`Stage X of Y` totals), `color: "#hex"`, and `color_priority: <int>` (higher wins when a post has multiple categories). All properties inherit down the tree. |
+| `data/taxonomy_tree.yaml` | Hierarchical category tree. Supports `chained: true` (stage-to-stage prev/next navigation and cumulative distance), `completed: true` (`Stage X of Y` totals), `colour: "#hex"`, and `colour_priority: <int>` (higher wins when a post has multiple categories; US `color`/`color_priority` also accepted). All properties inherit down the tree. |
 | `data/gazetteer.yaml` | Cached place coordinates (`lat`, `lon`) and `aliases` for start/end markers on posts without tracks. Populated via `prebuild.py --lookup-gazetteer`. |
 | `data/hill_lists.yaml` | Configures which DoBIH hill classifications appear on `/hills/`, their display order, and chronological bag numbering on walk posts and hill pages (optional `singular` overrides the singular label used on hill pages). |
 | `data/ascents_extra.yaml` | Hills bagged before the blog or without an accompanying walk post (automatically deduplicated when a matching post is published). |

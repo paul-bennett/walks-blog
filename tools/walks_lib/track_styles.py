@@ -46,9 +46,12 @@ def load_track_styles_config(root: Path, theme_root: Path) -> Tuple[Dict[str, Di
             if not k:
                 continue
             base = copy.deepcopy(styles.get(k) or DEFAULT_TRACK_STYLES["walk"])
-            for field in ("label", "pattern", "color", "dash_array"):
+            for field in ("label", "pattern", "dash_array"):
                 if field in spec and spec[field] is not None:
                     base[field] = str(spec[field]).strip()
+            raw_col = spec.get("colour") if spec.get("colour") is not None else spec.get("color")
+            if raw_col is not None:
+                base["colour"] = str(raw_col).strip()
             if "aliases" in spec and spec["aliases"] is not None:
                 raw_al = spec["aliases"]
                 if isinstance(raw_al, str):
@@ -105,9 +108,9 @@ def build_alias_map(track_styles: Dict[str, Dict]) -> Dict[str, str]:
     return alias_map
 
 
-def _mute_hex_color(hex_color: str) -> str:
-    """Desaturate a hex colour towards warm slate grey for `color: muted`."""
-    s = str(hex_color or "").strip().lstrip("#")
+def _mute_hex_colour(hex_colour: str) -> str:
+    """Desaturate a hex colour towards warm slate grey for `colour: muted`."""
+    s = str(hex_colour or "").strip().lstrip("#")
     if len(s) == 3:
         s = "".join(c * 2 for c in s)
     if len(s) != 6:
@@ -124,12 +127,12 @@ def _mute_hex_color(hex_color: str) -> str:
     return f"#{mr:02x}{mg:02x}{mb:02x}"
 
 
-def _resolve_color_value(raw_col: str, category_color: str) -> str:
+def _resolve_colour_value(raw_col: str, category_colour: str) -> str:
     s = str(raw_col or "category").strip()
     if s.lower() == "category":
-        return category_color
+        return category_colour
     if s.lower() == "muted":
-        return _mute_hex_color(category_color)
+        return _mute_hex_colour(category_colour)
     return s
 
 
@@ -175,7 +178,7 @@ def detect_styles_from_filename(
 def resolve_style_spec(
     style_keys: Union[str, List[str], None],
     track_styles: Dict[str, Dict],
-    category_color: str,
+    category_colour: str,
     overrides: Optional[Dict] = None,
     default_style: str = "walk",
 ) -> Dict:
@@ -200,12 +203,12 @@ def resolve_style_spec(
             chosen_pat_rank = rank
             chosen_pat_spec = sp
 
-    # Compose color: explicit (non-category) colour overrides category default
-    raw_color = "category"
+    # Compose colour: explicit (non-category) colour overrides category default
+    raw_colour = "category"
     for sp in specs:
-        col = str(sp.get("color") or "category").strip()
+        col = str(sp.get("colour") or sp.get("color") or "category").strip()
         if col.lower() != "category":
-            raw_color = col
+            raw_colour = col
 
     # Compose opacity: most muted (lowest) opacity wins when combining styles (e.g. approach + cycle -> 0.65)
     opacities = [float(sp["opacity"]) for sp in specs if sp.get("opacity") is not None]
@@ -241,8 +244,9 @@ def resolve_style_spec(
             label = str(overrides["label"]).strip()
         if overrides.get("pattern") is not None and str(overrides["pattern"]).strip():
             chosen_pattern = str(overrides["pattern"]).strip().lower()
-        if overrides.get("color") is not None and str(overrides["color"]).strip():
-            raw_color = str(overrides["color"]).strip()
+        ov_col = overrides.get("colour") if overrides.get("colour") is not None else overrides.get("color")
+        if ov_col is not None and str(ov_col).strip():
+            raw_colour = str(ov_col).strip()
         if overrides.get("dash_array") is not None and str(overrides["dash_array"]).strip():
             dash_array = str(overrides["dash_array"]).strip()
         if overrides.get("opacity") is not None:
@@ -262,7 +266,7 @@ def resolve_style_spec(
         "style": canonical_key,
         "label": label,
         "pattern": chosen_pattern,
-        "color": _resolve_color_value(raw_color, category_color),
+        "colour": _resolve_colour_value(raw_colour, category_colour),
         "opacity": opacity,
         "weight": weight,
         "dash_array": dash_array,
@@ -302,7 +306,7 @@ def _slice_segment_by_km_ranges(
     cur_pts = [seg_pts[0]]
     for i in range(1, len(seg_pts)):
         sp = spec_at(cum_km[i])
-        if sp["style"] == cur_spec["style"] and sp["color"] == cur_spec["color"] and sp["pattern"] == cur_spec["pattern"]:
+        if sp["style"] == cur_spec["style"] and sp["colour"] == cur_spec["colour"] and sp["pattern"] == cur_spec["pattern"]:
             cur_pts.append(seg_pts[i])
         else:
             cur_pts.append(seg_pts[i])
@@ -327,7 +331,7 @@ def build_styled_tracks(
     parsed_files: List[Tuple[str, List[List[Tuple]]]],
     fm_tracks: List[Dict],
     track_styles: Dict[str, Dict],
-    category_color: str,
+    category_colour: str,
     exclusion_zones: List[Dict],
     default_track_policy: str,
     default_style: str = "walk",
@@ -337,10 +341,10 @@ def build_styled_tracks(
         return [], [], []
 
     clean_fm = [t for t in (fm_tracks or []) if isinstance(t, dict)]
-    def_spec = resolve_style_spec(default_style, track_styles, category_color, default_style=default_style)
+    def_spec = resolve_style_spec(default_style, track_styles, category_colour, default_style=default_style)
     default_is_standard_chevrons = (
         def_spec["pattern"] == "chevrons"
-        and def_spec["color"] == category_color
+        and def_spec["colour"] == category_colour
         and def_spec["overview"] is True
     )
 
@@ -356,7 +360,7 @@ def build_styled_tracks(
     seen_legend = set()
 
     def register_legend(spec: Dict) -> None:
-        lkey = (spec["style"], spec["color"], spec["pattern"])
+        lkey = (spec["style"], spec["colour"], spec["pattern"])
         if lkey not in seen_legend:
             seen_legend.add(lkey)
             legend_order.append(
@@ -364,7 +368,7 @@ def build_styled_tracks(
                     "style": spec["style"],
                     "label": spec["label"],
                     "pattern": spec["pattern"],
-                    "color": spec["color"],
+                    "colour": spec["colour"],
                 }
             )
 
@@ -387,7 +391,7 @@ def build_styled_tracks(
                 sp = resolve_style_spec(
                     raw_st or default_style,
                     track_styles,
-                    category_color,
+                    category_colour,
                     overrides=entry,
                     default_style=default_style,
                 )
@@ -400,12 +404,13 @@ def build_styled_tracks(
             base_spec = resolve_style_spec(
                 raw_st or default_style,
                 track_styles,
-                category_color,
+                category_colour,
                 overrides=file_override,
                 default_style=default_style,
             )
             base_is_custom = (
                 base_spec["style"] != default_style
+                or file_override.get("colour") is not None
                 or file_override.get("color") is not None
                 or file_override.get("pattern") is not None
                 or file_override.get("overview") is not None
@@ -415,7 +420,7 @@ def build_styled_tracks(
             base_spec = resolve_style_spec(
                 fn_styles or default_style,
                 track_styles,
-                category_color,
+                category_colour,
                 default_style=default_style,
             )
             base_is_custom = bool(fn_styles)
@@ -438,7 +443,7 @@ def build_styled_tracks(
                 is_plain_default = (
                     sp["style"] == default_style
                     and sp["pattern"] == "chevrons"
-                    and sp["color"] == category_color
+                    and sp["colour"] == category_colour
                     and sp["overview"] is True
                     and not base_is_custom
                 )
@@ -450,7 +455,7 @@ def build_styled_tracks(
                         sp["style"],
                         sp["label"],
                         sp["pattern"],
-                        sp["color"],
+                        sp["colour"],
                         sp["opacity"],
                         sp["weight"],
                         sp["dash_array"],

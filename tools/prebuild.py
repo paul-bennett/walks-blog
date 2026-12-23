@@ -268,39 +268,41 @@ def main():
         return ps, name
 
     # Load taxonomy_tree.yaml to discover which categories are chained linear walks (`chained: true`),
-    # completed walks (`completed: true`), and map track colours (`color` / `color_priority`).
+    # completed walks (`completed: true`), and map track colours (`colour` / `colour_priority`, also accepting US `color` / `color_priority`).
     tree_cfg_path = root / "data" / "taxonomy_tree.yaml"
     tree_cfg = yaml.safe_load(tree_cfg_path.read_text(encoding="utf-8")) if tree_cfg_path.exists() else {}
     chained_slugs = set()
     completed_slugs = set()
     known_category_slugs = set()
-    cat_colors: Dict[str, Tuple[str, int, str]] = {}  # slug -> (color, priority, label)
+    cat_colours: Dict[str, Tuple[str, int, str]] = {}  # slug -> (colour, priority, label)
 
     def _collect_walk_flags(
         nodes,
         inherited_chained: bool = False,
         inherited_completed: bool = False,
-        inherited_color: Optional[str] = None,
+        inherited_colour: Optional[str] = None,
         inherited_priority: int = 0,
-        inherited_color_label: Optional[str] = None,
+        inherited_colour_label: Optional[str] = None,
     ):
         for n in nodes or []:
             val_chained = n["chained"] if "chained" in n else inherited_chained
             val_completed = n["completed"] if "completed" in n else inherited_completed
-            if n.get("color"):
-                val_color = str(n["color"]).strip()
-                val_color_label = str(n["name"]).strip()
+            node_col = n.get("colour") or n.get("color")
+            if node_col:
+                val_colour = str(node_col).strip()
+                val_colour_label = str(n["name"]).strip()
             else:
-                val_color = inherited_color
-                val_color_label = inherited_color_label
-            val_priority = int(n["color_priority"]) if "color_priority" in n and n["color_priority"] is not None else inherited_priority
+                val_colour = inherited_colour
+                val_colour_label = inherited_colour_label
+            raw_prio = n.get("colour_priority") if n.get("colour_priority") is not None else n.get("color_priority")
+            val_priority = int(raw_prio) if raw_prio is not None else inherited_priority
             slug = slugify(n["name"])
             known_category_slugs.add(slug)
-            if val_color:
-                cat_colors[slug] = (val_color, val_priority, val_color_label or str(n["name"]).strip())
+            if val_colour:
+                cat_colours[slug] = (val_colour, val_priority, val_colour_label or str(n["name"]).strip())
             children = n.get("children") or []
             if children:
-                _collect_walk_flags(children, val_chained, val_completed, val_color, val_priority, val_color_label)
+                _collect_walk_flags(children, val_chained, val_completed, val_colour, val_priority, val_colour_label)
             else:
                 if val_chained:
                     chained_slugs.add(slug)
@@ -325,22 +327,29 @@ def main():
     walks_tree_slugs.add("walks")
 
     def resolve_track_color(fm: Dict, post_cats: List[str]) -> Tuple[str, str]:
-        override = fm.get("map_color") or fm.get("track_color") or fm.get("color")
+        override = (
+            fm.get("map_colour")
+            or fm.get("track_colour")
+            or fm.get("colour")
+            or fm.get("map_color")
+            or fm.get("track_color")
+            or fm.get("color")
+        )
         if override and str(override).strip():
             return str(override).strip(), "Custom"
-        best_color = None
+        best_colour = None
         best_prio = None
         best_label = None
         for c in post_cats or []:
-            entry = cat_colors.get(slugify(c))
+            entry = cat_colours.get(slugify(c))
             if entry:
                 col, prio, lbl = entry
                 if best_prio is None or prio > best_prio:
-                    best_color = col
+                    best_colour = col
                     best_prio = prio
                     best_label = lbl
-        if best_color:
-            return best_color, best_label or "Other walks"
+        if best_colour:
+            return best_colour, best_label or "Other walks"
         return DEFAULT_TRACK_COLOR, "Other walks"
 
     theme_root = Path(__file__).resolve().parent.parent
@@ -435,7 +444,7 @@ def main():
                 if not st.get("overview", True) or not st.get("coords"):
                     continue
                 st_props = dict(base_props)
-                st_props["color"] = st["color"]
+                st_props["color"] = st.get("colour") or st.get("color") or base_props.get("color")
                 st_props["style"] = st["style"]
                 st_props["pattern"] = st["pattern"]
                 st_props["opacity"] = st["opacity"]
@@ -822,7 +831,7 @@ def main():
                         parsed_files=parsed_files,
                         fm_tracks=fm_tracks,
                         track_styles=track_styles,
-                        category_color=track_color,
+                        category_colour=track_color,
                         exclusion_zones=exclusion_zones,
                         default_track_policy=default_track_policy,
                         default_style=default_track_style,

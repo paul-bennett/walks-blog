@@ -1419,7 +1419,7 @@
       } else if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.styled_tracks)) {
         gj.properties.styled_tracks.forEach(function (st) {
           if (!st || st.pattern !== "cycle" || !Array.isArray(st.coords)) return;
-          const col = st.color || gj.properties.color || DEFAULT_TRACK_COLOR;
+          const col = st.colour || st.color || gj.properties.colour || gj.properties.color || DEFAULT_TRACK_COLOR;
           st.coords.forEach(function (part) { pushCoords(part, col, st); });
         });
       }
@@ -2379,7 +2379,7 @@
             const styledChevronItems = [];
             gj.properties.styled_tracks.forEach(function (st) {
               if (!st || !Array.isArray(st.coords) || !st.coords.length) return;
-              const col = st.color || gj.properties.color || DEFAULT_TRACK_COLOR;
+              const col = st.colour || st.color || gj.properties.colour || gj.properties.color || DEFAULT_TRACK_COLOR;
               const pat = st.pattern || "chevrons";
               const label = st.label || st.style || "Track";
               st.coords.forEach(function (part) {
@@ -2444,7 +2444,7 @@
             legendEl.className = "map-track-legend";
             legendEl.setAttribute("aria-label", "Map track styles");
             legendEl.innerHTML = gj.properties.track_legend.map(function (item) {
-              const col = escapeHtml(item.color || DEFAULT_TRACK_COLOR);
+              const col = escapeHtml(item.colour || item.color || DEFAULT_TRACK_COLOR);
               const pat = item.pattern || "chevrons";
               let swatch;
               if (pat === "cycle") {
