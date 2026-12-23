@@ -752,6 +752,14 @@ Bike in, walk, bike out.
     assert len(trip_feats) == 1
     assert trip_feats[0]["properties"].get("style") is None
 
+    # Configurable top-level `default:` key (resolving via alias `bike` -> `cycle`)
+    from walks_lib.track_styles import load_track_styles_config
+    (site / "data" / "track_styles.yaml").write_text("default: bike\nstyles: {}\n", encoding="utf-8")
+    styles2, def_key = load_track_styles_config(site, theme_root)
+    assert def_key == "cycle"
+    assert detect_styles_from_filename("plain-ride-cycle.gpx", styles2, default_style=def_key) == []
+    assert detect_styles_from_filename("plain-ride-walk.gpx", styles2, default_style=def_key) == ["walk"]
+
 
 
 

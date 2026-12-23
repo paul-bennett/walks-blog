@@ -23,9 +23,10 @@ _PATTERN_PRIORITY = {
 _TOKEN_SPLIT_RE = re.compile(r"[-_\s.+]+")
 
 
-def load_track_styles(root: Path, theme_root: Path) -> Dict[str, Dict]:
-    """Load track styles by merging built-in defaults, theme data/track_styles.yaml, and site data/track_styles.yaml."""
+def load_track_styles_config(root: Path, theme_root: Path) -> Tuple[Dict[str, Dict], str]:
+    """Load track styles and default style key by merging built-in defaults, theme, and site data/track_styles.yaml."""
     styles: Dict[str, Dict] = copy.deepcopy(DEFAULT_TRACK_STYLES)
+    configured_default: Optional[str] = None
     for cfg_path in (theme_root / "data" / "track_styles.yaml", root / "data" / "track_styles.yaml"):
         if not cfg_path.is_file():
             continue
@@ -33,6 +34,8 @@ def load_track_styles(root: Path, theme_root: Path) -> Dict[str, Dict]:
             raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         except Exception:
             continue
+        if isinstance(raw, dict) and raw.get("default") is not None and str(raw["default"]).strip():
+            configured_default = str(raw["default"]).strip().lower()
         raw_styles = raw.get("styles") if isinstance(raw, dict) else None
         if not isinstance(raw_styles, dict):
             continue
@@ -72,6 +75,20 @@ def load_track_styles(root: Path, theme_root: Path) -> Dict[str, Dict]:
             if not base.get("label"):
                 base["label"] = k.replace("-", " ").replace("_", " ").title()
             styles[k] = base
+
+    alias_map = build_alias_map(styles)
+    if configured_default and configured_default in alias_map:
+        default_key = alias_map[configured_default]
+    elif "walk" in styles:
+        default_key = "walk"
+    else:
+        default_key = next(iter(styles.keys()))
+    return styles, default_key
+
+
+def load_track_styles(root: Path, theme_root: Path) -> Dict[str, Dict]:
+    """Load merged track styles dict (convenience wrapper around load_track_styles_config)."""
+    styles, _ = load_track_styles_config(root, theme_root)
     return styles
 
 
@@ -137,15 +154,20 @@ def parse_style_list(raw_style: Union[str, List, None], track_styles: Dict[str, 
     return out
 
 
-def detect_styles_from_filename(filename: str, track_styles: Dict[str, Dict]) -> List[str]:
+def detect_styles_from_filename(
+    filename: str,
+    track_styles: Dict[str, Dict],
+    default_style: str = "walk",
+) -> List[str]:
     """Scan all tokens in a filename stem for style names or aliases (e.g. `my-file-approach-bike.gpx`)."""
     stem = Path(filename).stem.lower()
     alias_map = build_alias_map(track_styles)
+    def_key = alias_map.get(str(default_style or "walk").strip().lower(), "walk")
     tokens = [t for t in _TOKEN_SPLIT_RE.split(stem) if t]
     matched: List[str] = []
     for tok in tokens:
         canon = alias_map.get(tok)
-        if canon and canon != "walk" and canon not in matched:
+        if canon and canon != def_key and canon not in matched:
             matched.append(canon)
     return matched
 
@@ -155,19 +177,21 @@ def resolve_style_spec(
     track_styles: Dict[str, Dict],
     category_color: str,
     overrides: Optional[Dict] = None,
+    default_style: str = "walk",
 ) -> Dict:
     """Compose one or more style keys (sum of styles) with optional per-track overrides."""
-    keys = parse_style_list(style_keys, track_styles) if style_keys else ["walk"]
+    def_key = str(default_style or "walk").strip().lower()
+    keys = parse_style_list(style_keys, track_styles) if style_keys else [def_key]
     if not keys:
-        keys = ["walk"]
+        keys = [def_key]
 
-    walk_default = track_styles.get("walk") or DEFAULT_TRACK_STYLES["walk"]
-    specs = [copy.deepcopy(track_styles.get(k) or walk_default) for k in keys]
+    base_default = track_styles.get(def_key) or track_styles.get("walk") or DEFAULT_TRACK_STYLES["walk"]
+    specs = [copy.deepcopy(track_styles.get(k) or base_default) for k in keys]
 
     # Compose pattern: highest-specificity pattern wins (cycle/ferry > dashed/solid > chevrons), later breaks ties
-    chosen_pattern = str(walk_default.get("pattern") or "chevrons").lower()
+    chosen_pattern = str(base_default.get("pattern") or "chevrons").lower()
     chosen_pat_rank = _PATTERN_PRIORITY.get(chosen_pattern, 1)
-    chosen_pat_spec = walk_default
+    chosen_pat_spec = base_default
     for sp in specs:
         pat = str(sp.get("pattern") or "chevrons").lower()
         rank = _PATTERN_PRIORITY.get(pat, 1)
@@ -185,7 +209,7 @@ def resolve_style_spec(
 
     # Compose opacity: most muted (lowest) opacity wins when combining styles (e.g. approach + cycle -> 0.65)
     opacities = [float(sp["opacity"]) for sp in specs if sp.get("opacity") is not None]
-    opacity = min(opacities) if opacities else float(walk_default.get("opacity", 0.92))
+    opacity = min(opacities) if opacities else float(base_default.get("opacity", 0.92))
 
     # Compose weight: prefer weight of the winning pattern style
     weight = float(chosen_pat_spec.get("weight") if chosen_pat_spec.get("weight") is not None else 3.5)
@@ -200,7 +224,7 @@ def resolve_style_spec(
     # Compose overview: excluded if ANY component style has overview: false
     overview = all(bool(sp.get("overview", True)) for sp in specs)
 
-    # Compose label: join unique labels in canonical order (with approach/return first for readability)
+    # Compose label: join unique labels
     label_parts: List[str] = []
     for k, sp in zip(keys, specs):
         lbl = str(sp.get("label") or k.title()).strip()
@@ -306,15 +330,22 @@ def build_styled_tracks(
     category_color: str,
     exclusion_zones: List[Dict],
     default_track_policy: str,
+    default_style: str = "walk",
 ) -> Tuple[List[List[List[float]]], List[Dict], List[Dict]]:
     """Classify per-file/per-range track segments by style (combining multiple matched styles)."""
     if not parsed_files:
         return [], [], []
 
     clean_fm = [t for t in (fm_tracks or []) if isinstance(t, dict)]
+    def_spec = resolve_style_spec(default_style, track_styles, category_color, default_style=default_style)
+    default_is_standard_chevrons = (
+        def_spec["pattern"] == "chevrons"
+        and def_spec["color"] == category_color
+        and def_spec["overview"] is True
+    )
 
-    any_non_default = bool(clean_fm) or any(
-        bool(detect_styles_from_filename(fname, track_styles)) for fname, _ in parsed_files
+    any_non_default = (not default_is_standard_chevrons) or bool(clean_fm) or any(
+        bool(detect_styles_from_filename(fname, track_styles, default_style=default_style)) for fname, _ in parsed_files
     )
     if not any_non_default:
         return [], [], []
@@ -353,23 +384,40 @@ def build_styled_tracks(
                     ek = float(entry.get("end_km") if entry.get("end_km") is not None else 1e9)
                 except (TypeError, ValueError):
                     continue
-                sp = resolve_style_spec(raw_st or "walk", track_styles, category_color, overrides=entry)
+                sp = resolve_style_spec(
+                    raw_st or default_style,
+                    track_styles,
+                    category_color,
+                    overrides=entry,
+                    default_style=default_style,
+                )
                 range_specs.append((sk, ek, sp))
             else:
                 file_override = entry
 
         if file_override is not None:
             raw_st = file_override.get("styles") if file_override.get("styles") is not None else file_override.get("style")
-            base_spec = resolve_style_spec(raw_st or "walk", track_styles, category_color, overrides=file_override)
+            base_spec = resolve_style_spec(
+                raw_st or default_style,
+                track_styles,
+                category_color,
+                overrides=file_override,
+                default_style=default_style,
+            )
             base_is_custom = (
-                base_spec["style"] != "walk"
+                base_spec["style"] != default_style
                 or file_override.get("color") is not None
                 or file_override.get("pattern") is not None
                 or file_override.get("overview") is not None
             )
         else:
-            fn_styles = detect_styles_from_filename(fname, track_styles)
-            base_spec = resolve_style_spec(fn_styles or "walk", track_styles, category_color)
+            fn_styles = detect_styles_from_filename(fname, track_styles, default_style=default_style)
+            base_spec = resolve_style_spec(
+                fn_styles or default_style,
+                track_styles,
+                category_color,
+                default_style=default_style,
+            )
             base_is_custom = bool(fn_styles)
 
         for seg_pts in raw_segs:
@@ -387,15 +435,15 @@ def build_styled_tracks(
                 coords = _simplify_seg_coords(piece_pts)
                 if len(coords) < 2:
                     continue
-                is_plain_walk = (
-                    sp["style"] == "walk"
+                is_plain_default = (
+                    sp["style"] == default_style
                     and sp["pattern"] == "chevrons"
                     and sp["color"] == category_color
                     and sp["overview"] is True
                     and not base_is_custom
                 )
                 register_legend(sp)
-                if is_plain_walk:
+                if is_plain_default:
                     walk_segs.append(coords)
                 else:
                     gkey = (
@@ -415,4 +463,6 @@ def build_styled_tracks(
     styled_tracks = list(grouped.values())
     if not styled_tracks:
         return [], [], []
-    return walk_segs, styled_tracks, legend_order
+    # Only show legend when there are 2+ styles or a non-default style is present
+    show_legend = len(legend_order) > 1 or any(item["style"] != default_style for item in legend_order)
+    return walk_segs, styled_tracks, (legend_order if show_legend else [])

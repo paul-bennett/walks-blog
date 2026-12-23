@@ -103,7 +103,7 @@ from walks_lib.hills import (
 )
 from walks_lib.lint import print_lint_summary, run_staging_maintenance
 from walks_lib.nearby import build_nearby_posts
-from walks_lib.track_styles import build_styled_tracks, load_track_styles
+from walks_lib.track_styles import build_styled_tracks, load_track_styles_config
 from walks_lib.tracks import (
     _extract_ferries_from_segments,
     _ferry_coords_distance_m,
@@ -413,7 +413,7 @@ def main():
 
     # Load track cache (non-public metadata stored in data/generated/track_cache.json;
     # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
-    track_styles = load_track_styles(root, theme_root)
+    track_styles, default_track_style = load_track_styles_config(root, theme_root)
 
     def _append_overview_features(
         dest: List[Dict],
@@ -825,6 +825,7 @@ def main():
                         category_color=track_color,
                         exclusion_zones=exclusion_zones,
                         default_track_policy=default_track_policy,
+                        default_style=default_track_style,
                     )
                     new_track_cache[route_key] = {
                         "track_files": tf_names,

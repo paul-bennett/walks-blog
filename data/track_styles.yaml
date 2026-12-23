@@ -15,6 +15,7 @@
 #   dash_array: SVG dash pattern when pattern is "dashed" (e.g. "6, 6")
 #   overview:   true/false — whether tracks in this style appear on overview maps
 #               (site map, walk landing pages, and category pages)
+default: walk
 styles:
   walk:
     label: "Walk"
