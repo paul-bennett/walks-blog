@@ -103,6 +103,7 @@ from walks_lib.hills import (
 )
 from walks_lib.lint import print_lint_summary, run_staging_maintenance
 from walks_lib.nearby import build_nearby_posts
+from walks_lib.track_styles import build_styled_tracks, load_track_styles
 from walks_lib.tracks import (
     _extract_ferries_from_segments,
     _ferry_coords_distance_m,
@@ -412,8 +413,55 @@ def main():
 
     # Load track cache (non-public metadata stored in data/generated/track_cache.json;
     # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
+    track_styles = load_track_styles(root, theme_root)
+
+    def _append_overview_features(
+        dest: List[Dict],
+        base_props: Dict,
+        coord_segments: Optional[List],
+        walk_coord_segments: Optional[List],
+        styled_tracks: Optional[List[Dict]],
+    ) -> None:
+        if styled_tracks:
+            if walk_coord_segments:
+                dest.append(
+                    {
+                        "type": "Feature",
+                        "properties": dict(base_props),
+                        "geometry": track_geometry(walk_coord_segments),
+                    }
+                )
+            for st in styled_tracks:
+                if not st.get("overview", True) or not st.get("coords"):
+                    continue
+                st_props = dict(base_props)
+                st_props["color"] = st["color"]
+                st_props["style"] = st["style"]
+                st_props["pattern"] = st["pattern"]
+                st_props["opacity"] = st["opacity"]
+                st_props["weight"] = st["weight"]
+                if st.get("dash_array"):
+                    st_props["dash_array"] = st["dash_array"]
+                if st["pattern"] == "ferry":
+                    st_props["kind"] = "ferry"
+                dest.append(
+                    {
+                        "type": "Feature",
+                        "properties": st_props,
+                        "geometry": track_geometry(st["coords"]),
+                    }
+                )
+        elif coord_segments:
+            dest.append(
+                {
+                    "type": "Feature",
+                    "properties": dict(base_props),
+                    "geometry": track_geometry(coord_segments),
+                }
+            )
+
     global_track_input_mtime = 0.0
-    for dep in (dobih_csv, exclusions_path):
+    for dep in (dobih_csv, exclusions_path, root / "data" / "track_styles.yaml", theme_root / "data" / "track_styles.yaml"):
         if dep.exists():
             global_track_input_mtime = max(global_track_input_mtime, dep.stat().st_mtime)
     track_cache_path = gen_data / "track_cache.json"
@@ -543,6 +591,10 @@ def main():
         raw_hills = fm.get("hills")
         hills = []
         post_near_misses: List[Dict] = []
+        post_walk_segs: List[List[List[float]]] = []
+        post_styled_tracks: List[Dict] = []
+        post_track_legend: List[Dict] = []
+        fm_tracks = fm.get("tracks") if isinstance(fm.get("tracks"), list) else []
         if isinstance(raw_hills, list):
             for _h in raw_hills:
                 if not isinstance(_h, bool):
@@ -558,7 +610,11 @@ def main():
             route_json_path = gen_static / "routes" / f"{route_key}.json"
             clean_gpx_path = gen_static / "routes" / f"{route_key}.gpx"
             ferries_sig = hashlib.sha1(
-                json.dumps({"fm": ferry_specs, "files": [f.name for f in ferry_files]}, sort_keys=True, default=str).encode("utf-8")
+                json.dumps(
+                    {"fm": ferry_specs, "files": [f.name for f in ferry_files], "tracks": fm_tracks},
+                    sort_keys=True,
+                    default=str,
+                ).encode("utf-8")
             ).hexdigest()[:12]
             max_input_mtime = max(
                 [global_track_input_mtime]
@@ -605,8 +661,12 @@ def main():
                                     c_segs = gcoords
                                 else:
                                     c_segs = []
-                                if c_segs:
+                                cached_styled = list(cached_meta.get("styled_tracks") or [])
+                                if c_segs or cached_styled:
                                     cprops = cached_rj.get("properties") or {}
+                                    all_c_segs = list(c_segs)
+                                    for st in cached_styled:
+                                        all_c_segs.extend(st.get("coords") or [])
                                     gpx_data = {
                                         "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
                                         "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
@@ -615,12 +675,15 @@ def main():
                                         "elapsed_min": int(cached_meta.get("raw_elapsed_min") or 0),
                                     }
                                     pub_gpx_data = {
-                                        "coords": c_segs[0] if len(c_segs) == 1 else [c for cs in c_segs for c in cs],
-                                        "coord_segments": c_segs,
+                                        "coords": all_c_segs[0] if len(all_c_segs) == 1 else [c for cs in all_c_segs for c in cs],
+                                        "coord_segments": all_c_segs,
                                         "elevation": cprops.get("elevation") or [],
                                         "elevation_segments": cprops.get("elevation_segments"),
                                         "elevation_gaps": cprops.get("elevation_gaps") or [],
                                     }
+                                    post_styled_tracks = cached_styled
+                                    post_walk_segs = list(c_segs) if cached_styled else []
+                                    post_track_legend = list(cached_meta.get("track_legend") or [])
                                     used_cache = True
                             except Exception:
                                 used_cache = False
@@ -679,12 +742,12 @@ def main():
                     post_subtitle = str(fm.get("subtitle") or "").strip()
                     if post_subtitle:
                         route_props["subtitle"] = post_subtitle
-                    all_route_features.append(
-                        {
-                            "type": "Feature",
-                            "properties": route_props,
-                            "geometry": track_geometry(pub_gpx_data["coord_segments"]),
-                        }
+                    _append_overview_features(
+                        all_route_features,
+                        route_props,
+                        pub_gpx_data["coord_segments"],
+                        post_walk_segs,
+                        post_styled_tracks,
                     )
             else:
                 routes_rebuilt += 1
@@ -755,6 +818,14 @@ def main():
                         pub_gpx_data = _summarize_track_segments(pub_segments)
 
                 if not strip_loc:
+                    post_walk_segs, post_styled_tracks, post_track_legend = build_styled_tracks(
+                        parsed_files=parsed_files,
+                        fm_tracks=fm_tracks,
+                        track_styles=track_styles,
+                        category_color=track_color,
+                        exclusion_zones=exclusion_zones,
+                        default_track_policy=default_track_policy,
+                    )
                     new_track_cache[route_key] = {
                         "track_files": tf_names,
                         "ferries_sig": ferries_sig,
@@ -770,6 +841,8 @@ def main():
                         "track_gaps": track_gaps,
                         "ferries": post_ferries,
                         "elevation_gap_labels": elev_gap_labels,
+                        "styled_tracks": post_styled_tracks,
+                        "track_legend": post_track_legend,
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
                     }
 
@@ -787,12 +860,12 @@ def main():
                     post_subtitle = str(fm.get("subtitle") or "").strip()
                     if post_subtitle:
                         route_props["subtitle"] = post_subtitle
-                    all_route_features.append(
-                        {
-                            "type": "Feature",
-                            "properties": route_props,
-                            "geometry": track_geometry(pub_gpx_data["coord_segments"]),
-                        }
+                    _append_overview_features(
+                        all_route_features,
+                        route_props,
+                        pub_gpx_data["coord_segments"],
+                        post_walk_segs,
+                        post_styled_tracks,
                     )
             if d_mi == 0 and gpx_data["distance_km"] > 0:
                 d_km = gpx_data["distance_km"]
@@ -1127,6 +1200,9 @@ def main():
                 "fm_lon": _safe_float(fm.get("lon"), None) if fm.get("lon") is not None else None,
                 "coords": pub_gpx_data["coords"] if (not strip_loc and pub_gpx_data) else None,
                 "coord_segments": pub_gpx_data["coord_segments"] if (not strip_loc and pub_gpx_data) else None,
+                "walk_coord_segments": post_walk_segs if not strip_loc else [],
+                "styled_tracks": post_styled_tracks if not strip_loc else [],
+                "track_legend": post_track_legend if not strip_loc else [],
                 "photos": photo_markers,
             }
         )
@@ -1377,10 +1453,18 @@ def main():
                 props["hills"] = hill_markers
             if has_near_miss_hills:
                 props["near_miss_hills"] = near_miss_markers
+            if p.get("styled_tracks"):
+                props["styled_tracks"] = p["styled_tracks"]
+                if p.get("track_legend"):
+                    props["track_legend"] = p["track_legend"]
+                geom_segs = p.get("walk_coord_segments") or []
+                route_geom = track_geometry(geom_segs) if geom_segs else None
+            else:
+                route_geom = track_geometry(p["coord_segments"]) if has_track else None
             route_json = {
                 "type": "Feature",
                 "properties": props,
-                "geometry": track_geometry(p["coord_segments"]) if has_track else None,
+                "geometry": route_geom,
             }
             active_route_files.add(f"{rkey}.json")
             if p["clean_gpx_name"]:
@@ -1555,16 +1639,16 @@ def main():
             if stage_slug:
                 stage_row["slug"] = stage_slug
             stage_rows.append(stage_row)
-            if s["coord_segments"]:
+            if s["coord_segments"] or s.get("styled_tracks"):
                 wf_props = {"title": s["title"], "url": s["url"], "stage": idx, "color": s["track_color"]}
                 if s.get("subtitle"):
                     wf_props["subtitle"] = str(s["subtitle"]).strip()
-                walk_features.append(
-                    {
-                        "type": "Feature",
-                        "properties": wf_props,
-                        "geometry": track_geometry(s["coord_segments"]),
-                    }
+                _append_overview_features(
+                    walk_features,
+                    wf_props,
+                    s["coord_segments"],
+                    s.get("walk_coord_segments"),
+                    s.get("styled_tracks"),
                 )
             for fc in s.get("ferries") or []:
                 fprops = {"kind": "ferry", "title": fc["name"], "url": s["url"], "stage": idx, "color": s["track_color"]}
@@ -1727,7 +1811,7 @@ def main():
                     for p in all_p:
                         if p["unpublished"] or p["strip_location"]:
                             continue
-                        if p.get("coord_segments"):
+                        if p.get("coord_segments") or p.get("styled_tracks"):
                             cf_props = {
                                 "title": p["title"],
                                 "url": p["url"],
@@ -1737,12 +1821,12 @@ def main():
                             }
                             if p.get("subtitle"):
                                 cf_props["subtitle"] = p["subtitle"]
-                            cat_features.append(
-                                {
-                                    "type": "Feature",
-                                    "properties": cf_props,
-                                    "geometry": track_geometry(p["coord_segments"]),
-                                }
+                            _append_overview_features(
+                                cat_features,
+                                cf_props,
+                                p.get("coord_segments"),
+                                p.get("walk_coord_segments"),
+                                p.get("styled_tracks"),
                             )
                         for fc in p.get("ferries") or []:
                             fprops = {

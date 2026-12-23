@@ -11,7 +11,64 @@ KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
 
 # Track cache schema version (bump whenever cached route/hill results change)
-ROUTE_CACHE_VERSION = 7
+ROUTE_CACHE_VERSION = 8
+
+DEFAULT_TRACK_STYLES = {
+    "walk": {
+        "label": "Walk",
+        "pattern": "chevrons",
+        "color": "category",
+        "opacity": 0.92,
+        "weight": 4.0,
+        "dash_array": "",
+        "overview": True,
+    },
+    "cycle": {
+        "label": "Cycling",
+        "pattern": "cycle",
+        "color": "category",
+        "opacity": 0.95,
+        "weight": 3.5,
+        "dash_array": "",
+        "overview": True,
+    },
+    "ferry": {
+        "label": "Ferry",
+        "pattern": "ferry",
+        "color": "category",
+        "opacity": 0.9,
+        "weight": 2.5,
+        "dash_array": "",
+        "overview": True,
+    },
+    "approach": {
+        "label": "Approach",
+        "pattern": "dashed",
+        "color": "#8a8680",
+        "opacity": 0.65,
+        "weight": 3.0,
+        "dash_array": "6, 6",
+        "overview": False,
+    },
+    "return": {
+        "label": "Return",
+        "pattern": "dashed",
+        "color": "#8a8680",
+        "opacity": 0.65,
+        "weight": 3.0,
+        "dash_array": "6, 6",
+        "overview": False,
+    },
+    "alt": {
+        "label": "Alternative leg",
+        "pattern": "chevrons",
+        "color": "#0d9488",
+        "opacity": 0.9,
+        "weight": 3.5,
+        "dash_array": "",
+        "overview": True,
+    },
+}
 
 # Track simplification, segmentation & elevation profiles
 SIMPLIFY_DP_EPS_DEG = 0.00015                  # Douglas-Peucker tolerance in degrees (~15 m)

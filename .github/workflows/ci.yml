@@ -32,6 +32,7 @@ jobs:
           node --check assets/js/walk-map.js
           node --check assets/js/gallery.js
           node --check assets/js/maintenance.js
+          node --check assets/js/search.js
 
       - name: Run unit and integration tests (Layers 1 & 2)
         run: pytest -v -m "not browser"

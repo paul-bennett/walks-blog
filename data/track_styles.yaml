@@ -1,0 +1,57 @@
+# Track display styles for GPX/FIT files on maps.
+# Copy this file to your site's `data/track_styles.yaml` to customise or add styles.
+#
+# Fields per style:
+#   label:      Human-readable name shown in the map legend
+#   pattern:    chevrons | cycle | ferry | dashed | solid
+#   color:      "category" (inherit walk's category colour), "muted", or any CSS hex colour (e.g. "#8a8680")
+#   opacity:    0.0–1.0 (default 0.92)
+#   weight:     Stroke width in px (default 3.5)
+#   dash_array: SVG dash pattern when pattern is "dashed" (e.g. "6, 6")
+#   overview:   true/false — whether tracks in this style appear on overview maps
+#               (site map, walk landing pages, and category pages)
+styles:
+  walk:
+    label: "Walk"
+    pattern: chevrons
+    color: category
+    opacity: 0.92
+    weight: 4
+    overview: true
+  cycle:
+    label: "Cycling"
+    pattern: cycle
+    color: category
+    opacity: 0.95
+    weight: 3.5
+    overview: true
+  ferry:
+    label: "Ferry"
+    pattern: ferry
+    color: category
+    opacity: 0.9
+    weight: 2.5
+    overview: true
+  approach:
+    label: "Approach"
+    pattern: dashed
+    color: "#8a8680"
+    opacity: 0.65
+    weight: 3
+    dash_array: "6, 6"
+    overview: false
+  return:
+    label: "Return"
+    pattern: dashed
+    color: "#8a8680"
+    opacity: 0.65
+    weight: 3
+    dash_array: "6, 6"
+    overview: false
+  alt:
+    label: "Alternative leg"
+    pattern: chevrons
+    color: "#0d9488"
+    opacity: 0.9
+    weight: 3.5
+    overview: true

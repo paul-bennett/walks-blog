@@ -866,12 +866,12 @@ def run_staging_maintenance(
             # walks-blog keys
             "author", "subtitle", "start", "end", "distance_mi", "distance_km",
             "ascent_m", "duration", "moving_duration", "elapsed_duration",
-            "walk_legs", "walks", "hills", "hills_reviewed", "ferries",
+            "walk_legs", "walks", "hills", "hills_reviewed", "ferries", "tracks",
             "lat", "lon", "color", "map_color", "track_color",
             "strip_location", "unpublished", "maintenance_ignore",
             "mt_id", "source", "approximate",
         } | extra_fm_keys
-        LIST_FM_KEYS = {"categories", "tags", "hills", "aliases", "ferries", "walk_legs", "walks", "series", "keywords"}
+        LIST_FM_KEYS = {"categories", "tags", "hills", "aliases", "ferries", "tracks", "walk_legs", "walks", "series", "keywords"}
         NUM_FM_KEYS = {"distance_mi", "distance_km", "ascent_m", "lat", "lon", "mt_id", "weight"}
         DUR_FM_KEYS = {"duration", "moving_duration", "elapsed_duration"}
         ALL_IGNORE_TOKENS = {"all", "*"} | {tok for al in MAINTENANCE_IGNORE_ALIASES.values() for tok in al}

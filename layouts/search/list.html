@@ -1,36 +1,14 @@
 {{ define "main" }}
   <div class="panel" data-pagefind-ignore>
     <h1 class="post-title">{{ .Title }}</h1>
-    <p style="color:var(--text-muted);font-size:0.9rem;margin-top:0;">
-      Search posts, hills, and places across the blog. Filter results by type, year, or category.
+    <p class="search-intro">
+      Search posts, hills, and places across the blog. Filter results by type, category, or year.
     </p>
-    <link rel="stylesheet" href="{{ "/pagefind/pagefind-ui.css" | relURL }}">
-    <div id="search" class="site-search-ui"></div>
+    <div id="search" class="site-search-ui" data-bundle-path="{{ "/pagefind/" | relURL }}" data-root="{{ partial "rel-root.html" . }}"></div>
     <p id="search-unavailable" style="display:none;color:var(--text-muted);font-size:0.9rem;">
       Search index not built yet. Run <code>python3 themes/walks-blog/tools/postbuild.py public</code> (with <code>pagefind[bin]</code> installed) to generate <code>/pagefind/</code>.
     </p>
-    <script src="{{ "/pagefind/pagefind-ui.js" | relURL }}" onload="window.__initPagefindSearch && window.__initPagefindSearch()" onerror="var el=document.getElementById('search-unavailable');if(el)el.style.display='block';"></script>
-    <script>
-    (function () {
-      window.__initPagefindSearch = function () {
-        if (typeof PagefindUI === "undefined") {
-          var el = document.getElementById("search-unavailable");
-          if (el) el.style.display = "block";
-          return;
-        }
-        var ui = new PagefindUI({
-          element: "#search",
-          showSubResults: true,
-          showImages: false,
-          resetStyles: false,
-          bundlePath: "{{ "/pagefind/" | relURL }}"
-        });
-        var params = new URLSearchParams(window.location.search);
-        var q = params.get("q");
-        if (q) ui.triggerSearch(q);
-      };
-      if (typeof PagefindUI !== "undefined") window.__initPagefindSearch();
-    })();
-    </script>
+    {{ $searchJs := resources.Get "js/search.js" | minify | fingerprint }}
+    <script src="{{ $searchJs.RelPermalink }}" defer></script>
   </div>
 {{ end }}

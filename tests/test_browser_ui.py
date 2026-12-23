@@ -461,3 +461,15 @@ def test_category_page_map_and_subcategories(browser, staging_server_url):
     finally:
         ctx.close()
 
+
+def test_custom_search_page_loads_cleanly(browser, staging_server_url):
+    """Issue #175: custom search page renders search input without JS errors."""
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/search/", wait_until="load")
+        assert page_errors == []
+        assert page.locator("#search-query").count() == 1
+    finally:
+        ctx.close()
+
+

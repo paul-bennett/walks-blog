@@ -1381,19 +1381,48 @@
       }
       if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
         gj.features.forEach(function (f) {
-          if (f && f.properties && f.properties.kind === "ferry") return;
-          const col = f && f.properties && f.properties.color ? f.properties.color : DEFAULT_TRACK_COLOR;
+          const fp = f && f.properties;
+          if (fp && (fp.kind === "ferry" || (fp.pattern && fp.pattern !== "chevrons"))) return;
+          const col = fp && fp.color ? fp.color : DEFAULT_TRACK_COLOR;
           pushGeom(f && f.geometry, col);
         });
       } else if (gj.type === "Feature") {
-        if (!(gj.properties && gj.properties.kind === "ferry")) {
-          const col = gj.properties && gj.properties.color ? gj.properties.color : DEFAULT_TRACK_COLOR;
+        const fp = gj.properties;
+        if (!(fp && (fp.kind === "ferry" || (fp.pattern && fp.pattern !== "chevrons")))) {
+          const col = fp && fp.color ? fp.color : DEFAULT_TRACK_COLOR;
           pushGeom(gj.geometry, col);
         }
       } else {
         pushGeom(gj, DEFAULT_TRACK_COLOR);
       }
       return tracks;
+    }
+
+    function extractGeoJsonCycles(gj) {
+      const cycles = [];
+      function pushCoords(coords, color, meta) {
+        if (!Array.isArray(coords) || coords.length < 2) return;
+        const latLngs = coords.map(function (c) { return L.latLng(c[1], c[0]); });
+        cycles.push({ latLngs, color: color || DEFAULT_TRACK_COLOR, bounds: L.latLngBounds(latLngs), meta: meta || {} });
+      }
+      if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
+        gj.features.forEach(function (f) {
+          const fp = f && f.properties;
+          if (!fp || fp.pattern !== "cycle" || !f.geometry) return;
+          const col = fp.color || DEFAULT_TRACK_COLOR;
+          if (f.geometry.type === "LineString") pushCoords(f.geometry.coordinates, col, fp);
+          else if (f.geometry.type === "MultiLineString") {
+            (f.geometry.coordinates || []).forEach(function (part) { pushCoords(part, col, fp); });
+          }
+        });
+      } else if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.styled_tracks)) {
+        gj.properties.styled_tracks.forEach(function (st) {
+          if (!st || st.pattern !== "cycle" || !Array.isArray(st.coords)) return;
+          const col = st.color || gj.properties.color || DEFAULT_TRACK_COLOR;
+          st.coords.forEach(function (part) { pushCoords(part, col, st); });
+        });
+      }
+      return cycles;
     }
 
     function extractGeoJsonFerries(gj) {
@@ -1927,6 +1956,255 @@
       },
     });
 
+    const CycleBikeLayer = L.Layer.extend({
+      initialize: function (cycles, options) {
+        this._cycles = cycles || [];
+        this._step = (options && options.step) || 24;
+        this._dashColorPaths = new Map();
+        this._bikeColorPaths = new Map();
+      },
+      setTracks: function (cycles) {
+        this._cycles = cycles || [];
+        this._reset();
+      },
+      onAdd: function (map) {
+        this._map = map;
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("class", "leaflet-zoom-hide map-cycle-layer");
+        svg.style.position = "absolute";
+        svg.style.pointerEvents = "none";
+
+        const dashedGroup = document.createElementNS(ns, "g");
+        dashedGroup.setAttribute("class", "map-cycle-dashed");
+        dashedGroup.style.transition = "opacity 180ms ease";
+
+        const dashHalo = document.createElementNS(ns, "path");
+        dashHalo.setAttribute("fill", "none");
+        dashHalo.setAttribute("stroke", "#ffffff");
+        dashHalo.setAttribute("stroke-width", "4.6");
+        dashHalo.setAttribute("stroke-opacity", "0.86");
+        dashHalo.setAttribute("stroke-linecap", "round");
+        dashHalo.setAttribute("stroke-dasharray", "6 4");
+
+        const dashColorGroup = document.createElementNS(ns, "g");
+        dashedGroup.appendChild(dashHalo);
+        dashedGroup.appendChild(dashColorGroup);
+
+        const bikeGroup = document.createElementNS(ns, "g");
+        bikeGroup.setAttribute("class", "map-cycle-bikes");
+        bikeGroup.style.transition = "opacity 180ms ease";
+
+        const halo = document.createElementNS(ns, "path");
+        halo.setAttribute("fill", "none");
+        halo.setAttribute("stroke", "#ffffff");
+        halo.setAttribute("stroke-width", "3.2");
+        halo.setAttribute("stroke-opacity", "0.9");
+        halo.setAttribute("stroke-linecap", "round");
+        halo.setAttribute("stroke-linejoin", "round");
+
+        const bikeColorGroup = document.createElementNS(ns, "g");
+        bikeGroup.appendChild(halo);
+        bikeGroup.appendChild(bikeColorGroup);
+
+        svg.appendChild(dashedGroup);
+        svg.appendChild(bikeGroup);
+        this._svg = svg;
+        this._dashedGroup = dashedGroup;
+        this._dashHalo = dashHalo;
+        this._dashColorGroup = dashColorGroup;
+        this._dashColorPaths = new Map();
+        this._bikeGroup = bikeGroup;
+        this._halo = halo;
+        this._bikeColorGroup = bikeColorGroup;
+        this._bikeColorPaths = new Map();
+
+        map.getPanes().overlayPane.appendChild(svg);
+        map.on("viewreset zoomend moveend", this._reset, this);
+        this._reset();
+      },
+      onRemove: function (map) {
+        map.off("viewreset zoomend moveend", this._reset, this);
+        if (this._svg && this._svg.parentNode) {
+          this._svg.parentNode.removeChild(this._svg);
+        }
+      },
+      _getDashPath: function (color) {
+        let p = this._dashColorPaths.get(color);
+        if (!p) {
+          p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          p.setAttribute("fill", "none");
+          p.setAttribute("stroke", color);
+          p.setAttribute("stroke-width", "2.8");
+          p.setAttribute("stroke-opacity", "0.95");
+          p.setAttribute("stroke-linecap", "round");
+          p.setAttribute("stroke-dasharray", "6 4");
+          this._dashColorGroup.appendChild(p);
+          this._dashColorPaths.set(color, p);
+        }
+        return p;
+      },
+      _getBikePath: function (color) {
+        let p = this._bikeColorPaths.get(color);
+        if (!p) {
+          p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          p.setAttribute("fill", "none");
+          p.setAttribute("stroke", color);
+          p.setAttribute("stroke-width", "1.55");
+          p.setAttribute("stroke-opacity", "0.98");
+          p.setAttribute("stroke-linecap", "round");
+          p.setAttribute("stroke-linejoin", "round");
+          this._bikeColorGroup.appendChild(p);
+          this._bikeColorPaths.set(color, p);
+        }
+        return p;
+      },
+      _reset: function () {
+        if (!this._map || !this._svg) return;
+        const map = this._map;
+        const blend = computeChevronBlend(map);
+        const pad = 48;
+        const size = map.getSize();
+        const topLeft = map.containerPointToLayerPoint([-pad, -pad]);
+        const w = size.x + pad * 2;
+        const h = size.y + pad * 2;
+
+        L.DomUtil.setPosition(this._svg, topLeft);
+        this._svg.setAttribute("width", String(w));
+        this._svg.setAttribute("height", String(h));
+        this._svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+        this._bikeGroup.style.opacity = blend <= 0.01 ? "0" : String(blend);
+        this._dashedGroup.style.opacity = blend >= 0.99 ? "0" : String(1 - blend);
+
+        const viewBounds = map.getBounds().pad(0.15);
+        const step = this._step;
+        const wantBikes = blend > 0.01;
+        const wantDash = blend < 0.99;
+        const allBikeParts = [];
+        const allDashParts = [];
+        const bikePartsByColor = new Map();
+        const dashPartsByColor = new Map();
+
+        // Draw an upright bicycle silhouette aligned along the track tangent (ux, uy)
+        function pushBike(cx, cy, ux, uy, colorBucket) {
+          if (cx < -20 || cx > w + 20 || cy < -20 || cy > h + 20) return;
+          // Keep the bicycle upright (never upside-down)
+          let tx = ux;
+          let ty = uy;
+          if (tx < 0) {
+            tx = -tx;
+            ty = -ty;
+          }
+          // Screen-up perpendicular (pointing towards negative y when tx > 0)
+          const nx = ty;
+          const ny = -tx;
+          function pt(lx, ly) {
+            const px = cx + tx * lx + nx * ly;
+            const py = cy + ty * lx + ny * ly;
+            return `${px.toFixed(1)},${py.toFixed(1)}`;
+          }
+          function wheel(lx, ly, r) {
+            const x1 = cx + tx * (lx - r) + nx * ly;
+            const y1 = cy + ty * (lx - r) + ny * ly;
+            const x2 = cx + tx * (lx + r) + nx * ly;
+            const y2 = cy + ty * (lx + r) + ny * ly;
+            return (
+              `M${x1.toFixed(1)},${y1.toFixed(1)}` +
+              `A${r},${r} 0 1,0 ${x2.toFixed(1)},${y2.toFixed(1)}` +
+              `A${r},${r} 0 1,0 ${x1.toFixed(1)},${y1.toFixed(1)}`
+            );
+          }
+          // Local coordinates: +lx forward along track, +ly upward
+          const r = 2.4;
+          const cmd =
+            wheel(-4.2, -1.6, r) +
+            wheel(4.2, -1.6, r) +
+            // Rear stay -> bottom bracket -> down tube -> head tube -> top tube -> seat tube
+            `M${pt(-4.2, -1.6)}L${pt(-0.4, -1.6)}L${pt(2.6, 1.8)}L${pt(-1.8, 1.8)}L${pt(-4.2, -1.6)}` +
+            `M${pt(-0.4, -1.6)}L${pt(-1.8, 1.8)}` +
+            // Front fork + handlebars
+            `M${pt(4.2, -1.6)}L${pt(2.4, 2.7)}L${pt(3.7, 2.9)}` +
+            // Seat post + saddle
+            `M${pt(-1.8, 1.8)}L${pt(-2.1, 2.8)}M${pt(-2.9, 2.8)}L${pt(-1.2, 2.8)}`;
+          allBikeParts.push(cmd);
+          colorBucket.push(cmd);
+        }
+
+        for (let ci = 0; ci < this._cycles.length; ci++) {
+          const cyc = this._cycles[ci];
+          const line = cyc.latLngs;
+          if (!line || line.length < 2) continue;
+          if (cyc.bounds && !viewBounds.intersects(cyc.bounds)) continue;
+          const col = cyc.color || DEFAULT_TRACK_COLOR;
+
+          const pts = line.map(function (ll) {
+            const lp = map.latLngToLayerPoint(ll);
+            return { x: lp.x - topLeft.x, y: lp.y - topLeft.y };
+          });
+          let totalLen = 0;
+          for (let i = 1; i < pts.length; i++) {
+            totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          }
+          if (totalLen < 2.5) continue;
+
+          if (wantDash) {
+            let segPath = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+            for (let i = 1; i < pts.length; i++) {
+              segPath += `L${pts[i].x.toFixed(1)},${pts[i].y.toFixed(1)}`;
+            }
+            allDashParts.push(segPath);
+            if (!dashPartsByColor.has(col)) dashPartsByColor.set(col, []);
+            dashPartsByColor.get(col).push(segPath);
+          }
+
+          if (!wantBikes) continue;
+          if (!bikePartsByColor.has(col)) bikePartsByColor.set(col, []);
+          const colBikes = bikePartsByColor.get(col);
+
+          if (totalLen < step) {
+            const p0 = pts[0];
+            const p1 = pts[pts.length - 1];
+            const dx = p1.x - p0.x;
+            const dy = p1.y - p0.y;
+            const len = Math.hypot(dx, dy) || 1;
+            pushBike((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, dx / len, dy / len, colBikes);
+            continue;
+          }
+
+          let carry = step * 0.5;
+          for (let i = 1; i < pts.length; i++) {
+            const px = pts[i - 1].x;
+            const py = pts[i - 1].y;
+            const dx = pts[i].x - px;
+            const dy = pts[i].y - py;
+            const segLen = Math.hypot(dx, dy);
+            if (segLen < 0.01) continue;
+            const ux = dx / segLen;
+            const uy = dy / segLen;
+            let dist = carry;
+            while (dist <= segLen) {
+              pushBike(px + ux * dist, py + uy * dist, ux, uy, colBikes);
+              dist += step;
+            }
+            carry = dist - segLen;
+          }
+        }
+
+        this._dashHalo.setAttribute("d", allDashParts.join(""));
+        this._dashColorPaths.forEach(function (p) { p.setAttribute("d", ""); });
+        dashPartsByColor.forEach((arr, col) => {
+          this._getDashPath(col).setAttribute("d", arr.join(""));
+        });
+
+        this._halo.setAttribute("d", allBikeParts.join(""));
+        this._bikeColorPaths.forEach(function (p) { p.setAttribute("d", ""); });
+        bikePartsByColor.forEach((arr, col) => {
+          this._getBikePath(col).setAttribute("d", arr.join(""));
+        });
+      },
+    });
+
     const expandIconSvg =
       '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
       '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
@@ -2019,14 +2297,27 @@
           const allBounds = L.latLngBounds([]);
 
           const featureStyle = function (feature) {
-            if (feature && feature.properties && feature.properties.kind === "ferry") {
-              return { color: FERRY_COLOR, weight: 14, opacity: 0 };
+            const fp = feature && feature.properties;
+            if (fp && (fp.kind === "ferry" || fp.pattern === "cycle")) {
+              return { color: fp.color || FERRY_COLOR, weight: 14, opacity: 0 };
             }
-            const col =
-              feature && feature.properties && feature.properties.color
-                ? feature.properties.color
-                : DEFAULT_TRACK_COLOR;
-            return { color: col, weight: 3, opacity: 0.88 };
+            const col = fp && fp.color ? fp.color : DEFAULT_TRACK_COLOR;
+            if (fp && fp.pattern === "dashed") {
+              return {
+                color: col,
+                weight: fp.weight || 3,
+                opacity: fp.opacity != null ? fp.opacity : 0.65,
+                dashArray: fp.dash_array || "6, 6",
+              };
+            }
+            if (fp && fp.pattern === "solid") {
+              return {
+                color: col,
+                weight: fp.weight || 3.5,
+                opacity: fp.opacity != null ? fp.opacity : 0.9,
+              };
+            }
+            return { color: col, weight: (fp && fp.weight) || 3, opacity: (fp && fp.opacity != null) ? fp.opacity : 0.88 };
           };
           const formatFerryPopup = function (p) {
             const label = p.title || p.name || "Ferry crossing";
@@ -2058,6 +2349,7 @@
           let routeLayer = null;
           let chevronLayer = null;
           let ferryLayer = null;
+          let cycleLayer = null;
           let gapConnectorLayer = null;
           if (gj.geometry || (gj.type === "FeatureCollection" && gj.features && gj.features.length)) {
             routeLayer = L.geoJSON(gj, {
@@ -2075,6 +2367,55 @@
           }
 
           const ferryItems = extractGeoJsonFerries(gj);
+          const cycleItems = extractGeoJsonCycles(gj);
+
+          // Render per-post styled_tracks (e.g. approach, return, cycle, ferry, alt)
+          if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.styled_tracks)) {
+            const styledChevronItems = [];
+            gj.properties.styled_tracks.forEach(function (st) {
+              if (!st || !Array.isArray(st.coords) || !st.coords.length) return;
+              const col = st.color || gj.properties.color || DEFAULT_TRACK_COLOR;
+              const pat = st.pattern || "chevrons";
+              const label = st.label || st.style || "Track";
+              st.coords.forEach(function (part) {
+                if (!Array.isArray(part) || part.length < 2) return;
+                const latLngs = part.map(function (c) { return L.latLng(c[1], c[0]); });
+                const b = L.latLngBounds(latLngs);
+                if (b.isValid()) allBounds.extend(b);
+                trackLines.push(latLngs);
+                if (pat === "cycle") {
+                  const hit = L.polyline(latLngs, { color: col, weight: 14, opacity: 0 }).addTo(map);
+                  hit.bindTooltip(escapeHtml(label), { sticky: true });
+                } else if (pat === "ferry") {
+                  ferryItems.push({ latLngs, color: col, bounds: b, meta: { name: label } });
+                  const hit = L.polyline(latLngs, { color: col, weight: 14, opacity: 0 }).addTo(map);
+                  hit.bindTooltip(`~ ${escapeHtml(label)}`, { sticky: true });
+                } else if (pat === "chevrons") {
+                  const basePl = L.polyline(latLngs, {
+                    color: col,
+                    weight: st.weight || 3.5,
+                    opacity: st.opacity != null ? st.opacity : 0.9,
+                  }).addTo(map);
+                  basePl.bindTooltip(escapeHtml(label), { sticky: true });
+                  styledChevronItems.push({ latLngs, color: col, bounds: b });
+                } else {
+                  const plOpts = {
+                    color: col,
+                    weight: st.weight || 3,
+                    opacity: st.opacity != null ? st.opacity : 0.65,
+                    className: `map-styled-track map-styled-track--${String(st.style || "custom").replace(/[^a-z0-9_-]/gi, "")}`,
+                  };
+                  if (pat === "dashed") plOpts.dashArray = st.dash_array || "6, 6";
+                  const pl = L.polyline(latLngs, plOpts).addTo(map);
+                  pl.bindTooltip(escapeHtml(label), { sticky: true });
+                }
+              });
+            });
+            if (styledChevronItems.length) {
+              new ChevronTrackLayer(styledChevronItems, { step: 9 }).addTo(map);
+            }
+          }
+
           if (ferryItems.length) {
             ferryLayer = new FerryTildeLayer(ferryItems, { step: 10 }).addTo(map);
             if (gj.type === "Feature") {
@@ -2085,6 +2426,35 @@
                 hit.bindTooltip(`~ ${escapeHtml((fr.meta && fr.meta.name) || "Ferry crossing")}`, { sticky: true });
                 if (fr.bounds && fr.bounds.isValid()) allBounds.extend(fr.bounds);
               });
+            }
+          }
+
+          if (cycleItems.length) {
+            cycleLayer = new CycleBikeLayer(cycleItems, { step: 24 }).addTo(map);
+          }
+
+          // Render a compact legend strip beneath the map when a post uses styled tracks
+          if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.track_legend) && gj.properties.track_legend.length) {
+            const legendEl = document.createElement("div");
+            legendEl.className = "map-track-legend";
+            legendEl.setAttribute("aria-label", "Map track styles");
+            legendEl.innerHTML = gj.properties.track_legend.map(function (item) {
+              const col = escapeHtml(item.color || DEFAULT_TRACK_COLOR);
+              const pat = item.pattern || "chevrons";
+              let swatch;
+              if (pat === "cycle") {
+                swatch = `<svg class="map-legend-icon" viewBox="0 0 20 14" aria-hidden="true"><circle cx="4.5" cy="9.5" r="3" fill="none" stroke="${col}" stroke-width="1.6"/><circle cx="15.5" cy="9.5" r="3" fill="none" stroke="${col}" stroke-width="1.6"/><path d="M4.5 9.5 L9.5 9.5 L13.2 4.5 L7.2 4.5 Z M15.5 9.5 L12.8 3.2 L14.8 3.2 M7.2 4.5 L6.8 3.2 M5.6 3.2 L8.2 3.2" fill="none" stroke="${col}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+              } else if (pat === "ferry") {
+                swatch = `<svg class="map-legend-icon" viewBox="0 0 20 14" aria-hidden="true"><path d="M2 7 C5 3, 8 3, 10 7 C12 11, 15 11, 18 7" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round"/></svg>`;
+              } else if (pat === "dashed") {
+                swatch = `<span class="map-legend-line map-legend-line--dashed" style="border-top-color:${col};"></span>`;
+              } else {
+                swatch = `<span class="map-legend-line" style="background:${col};"></span>`;
+              }
+              return `<span class="map-legend-item">${swatch}<span>${escapeHtml(item.label || item.style)}</span></span>`;
+            }).join("");
+            if (el.parentNode) {
+              el.parentNode.insertBefore(legendEl, el.nextSibling);
             }
           }
 
@@ -2397,6 +2767,9 @@
               const filteredFerries = extractGeoJsonFerries(filteredFc);
               if (ferryLayer) {
                 ferryLayer.setTracks(filteredFerries);
+              }
+              if (cycleLayer) {
+                cycleLayer.setTracks(extractGeoJsonCycles(filteredFc));
               }
               if (gapConnectorLayer) {
                 map.removeLayer(gapConnectorLayer);

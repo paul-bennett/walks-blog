@@ -2,6 +2,8 @@
   <article class="post-single"{{ partial "author-style.html" . | safeHTMLAttr }} data-pagefind-body>
     <span data-pagefind-filter="Type" hidden>Post</span>
     <span data-pagefind-filter="Year" hidden>{{ .Date.Format "2006" }}</span>
+    <span data-pagefind-meta="date" hidden>{{ .Date.Format "2 January 2006" }}</span>
+    {{ with .Params.subtitle }}<span data-pagefind-meta="subtitle" hidden>{{ . }}</span>{{ end }}
     {{ range (.Params.categories | default slice) }}<span data-pagefind-filter="Category" hidden>{{ . }}</span>{{ end }}
     {{ partial "staging-sash.html" . }}
     <div class="post-meta">

@@ -577,4 +577,114 @@ def test_near_miss_hills_in_route_json(tmp_path: Path):
     assert [h["id"] for h in rj2["properties"].get("near_miss_hills") or []] == [1002]
 
 
+def test_track_styles_filename_frontmatter_and_overview(tmp_path: Path):
+    """Issue #174: track_styles.yaml, filename convention, front-matter overrides, and overview exclusion."""
+    site = create_rich_site(tmp_path)
+    (site / "data" / "track_styles.yaml").write_text(
+        """styles:
+  cycle:
+    label: "Bike leg"
+    pattern: cycle
+    color: category
+    overview: true
+  approach:
+    label: "Approach"
+    pattern: dashed
+    color: "#8a8680"
+    overview: false
+  return:
+    label: "Return"
+    pattern: dashed
+    color: "#8a8680"
+    overview: false
+""",
+        encoding="utf-8",
+    )
+    pdir = site / "content" / "posts" / "2026" / "07" / "05" / "bike-and-hike"
+    pdir.mkdir(parents=True)
+    seg_app = [(56.9000 + i * 0.0005, -5.1000, 50.0, f"2026-07-05T08:0{i}:00Z") for i in range(4)]
+    seg_cyc = [(56.9020 + i * 0.0010, -5.1000, 60.0, f"2026-07-05T08:1{i}:00Z") for i in range(4)]
+    seg_wlk = [(56.9060 + i * 0.0008, -5.1000, 120.0 + i * 20.0, f"2026-07-05T09:0{i}:00Z") for i in range(4)]
+    seg_ret = [(56.9090 - i * 0.0008, -5.1020, 80.0, f"2026-07-05T11:0{i}:00Z") for i in range(4)]
+    (pdir / "01-car-approach.gpx").write_text(make_gpx([seg_app], name="Approach"), encoding="utf-8")
+    (pdir / "02-glen-cycle.gpx").write_text(make_gpx([seg_cyc], name="Cycle"), encoding="utf-8")
+    (pdir / "03-main.gpx").write_text(make_gpx([seg_wlk], name="Main"), encoding="utf-8")
+    (pdir / "04-back.gpx").write_text(make_gpx([seg_ret], name="Back"), encoding="utf-8")
+    (pdir / "index.md").write_text(
+        """---
+title: "Bike and Hike"
+slug: "bike-and-hike"
+subtitle: "Styled multi-leg day"
+date: 2026-07-05T08:00:00Z
+start: "Glen Start"
+end: "Summit End"
+categories: ["Example Coast Path"]
+tracks:
+  - file: 04-back.gpx
+    style: return
+    label: "Return to car"
+---
+Multi-style GPX test.
+""",
+        encoding="utf-8",
+    )
+
+    res = run_prebuild(site, "--staging")
+    assert res.returncode == 0, res.stderr
+
+    # Per-post route JSON has walk geometry + styled_tracks for approach, cycle, return + legend
+    rj_path = site / "static" / "generated" / "routes" / "2026-07-05-bike-and-hike.json"
+    rj = json.loads(rj_path.read_text(encoding="utf-8"))
+    assert rj["geometry"] is not None
+    styled = {st["style"]: st for st in rj["properties"].get("styled_tracks") or []}
+    assert set(styled.keys()) == {"approach", "cycle", "return"}
+    assert styled["cycle"]["pattern"] == "cycle"
+    assert styled["cycle"]["label"] == "Bike leg"
+    assert styled["cycle"]["color"] == "#7b2cbf"  # inherited from Example Coast Path category
+    assert styled["return"]["label"] == "Return to car"
+    assert len(rj["properties"].get("track_legend") or []) == 4
+
+    # Overview maps (all_routes.geojson & walks/example-coast-path.geojson) exclude approach & return, include cycle
+    for gj_path in (
+        site / "static" / "generated" / "all_routes.geojson",
+        site / "static" / "generated" / "walks" / "example-coast-path.geojson",
+    ):
+        gj = json.loads(gj_path.read_text(encoding="utf-8"))
+        bike_feats = [f for f in gj["features"] if f["properties"].get("url") == "/2026/07/05/bike-and-hike/"]
+        styles_in_overview = {f["properties"].get("style", "walk") for f in bike_feats}
+        assert "approach" not in styles_in_overview
+        assert "return" not in styles_in_overview
+        assert "cycle" in styles_in_overview
+        assert "walk" in styles_in_overview
+
+    # Site Lint accepts front-matter `tracks:` cleanly without unknown-frontmatter-key
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    for lp in maint.get("lint_posts") or []:
+        if "bike-and-hike" in lp.get("file", ""):
+            for h in lp.get("hunks") or []:
+                for d in h.get("diags") or []:
+                    assert d["rule"] != "unknown-frontmatter-key"
+
+    # Cached second run preserves styled_tracks and overview filtering identically
+    assert run_prebuild(site).returncode == 0
+    rj2 = json.loads(rj_path.read_text(encoding="utf-8"))
+    assert {st["style"] for st in rj2["properties"].get("styled_tracks") or []} == {"approach", "cycle", "return"}
+
+
+def test_custom_search_page_and_metadata(built_sites):
+    """Issue #175: /search/ uses custom Pagefind JS API UI (no stock pagefind-ui.css) and posts emit date/subtitle meta."""
+    live_out: Path = built_sites["live_out"]
+    search_html = (live_out / "search" / "index.html").read_text(encoding="utf-8")
+    assert "pagefind-ui.css" not in search_html
+    assert "pagefind-ui.js" not in search_html
+    assert "site-search-ui" in search_html
+    assert "search.min." in search_html
+    assert list((live_out / "js").glob("search.min.*.js"))
+
+    post_html = (live_out / "2025" / "05" / "01" / "harbour-to-summit" / "index.html").read_text(encoding="utf-8")
+    assert 'data-pagefind-meta="date"' in post_html or "data-pagefind-meta=date" in post_html
+    assert 'data-pagefind-meta="subtitle"' in post_html or "data-pagefind-meta=subtitle" in post_html
+
+
+
 
