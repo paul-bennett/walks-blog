@@ -314,6 +314,10 @@
         pagefind = pf;
         await pagefind.options({ bundlePath: bundlePath.replace(/\/?$/, "/") });
         if (typeof pagefind.init === "function") await pagefind.init();
+        // Preload filter indexes so pagefind.search() returns populated Type / Category / Year counts
+        if (typeof pagefind.filters === "function") {
+          await pagefind.filters();
+        }
 
         // Hydrate query and filters from URL params
         const params = new URLSearchParams(window.location.search);
