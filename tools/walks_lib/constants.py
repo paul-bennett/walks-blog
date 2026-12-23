@@ -16,6 +16,7 @@ ROUTE_CACHE_VERSION = 8
 DEFAULT_TRACK_STYLES = {
     "walk": {
         "label": "Walk",
+        "aliases": [],
         "pattern": "chevrons",
         "color": "category",
         "opacity": 0.92,
@@ -25,6 +26,7 @@ DEFAULT_TRACK_STYLES = {
     },
     "cycle": {
         "label": "Cycling",
+        "aliases": ["bike", "bicycle"],
         "pattern": "cycle",
         "color": "category",
         "opacity": 0.95,
@@ -34,6 +36,7 @@ DEFAULT_TRACK_STYLES = {
     },
     "ferry": {
         "label": "Ferry",
+        "aliases": ["boat"],
         "pattern": "ferry",
         "color": "category",
         "opacity": 0.9,
@@ -43,6 +46,7 @@ DEFAULT_TRACK_STYLES = {
     },
     "approach": {
         "label": "Approach",
+        "aliases": ["retreat"],
         "pattern": "dashed",
         "color": "#8a8680",
         "opacity": 0.65,
@@ -52,6 +56,7 @@ DEFAULT_TRACK_STYLES = {
     },
     "return": {
         "label": "Return",
+        "aliases": [],
         "pattern": "dashed",
         "color": "#8a8680",
         "opacity": 0.65,
@@ -61,6 +66,7 @@ DEFAULT_TRACK_STYLES = {
     },
     "alt": {
         "label": "Alternative leg",
+        "aliases": [],
         "pattern": "chevrons",
         "color": "#0d9488",
         "opacity": 0.9,

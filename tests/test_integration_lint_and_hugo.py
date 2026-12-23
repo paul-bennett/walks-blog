@@ -686,5 +686,73 @@ def test_custom_search_page_and_metadata(built_sites):
     assert 'data-pagefind-meta="subtitle"' in post_html or "data-pagefind-meta=subtitle" in post_html
 
 
+def test_composable_track_styles_and_aliases(tmp_path: Path):
+    """Issue #174: filenames scan all tokens + aliases (bike, retreat) and compose styles order-independently."""
+    from walks_lib.track_styles import detect_styles_from_filename, load_track_styles, resolve_style_spec
+
+    site = create_rich_site(tmp_path)
+    theme_root = Path(__file__).resolve().parent.parent
+    styles = load_track_styles(site, theme_root)
+
+    # Filename token scanning + aliases
+    assert detect_styles_from_filename("my-file-approach-bike.gpx", styles) == ["approach", "cycle"]
+    assert detect_styles_from_filename("my-trip-retreat-cycle.gpx", styles) == ["approach", "cycle"]
+    assert detect_styles_from_filename("my-trip-bike-approach.gpx", styles) == ["cycle", "approach"]
+    assert detect_styles_from_filename("my-trip.gpx", styles) == []
+
+    # Composed style (sum of approach + cycle) is order-independent:
+    # muted colour + low opacity + overview=False from approach, bicycle pattern from cycle
+    ab = resolve_style_spec(["approach", "bike"], styles, "#7b2cbf")
+    ba = resolve_style_spec(["bike", "approach"], styles, "#7b2cbf")
+    rc = resolve_style_spec("retreat cycle", styles, "#7b2cbf")
+    for spec in (ab, ba, rc):
+        assert spec["style"] == "approach+cycle"
+        assert spec["pattern"] == "cycle"
+        assert spec["color"] == "#8a8680"
+        assert spec["opacity"] == 0.65
+        assert spec["overview"] is False
+
+    # End-to-end prebuild with my-trip-approach-bike.gpx, my-trip.gpx, my-trip-retreat-cycle.gpx
+    pdir = site / "content" / "posts" / "2026" / "07" / "10" / "composed-trip"
+    pdir.mkdir(parents=True)
+    seg1 = [(56.9200 + i * 0.0005, -5.1200, 50.0, f"2026-07-10T08:0{i}:00Z") for i in range(4)]
+    seg2 = [(56.9230 + i * 0.0008, -5.1200, 140.0 + i * 15.0, f"2026-07-10T09:0{i}:00Z") for i in range(4)]
+    seg3 = [(56.9260 - i * 0.0005, -5.1220, 60.0, f"2026-07-10T11:0{i}:00Z") for i in range(4)]
+    (pdir / "my-trip-approach-bike.gpx").write_text(make_gpx([seg1], name="In"), encoding="utf-8")
+    (pdir / "my-trip.gpx").write_text(make_gpx([seg2], name="Walk"), encoding="utf-8")
+    (pdir / "my-trip-retreat-cycle.gpx").write_text(make_gpx([seg3], name="Out"), encoding="utf-8")
+    (pdir / "index.md").write_text(
+        """---
+title: "Composed Trip"
+slug: "composed-trip"
+subtitle: "Approach and retreat by bike"
+date: 2026-07-10T08:00:00Z
+categories: ["Walks"]
+---
+Bike in, walk, bike out.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site).returncode == 0
+    rj = json.loads((site / "static" / "generated" / "routes" / "2026-07-10-composed-trip.json").read_text(encoding="utf-8"))
+    assert rj["geometry"] is not None  # main walk leg
+    styled = rj["properties"].get("styled_tracks") or []
+    assert len(styled) == 1
+    assert styled[0]["style"] == "approach+cycle"
+    assert styled[0]["pattern"] == "cycle"
+    assert styled[0]["color"] == "#8a8680"
+    assert styled[0]["opacity"] == 0.65
+    assert styled[0]["overview"] is False
+    assert len(styled[0]["coords"]) == 2  # both approach-bike and retreat-cycle grouped cleanly
+
+    # Overview map excludes both approach-bike and retreat-cycle, keeping only the main walk leg
+    all_gj = json.loads((site / "static" / "generated" / "all_routes.geojson").read_text(encoding="utf-8"))
+    trip_feats = [f for f in all_gj["features"] if f["properties"].get("url") == "/2026/07/10/composed-trip/"]
+    assert len(trip_feats) == 1
+    assert trip_feats[0]["properties"].get("style") is None
+
+
+
 
 

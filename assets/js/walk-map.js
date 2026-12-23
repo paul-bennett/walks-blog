@@ -1403,7 +1403,8 @@
       function pushCoords(coords, color, meta) {
         if (!Array.isArray(coords) || coords.length < 2) return;
         const latLngs = coords.map(function (c) { return L.latLng(c[1], c[0]); });
-        cycles.push({ latLngs, color: color || DEFAULT_TRACK_COLOR, bounds: L.latLngBounds(latLngs), meta: meta || {} });
+        const opacity = meta && meta.opacity != null ? meta.opacity : 0.95;
+        cycles.push({ latLngs, color: color || DEFAULT_TRACK_COLOR, opacity, bounds: L.latLngBounds(latLngs), meta: meta || {} });
       }
       if (gj.type === "FeatureCollection" && Array.isArray(gj.features)) {
         gj.features.forEach(function (f) {
@@ -2029,33 +2030,35 @@
           this._svg.parentNode.removeChild(this._svg);
         }
       },
-      _getDashPath: function (color) {
-        let p = this._dashColorPaths.get(color);
+      _getDashPath: function (color, opacity) {
+        const key = `${color}|${opacity}`;
+        let p = this._dashColorPaths.get(key);
         if (!p) {
           p = document.createElementNS("http://www.w3.org/2000/svg", "path");
           p.setAttribute("fill", "none");
           p.setAttribute("stroke", color);
           p.setAttribute("stroke-width", "2.8");
-          p.setAttribute("stroke-opacity", "0.95");
+          p.setAttribute("stroke-opacity", String(opacity));
           p.setAttribute("stroke-linecap", "round");
           p.setAttribute("stroke-dasharray", "6 4");
           this._dashColorGroup.appendChild(p);
-          this._dashColorPaths.set(color, p);
+          this._dashColorPaths.set(key, p);
         }
         return p;
       },
-      _getBikePath: function (color) {
-        let p = this._bikeColorPaths.get(color);
+      _getBikePath: function (color, opacity) {
+        const key = `${color}|${opacity}`;
+        let p = this._bikeColorPaths.get(key);
         if (!p) {
           p = document.createElementNS("http://www.w3.org/2000/svg", "path");
           p.setAttribute("fill", "none");
           p.setAttribute("stroke", color);
           p.setAttribute("stroke-width", "1.55");
-          p.setAttribute("stroke-opacity", "0.98");
+          p.setAttribute("stroke-opacity", String(opacity));
           p.setAttribute("stroke-linecap", "round");
           p.setAttribute("stroke-linejoin", "round");
           this._bikeColorGroup.appendChild(p);
-          this._bikeColorPaths.set(color, p);
+          this._bikeColorPaths.set(key, p);
         }
         return p;
       },
@@ -2083,8 +2086,8 @@
         const wantDash = blend < 0.99;
         const allBikeParts = [];
         const allDashParts = [];
-        const bikePartsByColor = new Map();
-        const dashPartsByColor = new Map();
+        const bikePartsByKey = new Map();
+        const dashPartsByKey = new Map();
 
         // Draw an upright bicycle silhouette aligned along the track tangent (ux, uy)
         function pushBike(cx, cy, ux, uy, colorBucket) {
@@ -2137,6 +2140,8 @@
           if (!line || line.length < 2) continue;
           if (cyc.bounds && !viewBounds.intersects(cyc.bounds)) continue;
           const col = cyc.color || DEFAULT_TRACK_COLOR;
+          const op = cyc.opacity != null ? cyc.opacity : 0.95;
+          const styleKey = `${col}|${op}`;
 
           const pts = line.map(function (ll) {
             const lp = map.latLngToLayerPoint(ll);
@@ -2154,13 +2159,13 @@
               segPath += `L${pts[i].x.toFixed(1)},${pts[i].y.toFixed(1)}`;
             }
             allDashParts.push(segPath);
-            if (!dashPartsByColor.has(col)) dashPartsByColor.set(col, []);
-            dashPartsByColor.get(col).push(segPath);
+            if (!dashPartsByKey.has(styleKey)) dashPartsByKey.set(styleKey, { col, op, parts: [] });
+            dashPartsByKey.get(styleKey).parts.push(segPath);
           }
 
           if (!wantBikes) continue;
-          if (!bikePartsByColor.has(col)) bikePartsByColor.set(col, []);
-          const colBikes = bikePartsByColor.get(col);
+          if (!bikePartsByKey.has(styleKey)) bikePartsByKey.set(styleKey, { col, op, parts: [] });
+          const colBikes = bikePartsByKey.get(styleKey).parts;
 
           if (totalLen < step) {
             const p0 = pts[0];
@@ -2193,14 +2198,14 @@
 
         this._dashHalo.setAttribute("d", allDashParts.join(""));
         this._dashColorPaths.forEach(function (p) { p.setAttribute("d", ""); });
-        dashPartsByColor.forEach((arr, col) => {
-          this._getDashPath(col).setAttribute("d", arr.join(""));
+        dashPartsByKey.forEach((bucket) => {
+          this._getDashPath(bucket.col, bucket.op).setAttribute("d", bucket.parts.join(""));
         });
 
         this._halo.setAttribute("d", allBikeParts.join(""));
         this._bikeColorPaths.forEach(function (p) { p.setAttribute("d", ""); });
-        bikePartsByColor.forEach((arr, col) => {
-          this._getBikePath(col).setAttribute("d", arr.join(""));
+        bikePartsByKey.forEach((bucket) => {
+          this._getBikePath(bucket.col, bucket.op).setAttribute("d", bucket.parts.join(""));
         });
       },
     });

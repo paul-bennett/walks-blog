@@ -1,8 +1,13 @@
 # Track display styles for GPX/FIT files on maps.
 # Copy this file to your site's `data/track_styles.yaml` to customise or add styles.
 #
+# Styles can be combined ("summed") in filenames or front matter:
+#   e.g. `my-trip-approach-bike.gpx` or `my-trip-retreat-cycle.gpx` combines
+#   `approach` (muted colour, excluded from overview) + `cycle` (bicycle symbols).
+#
 # Fields per style:
 #   label:      Human-readable name shown in the map legend
+#   aliases:    Optional list of synonym tokens matched in filenames & front matter
 #   pattern:    chevrons | cycle | ferry | dashed | solid
 #   color:      "category" (inherit walk's category colour), "muted", or any CSS hex colour (e.g. "#8a8680")
 #   opacity:    0.0–1.0 (default 0.92)
@@ -20,6 +25,7 @@ styles:
     overview: true
   cycle:
     label: "Cycling"
+    aliases: [bike, bicycle]
     pattern: cycle
     color: category
     opacity: 0.95
@@ -27,6 +33,7 @@ styles:
     overview: true
   ferry:
     label: "Ferry"
+    aliases: [boat]
     pattern: ferry
     color: category
     opacity: 0.9
@@ -34,6 +41,7 @@ styles:
     overview: true
   approach:
     label: "Approach"
+    aliases: [retreat]
     pattern: dashed
     color: "#8a8680"
     opacity: 0.65
