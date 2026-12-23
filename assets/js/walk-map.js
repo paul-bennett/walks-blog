@@ -1544,6 +1544,69 @@
       return t * t * (3 - 2 * t); // smoothstep
     }
 
+    // Detect symbols on overlapping opposite-direction legs in screen space and compute a
+    // smooth UK keep-left lateral offset (0 on single-pass sections, tapering smoothly at transitions).
+    function computeOppositeOverlapOffsets(placements, radiusPx, minAlongPx, maxOffsetPx) {
+      const n = placements.length;
+      const offsets = new Float32Array(n);
+      if (n < 2 || maxOffsetPx <= 0.05) return offsets;
+      const cell = Math.max(4, radiusPx);
+      const r2 = radiusPx * radiusPx;
+      const grid = new Map();
+      for (let i = 0; i < n; i++) {
+        const p = placements[i];
+        const gx = Math.floor(p.x / cell);
+        const gy = Math.floor(p.y / cell);
+        const key = `${gx},${gy}`;
+        let bucket = grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          grid.set(key, bucket);
+        }
+        bucket.push(i);
+      }
+
+      const rawHit = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        const a = placements[i];
+        const gx = Math.floor(a.x / cell);
+        const gy = Math.floor(a.y / cell);
+        let found = false;
+        for (let dy = -1; dy <= 1 && !found; dy++) {
+          for (let dx = -1; dx <= 1 && !found; dx++) {
+            const bucket = grid.get(`${gx + dx},${gy + dy}`);
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const j = bucket[k];
+              if (j === i) continue;
+              const b = placements[j];
+              if (a.trackIdx === b.trackIdx && Math.abs(a.cumPx - b.cumPx) < minAlongPx) continue;
+              const ddx = a.x - b.x;
+              const ddy = a.y - b.y;
+              if (ddx * ddx + ddy * ddy > r2) continue;
+              if (a.ux * b.ux + a.uy * b.uy < -0.5) {
+                found = true;
+                break;
+              }
+            }
+          }
+        }
+        if (found) rawHit[i] = 1;
+      }
+
+      // Taper smoothly over 1 placement on each side of an overlapping stretch
+      for (let i = 0; i < n; i++) {
+        if (rawHit[i]) {
+          offsets[i] = maxOffsetPx;
+        } else {
+          const prevSame = i > 0 && placements[i - 1].trackIdx === placements[i].trackIdx && rawHit[i - 1];
+          const nextSame = i + 1 < n && placements[i + 1].trackIdx === placements[i].trackIdx && rawHit[i + 1];
+          if (prevSame || nextSame) offsets[i] = maxOffsetPx * 0.5;
+        }
+      }
+      return offsets;
+    }
+
     const ChevronTrackLayer = L.Layer.extend({
       initialize: function (tracks, options) {
         this._tracks = tracks || [];
@@ -1566,12 +1629,12 @@
         svg.setAttribute("class", "leaflet-zoom-hide map-chevron-layer");
         svg.style.position = "absolute";
         svg.style.pointerEvents = "none";
-        svg.style.transition = "opacity 180ms ease";
+        svg.style.transition = "opacity 160ms ease";
 
         const halo = document.createElementNS(ns, "path");
         halo.setAttribute("fill", "none");
         halo.setAttribute("stroke", "#ffffff");
-        halo.setAttribute("stroke-width", "3.6");
+        halo.setAttribute("stroke-width", "3.2");
         halo.setAttribute("stroke-opacity", "0.72");
         halo.setAttribute("stroke-linecap", "round");
         halo.setAttribute("stroke-linejoin", "round");
@@ -1600,13 +1663,17 @@
         const lineOpacity = 0.88 - 0.63 * blend;
         const lineWeight = 3.0 - 1.0 * blend;
         this._baseLayer.setStyle(function (feature) {
-          if (feature && feature.properties && feature.properties.kind === "ferry") {
-            return { color: "#0284c7", weight: 14, opacity: 0 };
+          const fp = feature && feature.properties;
+          if (fp && (fp.kind === "ferry" || fp.pattern === "cycle")) {
+            return { color: fp.colour || fp.color || "#0284c7", weight: 14, opacity: 0 };
           }
-          const col =
-            feature && feature.properties && feature.properties.color
-              ? feature.properties.color
-              : DEFAULT_TRACK_COLOR;
+          const col = (fp && (fp.colour || fp.color)) || DEFAULT_TRACK_COLOR;
+          if (fp && fp.pattern === "dashed") {
+            return { color: col, weight: fp.weight || 3, opacity: fp.opacity != null ? fp.opacity : 0.65, dashArray: fp.dash_array || "6, 6" };
+          }
+          if (fp && fp.pattern === "solid") {
+            return { color: col, weight: fp.weight || 3.5, opacity: fp.opacity != null ? fp.opacity : 0.9 };
+          }
           return { color: col, weight: lineWeight, opacity: lineOpacity };
         });
       },
@@ -1642,22 +1709,16 @@
         const tipOffset = 2.2 * wingScale;
         const wingOffset = 3.3 * wingScale;
 
-        const allHaloParts = [];
-        const partsByColor = new Map();
-
+        const placements = [];
         for (let li = 0; li < this._tracks.length; li++) {
           const tr = this._tracks[li];
           const line = tr.latLngs;
           if (!line || line.length < 2) continue;
           if (tr.bounds && !viewBounds.intersects(tr.bounds)) continue;
           const col = tr.color || DEFAULT_TRACK_COLOR;
-          let colParts = partsByColor.get(col);
-          if (!colParts) {
-            colParts = [];
-            partsByColor.set(col, colParts);
-          }
 
           let carry = step * 0.5;
+          let cumPx = 0;
           let prev = map.latLngToLayerPoint(line[0]);
           let px = prev.x - topLeft.x;
           let py = prev.y - topLeft.y;
@@ -1671,31 +1732,51 @@
             if (segLen < 0.01) continue;
             const ux = dx / segLen;
             const uy = dy / segLen;
-            const nx = -uy;
-            const ny = ux;
             let dist = carry;
             while (dist <= segLen) {
               const x = px + ux * dist;
               const y = py + uy * dist;
-              if (x >= -16 && x <= w + 16 && y >= -16 && y <= h + 16) {
-                const tx = x + ux * tipOffset;
-                const ty = y + uy * tipOffset;
-                const bx = x - ux * tipOffset;
-                const by = y - uy * tipOffset;
-                const lx = bx + nx * wingOffset;
-                const ly = by + ny * wingOffset;
-                const rx = bx - nx * wingOffset;
-                const ry = by - ny * wingOffset;
-                const seg = `M${lx.toFixed(1)},${ly.toFixed(1)}L${tx.toFixed(1)},${ty.toFixed(1)}L${rx.toFixed(1)},${ry.toFixed(1)}`;
-                allHaloParts.push(seg);
-                colParts.push(seg);
+              if (x >= -24 && x <= w + 24 && y >= -24 && y <= h + 24) {
+                placements.push({ x, y, ux, uy, col, trackIdx: li, cumPx: cumPx + dist });
               }
               dist += step;
             }
+            cumPx += segLen;
             carry = dist - segLen;
             px = cx;
             py = cy;
           }
+        }
+
+        const latOffsets = computeOppositeOverlapOffsets(placements, 11, 28, 3.8 * blend);
+        const allHaloParts = [];
+        const partsByColor = new Map();
+
+        for (let i = 0; i < placements.length; i++) {
+          const p = placements[i];
+          const off = latOffsets[i];
+          // Screen-space left of travel (ux, uy) is (uy, -ux)
+          const x = p.x + p.uy * off;
+          const y = p.y - p.ux * off;
+          if (x < -16 || x > w + 16 || y < -16 || y > h + 16) continue;
+          const nx = -p.uy;
+          const ny = p.ux;
+          const tx = x + p.ux * tipOffset;
+          const ty = y + p.uy * tipOffset;
+          const bx = x - p.ux * tipOffset;
+          const by = y - p.uy * tipOffset;
+          const lx = bx + nx * wingOffset;
+          const ly = by + ny * wingOffset;
+          const rx = bx - nx * wingOffset;
+          const ry = by - ny * wingOffset;
+          const seg = `M${lx.toFixed(1)},${ly.toFixed(1)}L${tx.toFixed(1)},${ty.toFixed(1)}L${rx.toFixed(1)},${ry.toFixed(1)}`;
+          allHaloParts.push(seg);
+          let colParts = partsByColor.get(p.col);
+          if (!colParts) {
+            colParts = [];
+            partsByColor.set(p.col, colParts);
+          }
+          colParts.push(seg);
         }
 
         this._halo.setAttribute("d", allHaloParts.join(""));
@@ -2134,6 +2215,7 @@
           colorBucket.push(cmd);
         }
 
+        const bikePlacements = [];
         for (let ci = 0; ci < this._cycles.length; ci++) {
           const cyc = this._cycles[ci];
           const line = cyc.latLngs;
@@ -2164,8 +2246,6 @@
           }
 
           if (!wantBikes) continue;
-          if (!bikePartsByKey.has(styleKey)) bikePartsByKey.set(styleKey, { col, op, parts: [] });
-          const colBikes = bikePartsByKey.get(styleKey).parts;
 
           if (totalLen < step) {
             const p0 = pts[0];
@@ -2173,11 +2253,22 @@
             const dx = p1.x - p0.x;
             const dy = p1.y - p0.y;
             const len = Math.hypot(dx, dy) || 1;
-            pushBike((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, dx / len, dy / len, colBikes);
+            bikePlacements.push({
+              x: (p0.x + p1.x) * 0.5,
+              y: (p0.y + p1.y) * 0.5,
+              ux: dx / len,
+              uy: dy / len,
+              col,
+              op,
+              styleKey,
+              trackIdx: ci,
+              cumPx: totalLen * 0.5,
+            });
             continue;
           }
 
           let carry = step * 0.5;
+          let cumPx = 0;
           for (let i = 1; i < pts.length; i++) {
             const px = pts[i - 1].x;
             const py = pts[i - 1].y;
@@ -2189,10 +2280,31 @@
             const uy = dy / segLen;
             let dist = carry;
             while (dist <= segLen) {
-              pushBike(px + ux * dist, py + uy * dist, ux, uy, colBikes);
+              bikePlacements.push({
+                x: px + ux * dist,
+                y: py + uy * dist,
+                ux,
+                uy,
+                col,
+                op,
+                styleKey,
+                trackIdx: ci,
+                cumPx: cumPx + dist,
+              });
               dist += step;
             }
+            cumPx += segLen;
             carry = dist - segLen;
+          }
+        }
+
+        if (wantBikes && bikePlacements.length) {
+          const bikeOffsets = computeOppositeOverlapOffsets(bikePlacements, 18, 40, 5.5 * blend);
+          for (let i = 0; i < bikePlacements.length; i++) {
+            const bp = bikePlacements[i];
+            const off = bikeOffsets[i];
+            if (!bikePartsByKey.has(bp.styleKey)) bikePartsByKey.set(bp.styleKey, { col: bp.col, op: bp.op, parts: [] });
+            pushBike(bp.x + bp.uy * off, bp.y - bp.ux * off, bp.ux, bp.uy, bikePartsByKey.get(bp.styleKey).parts);
           }
         }
 
