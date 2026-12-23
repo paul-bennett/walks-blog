@@ -2170,6 +2170,15 @@ tr.lint-row-highlight td {
 .map-hill-marker-unbagged {
   background: #b91c1c;
 }
+.map-hill-marker-near-miss {
+  background: #d97706;
+  border-style: dashed;
+  opacity: 0.9;
+}
+.map-hill-near-miss-note {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
 .map-hill-marker > svg {
   display: block;
   width: 14px;

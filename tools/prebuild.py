@@ -542,6 +542,7 @@ def main():
         elev_gap_labels: List[Optional[str]] = []
         raw_hills = fm.get("hills")
         hills = []
+        post_near_misses: List[Dict] = []
         if isinstance(raw_hills, list):
             for _h in raw_hills:
                 if not isinstance(_h, bool):
@@ -636,19 +637,21 @@ def main():
                     if not fm.get("hills_reviewed"):
                         matched = [int(h) for h in (cached_meta.get("matched_hills") or [])]
                         hills = _merge_hills_in_order(hills, matched, cached_hill_order)
-                        nears = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
-                        if nears and not should_ignore_maintenance(fm, "near-misses"):
+                        post_near_misses = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
+                        if post_near_misses and not should_ignore_maintenance(fm, "near-misses"):
                             near_miss_report.append(
                                 {
                                     "date": date_ymd,
                                     "url": url,
                                     "title": title,
                                     "rel_path": rel_path,
-                                    "near_misses": nears,
+                                    "near_misses": post_near_misses,
                                 }
                             )
-                    elif cached_hill_order:
-                        hills = _merge_hills_in_order(hills, [], cached_hill_order)
+                    else:
+                        if cached_hill_order:
+                            hills = _merge_hills_in_order(hills, [], cached_hill_order)
+                        post_near_misses = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
                 ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
                 for ev in cached_meta.get("privacy_events") or []:
                     if ev.get("action") == "warn" and ignore_loc_warn:
@@ -704,19 +707,21 @@ def main():
                     )
                     if not fm.get("hills_reviewed"):
                         hills = _merge_hills_in_order(hills, matched_hills, hill_order)
-                        nears = [nm for nm in raw_nears if nm["id"] not in hills]
-                        if nears and not should_ignore_maintenance(fm, "near-misses"):
+                        post_near_misses = [nm for nm in raw_nears if nm["id"] not in hills]
+                        if post_near_misses and not should_ignore_maintenance(fm, "near-misses"):
                             near_miss_report.append(
                                 {
                                     "date": date_ymd,
                                     "url": url,
                                     "title": title,
                                     "rel_path": rel_path,
-                                    "near_misses": nears,
+                                    "near_misses": post_near_misses,
                                 }
                             )
-                    elif hill_order:
-                        hills = _merge_hills_in_order(hills, [], hill_order)
+                    else:
+                        if hill_order:
+                            hills = _merge_hills_in_order(hills, [], hill_order)
+                        post_near_misses = [nm for nm in raw_nears if nm["id"] not in hills]
 
                 pub_gpx_data = gpx_data
                 raw_privacy_events: List[Dict] = []
@@ -1114,6 +1119,7 @@ def main():
                 "subtitle": fm.get("subtitle") or "",
                 "leg_count": leg_count,
                 "hills": hills,
+                "near_misses": post_near_misses,
                 "gpx": gpx_rel,
                 "track_color": track_color,
                 "track_color_label": track_color_label,
@@ -1167,6 +1173,13 @@ def main():
         gaz_path.write_text(yaml.safe_dump({"places": gaz_places}, sort_keys=True, allow_unicode=True), encoding="utf-8")
 
     # 1b. Emit per-post map JSON (track + photo EXIF GPS markers + start/end place markers)
+    all_bagged_ids = {hid for p in posts for hid in p["hills"]}
+    for ex in (extra_ascents_cfg.get("ascents") or []):
+        if isinstance(ex, dict) and ex.get("dobih") is not None:
+            try:
+                all_bagged_ids.add(int(ex["dobih"]))
+            except (TypeError, ValueError):
+                pass
     active_route_files = set()
     for p in posts:
         place_markers: List[Dict] = []
@@ -1279,12 +1292,40 @@ def main():
                         }
                     )
 
+        near_miss_markers: List[Dict] = []
+        if not p["strip_location"] and p.get("near_misses"):
+            for nm in p["near_misses"]:
+                hid = nm.get("id")
+                h = dobih_hills.get(hid)
+                if h and h.get("lat") is not None and h.get("lon") is not None:
+                    nm_url = (
+                        f"/hills/{h['slug']}/"
+                        if hid in all_bagged_ids
+                        else f"https://www.hill-bagging.co.uk/mountaindetails.php?rf={hid}"
+                    )
+                    nm_entry: Dict = {
+                        "id": hid,
+                        "name": h["name"],
+                        "slug": h["slug"],
+                        "url": nm_url,
+                        "metres": h["metres"],
+                        "feet": h["feet"],
+                        "lat": round(float(h["lat"]), 6),
+                        "lon": round(float(h["lon"]), 6),
+                        "dist_m": nm.get("dist_m"),
+                        "reason": nm.get("reason") or "",
+                    }
+                    if nm.get("track_ele_m") is not None:
+                        nm_entry["track_ele_m"] = nm["track_ele_m"]
+                    near_miss_markers.append(nm_entry)
+
         has_track = bool(p["coord_segments"])
         has_ferries = bool(p.get("ferries"))
         has_photos = bool(p["photos"])
         has_places = bool(place_markers)
         has_hills = bool(hill_markers)
-        if has_track or has_ferries or has_photos or has_places or has_hills:
+        has_near_miss_hills = bool(near_miss_markers)
+        if has_track or has_ferries or has_photos or has_places or has_hills or has_near_miss_hills:
             rkey = p["route_key"]
             gap_note = format_track_gap_note(p.get("track_gaps") or [])
             routes_index[p["url"]] = {
@@ -1334,6 +1375,8 @@ def main():
                 props["places"] = place_markers
             if has_hills:
                 props["hills"] = hill_markers
+            if has_near_miss_hills:
+                props["near_miss_hills"] = near_miss_markers
             route_json = {
                 "type": "Feature",
                 "properties": props,

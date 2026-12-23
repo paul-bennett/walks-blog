@@ -554,3 +554,27 @@ A walk categorised directly under Walks.
     assert "generated/categories/hill-walks.geojson" in hill_walks_html
 
 
+def test_near_miss_hills_in_route_json(tmp_path: Path):
+    """Issue #176: hills within near-miss distance of the track are emitted in per-post route JSON."""
+    site = create_rich_site(tmp_path)
+    assert run_prebuild(site).returncode == 0
+
+    rj_path = site / "static" / "generated" / "routes" / "2025-05-01-harbour-to-summit.json"
+    rj = json.loads(rj_path.read_text(encoding="utf-8"))
+    props = rj["properties"]
+    # Ben Example (1001) is a hit; Meall Near (1002) is a near miss (~74m from track)
+    assert [h["id"] for h in props.get("hills") or []] == [1001]
+    near_misses = props.get("near_miss_hills") or []
+    assert [h["id"] for h in near_misses] == [1002]
+    nm = near_misses[0]
+    assert nm["name"] == "Meall Near"
+    assert nm["dist_m"] > 25.0 and nm["dist_m"] <= 100.0
+    assert "hill-bagging.co.uk" in nm["url"]
+
+    # Second run (cache hit) preserves near_miss_hills identically
+    assert run_prebuild(site).returncode == 0
+    rj2 = json.loads(rj_path.read_text(encoding="utf-8"))
+    assert [h["id"] for h in rj2["properties"].get("near_miss_hills") or []] == [1002]
+
+
+

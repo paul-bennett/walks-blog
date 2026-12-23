@@ -121,6 +121,8 @@ def test_walk_post_map_expand_and_elevation(browser, staging_server_url):
         elev_svg.wait_for(state="visible", timeout=8000)
         yunit = page.locator('select[data-select="yunit"]').first
         yunit.select_option("ft")
+        # Issue #176: near-miss hill marker (Meall Near) renders distinctly alongside visited hill
+        assert page.locator(".map-hill-marker-near-miss").count() == 1
         assert page_errors == []
     finally:
         ctx.close()

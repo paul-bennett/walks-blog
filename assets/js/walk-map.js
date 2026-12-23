@@ -2580,6 +2580,40 @@
             });
           }
 
+          // Plot near-miss hill summit markers (within near-miss distance of the track)
+          if (Array.isArray(props.near_miss_hills)) {
+            props.near_miss_hills.forEach(function (h) {
+              if (h.lat == null || h.lon == null) return;
+              const icon = L.divIcon({
+                className: "map-hill-marker map-hill-marker-near-miss",
+                html: hillSvg,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+              });
+              const href = resolveRootUrl(root, h.url);
+              const isExternal = /^https?:/i.test(href);
+              const linkAttr = isExternal ? ' target="_blank" rel="noopener"' : "";
+              const nameHtml = href ? `<a href="${escapeHtml(href)}"${linkAttr}>${escapeHtml(h.name)}</a>` : escapeHtml(h.name);
+              const heightParts = [];
+              if (h.metres) heightParts.push(`${Math.round(h.metres).toLocaleString("en-GB")} m`);
+              if (h.feet) heightParts.push(`(${Math.round(h.feet).toLocaleString("en-GB")} ft)`);
+              const heightHtml = heightParts.length ? `<br>${heightParts.join(" ")}` : "";
+              const missParts = [];
+              if (h.dist_m != null) missParts.push(`${Math.round(h.dist_m)} m from track`);
+              if (h.reason === "elevation" && h.track_ele_m != null) {
+                missParts.push(`track ele ${Math.round(h.track_ele_m)} m`);
+              }
+              const missHtml = missParts.length
+                ? `<br><span class="map-hill-near-miss-note">Near miss (${escapeHtml(missParts.join(", "))})</span>`
+                : `<br><span class="map-hill-near-miss-note">Near miss</span>`;
+              const titleText = h.metres ? `${h.name} (${Math.round(h.metres)} m, near miss)` : `${h.name} (near miss)`;
+              L.marker([h.lat, h.lon], { icon, title: titleText, zIndexOffset: -50 })
+                .bindPopup(`<strong>${nameHtml}</strong>${heightHtml}${missHtml}`)
+                .addTo(map);
+              allBounds.extend([h.lat, h.lon]);
+            });
+          }
+
           // Plot photo EXIF GPS markers with clickable thumbnail popups
           if (Array.isArray(props.photos)) {
             props.photos.forEach(function (ph) {
