@@ -35,8 +35,8 @@
         `<input type="search" class="search-input" id="search-query" placeholder="Search posts, hills, and places…" autocomplete="off" spellcheck="false" aria-label="Search">` +
         `<button type="button" class="search-clear-btn" id="search-clear" aria-label="Clear search" hidden>&times;</button>` +
       `</div>` +
-      `<div class="search-filters" id="search-filters" hidden></div>` +
       `<div class="search-status-bar" id="search-status" aria-live="polite"></div>` +
+      `<div class="search-filters" id="search-filters" hidden></div>` +
       `<ol class="search-results" id="search-results"></ol>` +
       `<div class="search-more-wrap" id="search-more-wrap" hidden>` +
         `<button type="button" class="search-more-btn" id="search-more">Load more results</button>` +
@@ -53,13 +53,19 @@
     let pagefind = null;
     let activeFilters = {}; // { Group: Set<string> }
     let expandedGroups = new Set();
+    let filtersOpen = false;
+    let hasAvailableFilters = false;
     let currentResults = [];
     let renderedCount = 0;
     let searchSeq = 0;
     let debounceTimer = null;
 
+    function activeFilterCount() {
+      return Object.values(activeFilters).reduce((sum, s) => sum + (s ? s.size : 0), 0);
+    }
+
     function hasActiveFilters() {
-      return Object.values(activeFilters).some((s) => s && s.size > 0);
+      return activeFilterCount() > 0;
     }
 
     function buildFilterPayload() {
@@ -85,6 +91,7 @@
 
     function renderFilters(countsObj) {
       if (!countsObj) {
+        hasAvailableFilters = false;
         filtersEl.innerHTML = "";
         filtersEl.hidden = true;
         return;
@@ -117,7 +124,6 @@
         const visible = isExpanded || entries.length <= MAX_PILLS_COLLAPSED
           ? entries
           : entries.slice(0, MAX_PILLS_COLLAPSED);
-        // Ensure any selected pills outside the top N remain visible
         if (!isExpanded && entries.length > MAX_PILLS_COLLAPSED) {
           const visSet = new Set(visible.map((e) => e[0]));
           entries.slice(MAX_PILLS_COLLAPSED).forEach((e) => {
@@ -155,12 +161,13 @@
         );
       });
 
-      if (!sections.length) {
+      hasAvailableFilters = sections.length > 0;
+      if (!hasAvailableFilters) {
         filtersEl.innerHTML = "";
         filtersEl.hidden = true;
       } else {
         filtersEl.innerHTML = sections.join("");
-        filtersEl.hidden = false;
+        filtersEl.hidden = !filtersOpen;
       }
     }
 
@@ -215,6 +222,25 @@
       }
     }
 
+    function renderStatusBar(q, n) {
+      const countText = `${n.toLocaleString("en-GB")} ${n === 1 ? "result" : "results"}` + (q ? ` for “${escapeHtml(q)}”` : "");
+      const activeN = activeFilterCount();
+      const actions = [];
+      if (activeN > 0) {
+        actions.push(`<button type="button" class="search-reset-filters" id="search-reset-filters">Clear filters</button>`);
+      }
+      if (hasAvailableFilters) {
+        const badge = activeN > 0 ? ` (${activeN})` : "";
+        actions.push(
+          `<button type="button" class="filter-disclosure-btn${filtersOpen ? " is-open" : ""}" id="search-filters-toggle" aria-expanded="${filtersOpen ? "true" : "false"}" aria-controls="search-filters">` +
+            `Filters${badge}</button>`
+        );
+      }
+      statusEl.innerHTML =
+        `<span>${countText}</span>` +
+        (actions.length ? `<span class="search-status-actions">${actions.join("")}</span>` : "");
+    }
+
     async function runSearch() {
       if (!pagefind) return;
       const q = inputEl.value.trim();
@@ -225,6 +251,7 @@
       if (!q && !hasActiveFilters()) {
         currentResults = [];
         renderedCount = 0;
+        hasAvailableFilters = false;
         resultsEl.innerHTML = "";
         filtersEl.innerHTML = "";
         filtersEl.hidden = true;
@@ -241,17 +268,10 @@
       renderedCount = 0;
       resultsEl.innerHTML = "";
 
-      // Use res.filters (counts matching current query + active filters) so irrelevant zero-hit options are hidden
       renderFilters(res.filters || res.totalFilters);
+      renderStatusBar(q, currentResults.length);
 
-      const n = currentResults.length;
-      const countText = `${n.toLocaleString("en-GB")} ${n === 1 ? "result" : "results"}` + (q ? ` for “${escapeHtml(q)}”` : "");
-      const clearFiltersHtml = hasActiveFilters()
-        ? ` <button type="button" class="search-reset-filters" id="search-reset-filters">Clear filters</button>`
-        : "";
-      statusEl.innerHTML = `<span>${countText}</span>${clearFiltersHtml}`;
-
-      if (n === 0) {
+      if (currentResults.length === 0) {
         moreWrapEl.hidden = true;
         return;
       }
@@ -300,6 +320,14 @@
       if (ev.target.closest("#search-reset-filters")) {
         activeFilters = {};
         runSearch();
+        return;
+      }
+      const toggleBtn = ev.target.closest("#search-filters-toggle");
+      if (toggleBtn) {
+        filtersOpen = !filtersOpen;
+        filtersEl.hidden = !filtersOpen;
+        toggleBtn.classList.toggle("is-open", filtersOpen);
+        toggleBtn.setAttribute("aria-expanded", filtersOpen ? "true" : "false");
       }
     });
 

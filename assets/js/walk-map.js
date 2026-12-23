@@ -2828,6 +2828,7 @@
           if ((el.dataset.yearFilterId || el.dataset.catFilterId) && gj.type === "FeatureCollection" && Array.isArray(gj.features) && gj.features.length) {
             const yearFilterEl = el.dataset.yearFilterId ? document.getElementById(el.dataset.yearFilterId) : null;
             const catFilterEl = el.dataset.catFilterId ? document.getElementById(el.dataset.catFilterId) : null;
+            const filterSummaryEl = el.dataset.filterSummaryId ? document.getElementById(el.dataset.filterSummaryId) : null;
             const selectedYears = new Set(); // empty => All
             const selectedCats = new Set();  // empty => All
 
@@ -2916,6 +2917,15 @@
                   btn.classList.toggle("is-active", active);
                   btn.setAttribute("aria-pressed", active ? "true" : "false");
                 });
+              }
+              if (filterSummaryEl) {
+                const parts = [];
+                if (!allCats) parts.push(Array.from(selectedCats).join(", "));
+                if (!allYears) {
+                  const ys = Array.from(selectedYears).sort((a, b) => b.localeCompare(a));
+                  parts.push(ys.length <= 3 ? ys.join(", ") : `${ys.length} years`);
+                }
+                filterSummaryEl.textContent = parts.length ? ` · ${parts.join(" · ")}` : "";
               }
             }
 
@@ -3271,6 +3281,8 @@
       const isHillMap = el.dataset.pointStyle === "hill";
       const statusFilterEl = el.dataset.statusFilterId ? document.getElementById(el.dataset.statusFilterId) : null;
       const yearFilterEl = el.dataset.yearFilterId ? document.getElementById(el.dataset.yearFilterId) : null;
+      const yearDisclosureEl = el.dataset.yearDisclosureId ? document.getElementById(el.dataset.yearDisclosureId) : null;
+      const yearSummaryEl = el.dataset.yearSummaryId ? document.getElementById(el.dataset.yearSummaryId) : null;
       try {
         const rawPts = JSON.parse(el.dataset.points || "[]");
         const pts = rawPts.filter((p) => p && p.lat != null && p.lon != null);
@@ -3341,6 +3353,14 @@
               btn.classList.toggle("is-active", active);
               btn.setAttribute("aria-pressed", active ? "true" : "false");
             });
+          }
+          if (yearSummaryEl) {
+            if (hasYearFilter) {
+              const ys = Array.from(selectedYears).sort((a, b) => b.localeCompare(a));
+              yearSummaryEl.textContent = ` · ${ys.length <= 3 ? ys.join(", ") : `${ys.length} years`}`;
+            } else {
+              yearSummaryEl.textContent = "";
+            }
           }
         }
 
@@ -3418,6 +3438,9 @@
               }
             });
 
+            if (yearDisclosureEl) {
+              yearDisclosureEl.hidden = false;
+            }
             yearFilterEl.innerHTML =
               `<div class="map-year-all-row">` +
                 `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +

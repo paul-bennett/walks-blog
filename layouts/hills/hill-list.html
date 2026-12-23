@@ -37,9 +37,16 @@
         {{ if $years }}{{ $pt = merge $pt (dict "years" $years) }}{{ end }}
         {{ $pts = $pts | append $pt }}
       {{ end }}
-      <div class="map-cat-filters" id="hill-status-filters" role="group" aria-label="Filter hills by status"></div>
-      <div class="map-year-filters" id="hill-year-filters" role="group" aria-label="Filter bagged hills by year"></div>
-      <div class="walk-map" data-point-style="hill" data-status-filter-id="hill-status-filters" data-year-filter-id="hill-year-filters" data-points='{{ $pts | jsonify }}'></div>
+      <div class="hill-filter-bar">
+        <div class="map-cat-filters" id="hill-status-filters" role="group" aria-label="Filter hills by status"></div>
+        <details class="filter-disclosure" id="hill-year-disclosure" hidden>
+          <summary class="filter-disclosure-summary">Filter by year<span class="filter-disclosure-active" id="hill-year-active"></span></summary>
+          <div class="filter-disclosure-body">
+            <div class="map-year-filters" id="hill-year-filters" role="group" aria-label="Filter bagged hills by year"></div>
+          </div>
+        </details>
+      </div>
+      <div class="walk-map" data-point-style="hill" data-status-filter-id="hill-status-filters" data-year-filter-id="hill-year-filters" data-year-disclosure-id="hill-year-disclosure" data-year-summary-id="hill-year-active" data-points='{{ $pts | jsonify }}'></div>
 
       <table class="data-table mobile-card-table hills-table" data-sortable>
         <thead>

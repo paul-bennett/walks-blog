@@ -134,6 +134,11 @@ def test_map_year_filter_pills(browser, staging_server_url):
         page.goto(f"{staging_server_url}/map/", wait_until="load")
         assert page_errors == []
 
+        # Filters start collapsed behind disclosure; expand before clicking year pill
+        disc_summary = page.locator("#map-filters-disclosure > summary")
+        disc_summary.wait_for(state="visible", timeout=8000)
+        disc_summary.click()
+
         pill_2025 = page.locator('.map-filter-pill[data-year="2025"]').first
         pill_2025.wait_for(state="visible", timeout=8000)
 
@@ -431,7 +436,10 @@ def test_hill_map_status_and_year_filters(browser, staging_server_url):
         assert page.locator(".map-hill-marker-bagged").count() == 0
         assert page.locator(".map-hill-marker-unbagged").count() == 1
 
-        # Clicking year pill (2025) switches to bagged hills from 2025
+        # Expand collapsed year disclosure and click year pill (2025)
+        year_summary = page.locator("#hill-year-disclosure > summary")
+        year_summary.wait_for(state="visible", timeout=5000)
+        year_summary.click()
         year_btn = page.locator('#hill-year-filters .map-filter-pill[data-year="2025"]')
         year_btn.wait_for(state="visible", timeout=5000)
         year_btn.click()

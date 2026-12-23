@@ -294,6 +294,68 @@ blockquote {
 .map-filter-pill.is-active .map-cat-swatch {
   border-color: rgba(26, 26, 26, 0.55);
 }
+.filter-disclosure {
+  margin: 0.45rem 0 0.55rem;
+}
+.filter-disclosure-summary,
+.filter-disclosure-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  list-style: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.25rem 0.75rem;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+.filter-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+.filter-disclosure-summary::after,
+.filter-disclosure-btn::after {
+  content: "▾";
+  font-size: 0.78em;
+  opacity: 0.75;
+  transition: transform 0.15s ease;
+}
+.filter-disclosure[open] > .filter-disclosure-summary::after,
+.filter-disclosure-btn.is-open::after {
+  transform: rotate(180deg);
+}
+.filter-disclosure-summary:hover,
+.filter-disclosure-btn:hover,
+.filter-disclosure[open] > .filter-disclosure-summary,
+.filter-disclosure-btn.is-open {
+  border-color: var(--brand);
+  color: var(--text);
+}
+.filter-disclosure-active {
+  color: var(--brand);
+  font-weight: 600;
+}
+.filter-disclosure-body {
+  padding-top: 0.45rem;
+}
+.hill-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-bottom: 0.25rem;
+}
+.search-status-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
 .map-track-legend {
   display: flex;
   flex-wrap: wrap;

@@ -2,8 +2,13 @@
   <div class="panel">
     <h1 class="post-title">{{ .Title }}</h1>
     <p>Every GPX route recorded across the blog. Use the layer switcher in the top-right corner to switch between OpenStreetMap, OpenTopoMap, and Ordnance Survey tiles.</p>
-    <div class="map-cat-filters" id="map-cat-filters" role="group" aria-label="Filter walks by category"></div>
-    <div class="map-year-filters" id="map-year-filters" role="group" aria-label="Filter walks by year"></div>
-    <div class="walk-map tall" data-geojson="{{ partial "rel-root.html" . }}generated/all_routes.geojson" data-root="{{ partial "rel-root.html" . }}" data-year-filter-id="map-year-filters" data-cat-filter-id="map-cat-filters"></div>
+    <details class="filter-disclosure" id="map-filters-disclosure">
+      <summary class="filter-disclosure-summary">Filter map<span class="filter-disclosure-active" id="map-filters-active"></span></summary>
+      <div class="filter-disclosure-body">
+        <div class="map-cat-filters" id="map-cat-filters" role="group" aria-label="Filter walks by category"></div>
+        <div class="map-year-filters" id="map-year-filters" role="group" aria-label="Filter walks by year"></div>
+      </div>
+    </details>
+    <div class="walk-map tall" data-geojson="{{ partial "rel-root.html" . }}generated/all_routes.geojson" data-root="{{ partial "rel-root.html" . }}" data-year-filter-id="map-year-filters" data-cat-filter-id="map-cat-filters" data-filter-summary-id="map-filters-active"></div>
   </div>
 {{ end }}
