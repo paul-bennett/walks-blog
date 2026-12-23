@@ -17,22 +17,11 @@
       </div>
     {{ end }}
 
-    {{ with $node.children }}
-      <h2>Sub-groups</h2>
-      <table class="data-table">
-        <thead><tr><th>Name</th><th>Posts</th><th>Distance</th><th>Ascent</th></tr></thead>
-        <tbody>
-          {{ range . }}
-          <tr>
-            <td><a href="{{ .url | relURL }}"><strong>{{ .name }}</strong></a></td>
-            <td>{{ partial "num.html" .totals.posts }}</td>
-            <td>{{ if gt .totals.distance_mi 0 }}{{ partial "num.html" .totals.distance_mi }} mi ({{ partial "num.html" .totals.distance_km }} km){{ else }}—{{ end }}</td>
-            <td>{{ if gt .totals.ascent_m 0 }}{{ partial "num.html" .totals.ascent_m }} m{{ else }}—{{ end }}</td>
-          </tr>
-          {{ end }}
-        </tbody>
-      </table>
+    {{ if and (eq $tax "categories") $node.has_map }}
+      <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/categories/{{ $slug }}.geojson" data-root="{{ partial "rel-root.html" . }}"></div>
     {{ end }}
+
+    {{ partial "category-children.html" (dict "children" $node.children) }}
 
     {{ with $node.posts }}
       <h2>All Entries ({{ partial "num.html" (len .) }})</h2>

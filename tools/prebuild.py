@@ -244,7 +244,7 @@ def main():
     gen_data = root / "data" / "generated"
     gen_static = root / "static" / "generated"
     exports_dir = root / "static" / "exports"
-    for d in (gen_data, gen_static / "routes", gen_static / "walks", exports_dir):
+    for d in (gen_data, gen_static / "routes", gen_static / "walks", gen_static / "categories", exports_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     # Load gazetteer cache
@@ -1116,6 +1116,7 @@ def main():
                 "hills": hills,
                 "gpx": gpx_rel,
                 "track_color": track_color,
+                "track_color_label": track_color_label,
                 "fm_lat": _safe_float(fm.get("lat"), None) if fm.get("lat") is not None else None,
                 "fm_lon": _safe_float(fm.get("lon"), None) if fm.get("lon") is not None else None,
                 "coords": pub_gpx_data["coords"] if (not strip_loc and pub_gpx_data) else None,
@@ -1641,8 +1642,9 @@ def main():
 
         nodes_out: Dict[str, Dict] = {}
         placed_slugs = set()
+        written_cat_maps = set()
 
-        def walk_node(raw_node: Dict, ancestors: List[Dict], depth: int) -> Tuple[Optional[Dict], List[Dict]]:
+        def walk_node(raw_node: Dict, ancestors: List[Dict], depth: int) -> Tuple[Optional[Dict], List[Dict], set]:
             name = raw_node["name"]
             s = slugify(name)
             placed_slugs.add(s)
@@ -1650,26 +1652,105 @@ def main():
             bc = ancestors + [{"name": name, "slug": s, "url": url}]
 
             child_nodes = []
+            desc_slugs = {s}
             desc_posts_by_url: Dict[str, Dict] = {}
             for p in direct_posts.get(s, []):
                 desc_posts_by_url[p["url"]] = p
 
             for ch in raw_node.get("children") or []:
-                cnode, cposts = walk_node(ch, bc, depth + 1)
+                cnode, cposts, cslugs = walk_node(ch, bc, depth + 1)
                 if cnode is not None:
                     child_nodes.append(cnode)
+                    desc_slugs.update(cslugs)
                     for cp in cposts:
                         desc_posts_by_url[cp["url"]] = cp
 
             all_p = sorted(desc_posts_by_url.values(), key=lambda x: (x["date"], x["url"]), reverse=True)
             if not all_p and not child_nodes:
-                return None, []
+                return None, [], set()
 
             b = make_bucket()
             for p in all_p:
                 add_to_bucket(b, p)
             totals = finalize_bucket(b)
             has_direct = bool(direct_posts.get(s))
+
+            has_map = False
+            if tax_name == "categories":
+                if s in walks_data:
+                    has_map = bool(walks_data[s].get("has_map"))
+                else:
+                    cat_features = []
+                    for p in all_p:
+                        if p["unpublished"] or p["strip_location"]:
+                            continue
+                        if p.get("coord_segments"):
+                            cf_props = {
+                                "title": p["title"],
+                                "url": p["url"],
+                                "date": p["date_ymd"],
+                                "color": p["track_color"],
+                                "color_label": p.get("track_color_label") or "",
+                            }
+                            if p.get("subtitle"):
+                                cf_props["subtitle"] = p["subtitle"]
+                            cat_features.append(
+                                {
+                                    "type": "Feature",
+                                    "properties": cf_props,
+                                    "geometry": track_geometry(p["coord_segments"]),
+                                }
+                            )
+                        for fc in p.get("ferries") or []:
+                            fprops = {
+                                "kind": "ferry",
+                                "title": fc["name"],
+                                "url": p["url"],
+                                "date": p["date_ymd"],
+                                "color": p["track_color"],
+                                "color_label": p.get("track_color_label") or "",
+                            }
+                            if fc.get("from"):
+                                fprops["from"] = fc["from"]
+                            if fc.get("to"):
+                                fprops["to"] = fc["to"]
+                            cat_features.append(
+                                {
+                                    "type": "Feature",
+                                    "properties": fprops,
+                                    "geometry": {"type": "LineString", "coordinates": fc["coords"]},
+                                }
+                            )
+                    seen_trail_ferries = set()
+                    for tf in trail_ferries:
+                        tf_trails = set(tf.get("trails") or [])
+                        if tf_trails & desc_slugs:
+                            tf_key = (tf["name"], tf.get("from") or "", tf.get("to") or "")
+                            if tf_key in seen_trail_ferries:
+                                continue
+                            seen_trail_ferries.add(tf_key)
+                            tf_color, _ = resolve_track_color({}, [name])
+                            fprops = {"kind": "ferry", "title": tf["name"], "color": tf_color}
+                            if tf.get("from"):
+                                fprops["from"] = tf["from"]
+                            if tf.get("to"):
+                                fprops["to"] = tf["to"]
+                            cat_features.append(
+                                {
+                                    "type": "Feature",
+                                    "properties": fprops,
+                                    "geometry": {"type": "LineString", "coordinates": tf["coords"]},
+                                }
+                            )
+                    if cat_features:
+                        fname = f"{s}.geojson"
+                        (gen_static / "categories" / fname).write_text(
+                            json.dumps({"type": "FeatureCollection", "features": cat_features}, separators=(",", ":")),
+                            encoding="utf-8",
+                        )
+                        written_cat_maps.add(fname)
+                        has_map = True
+
             node_summary = {
                 "name": name,
                 "slug": s,
@@ -1677,6 +1758,7 @@ def main():
                 "depth": depth,
                 "has_direct": has_direct,
                 "is_group_only": (not has_direct) and bool(child_nodes),
+                "has_map": has_map,
                 "totals": totals,
                 "children": child_nodes,
             }
@@ -1687,6 +1769,7 @@ def main():
                 "breadcrumbs": bc,
                 "has_direct": has_direct,
                 "is_group_only": (not has_direct) and bool(child_nodes),
+                "has_map": has_map,
                 "totals": totals,
                 "children": [
                     {"name": c["name"], "slug": c["slug"], "url": c["url"], "totals": c["totals"]}
@@ -1704,20 +1787,26 @@ def main():
                     if not p["unpublished"]
                 ],
             }
-            return node_summary, all_p
+            return node_summary, all_p, desc_slugs
 
         root_list = []
         for top in (tree_cfg or {}).get(tax_name) or []:
-            node, _ = walk_node(top, [], 0)
+            node, _, _ = walk_node(top, [], 0)
             if node is not None:
                 root_list.append(node)
 
         # Append any term used in posts that wasn't listed in data/taxonomy_tree.yaml
         for s in sorted(direct_posts.keys()):
             if s not in placed_slugs:
-                node, _ = walk_node({"name": term_display[s]}, [], 0)
+                node, _, _ = walk_node({"name": term_display[s]}, [], 0)
                 if node is not None:
                     root_list.append(node)
+
+        if tax_name == "categories":
+            cat_dir = gen_static / "categories"
+            for old_f in cat_dir.iterdir():
+                if old_f.is_file() and old_f.name not in written_cat_maps:
+                    old_f.unlink()
 
         group_only = [
             {"slug": s, "name": n["name"]}

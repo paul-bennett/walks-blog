@@ -1,0 +1,31 @@
+{{/* Renders a consistent sub-categories table shared by group.html and term.html */}}
+{{ with .children }}
+  {{ $hasWalkStats := false }}
+  {{ range . }}
+    {{ if or (gt .totals.distance_mi 0) (gt .totals.ascent_m 0) }}
+      {{ $hasWalkStats = true }}
+    {{ end }}
+  {{ end }}
+  <h2>Sub-categories</h2>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Posts</th>
+        {{ if $hasWalkStats }}<th>Distance</th><th>Ascent</th>{{ end }}
+      </tr>
+    </thead>
+    <tbody>
+      {{ range . }}
+      <tr>
+        <td><a href="{{ .url | relURL }}"><strong>{{ .name }}</strong></a></td>
+        <td>{{ partial "num.html" .totals.posts }}</td>
+        {{ if $hasWalkStats }}
+          <td>{{ if gt .totals.distance_mi 0 }}{{ partial "num.html" .totals.distance_mi }} mi ({{ partial "num.html" .totals.distance_km }} km){{ else }}—{{ end }}</td>
+          <td>{{ if gt .totals.ascent_m 0 }}{{ partial "num.html" .totals.ascent_m }} m{{ else }}—{{ end }}</td>
+        {{ end }}
+      </tr>
+      {{ end }}
+    </tbody>
+  </table>
+{{ end }}

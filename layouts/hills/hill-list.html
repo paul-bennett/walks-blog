@@ -13,14 +13,34 @@
 
     {{ if $target.hills }}
       {{ $root := partial "rel-root.html" . }}
+      {{ $baggedMap := hugo.Data.generated.hills.bagged | default dict }}
       {{ $pts := slice }}
       {{ range $target.hills }}
         {{ $u := cond .bagged (printf "%shills/%s/" $root .slug) (printf "https://www.hill-bagging.co.uk/mountaindetails.php?rf=%d" (int .id)) }}
-        {{ $pts = $pts | append (dict "name" .name "lat" .lat "lon" .lon "metres" .metres "bagged" .bagged "url" $u) }}
+        {{ $years := slice }}
+        {{ if .bagged }}
+          {{ $ascs := .ascents | default slice }}
+          {{ if not $ascs }}
+            {{ with index $baggedMap .slug }}{{ $ascs = .ascents | default slice }}{{ end }}
+          {{ end }}
+          {{ range $ascs }}
+            {{ if and .date (ge (len .date) 4) }}
+              {{ $y := substr .date 0 4 }}
+              {{ if not (in $years $y) }}{{ $years = $years | append $y }}{{ end }}
+            {{ end }}
+          {{ end }}
+          {{ if and (not $years) .first_date (ge (len .first_date) 4) }}
+            {{ $years = $years | append (substr .first_date 0 4) }}
+          {{ end }}
+        {{ end }}
+        {{ $pt := dict "name" .name "lat" .lat "lon" .lon "metres" .metres "bagged" .bagged "url" $u }}
+        {{ if $years }}{{ $pt = merge $pt (dict "years" $years) }}{{ end }}
+        {{ $pts = $pts | append $pt }}
       {{ end }}
-      <div class="walk-map" data-point-style="hill" data-points='{{ $pts | jsonify }}'></div>
+      <div class="map-cat-filters" id="hill-status-filters" role="group" aria-label="Filter hills by status"></div>
+      <div class="map-year-filters" id="hill-year-filters" role="group" aria-label="Filter bagged hills by year"></div>
+      <div class="walk-map" data-point-style="hill" data-status-filter-id="hill-status-filters" data-year-filter-id="hill-year-filters" data-points='{{ $pts | jsonify }}'></div>
 
-      {{ $baggedMap := hugo.Data.generated.hills.bagged | default dict }}
       <table class="data-table mobile-card-table hills-table" data-sortable>
         <thead>
           <tr>

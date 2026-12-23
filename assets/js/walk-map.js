@@ -2745,12 +2745,14 @@
       L.control.layers(layers).addTo(map);
       addFullscreenControl(map, el);
       const isHillMap = el.dataset.pointStyle === "hill";
+      const statusFilterEl = el.dataset.statusFilterId ? document.getElementById(el.dataset.statusFilterId) : null;
+      const yearFilterEl = el.dataset.yearFilterId ? document.getElementById(el.dataset.yearFilterId) : null;
       try {
-        const pts = JSON.parse(el.dataset.points || "[]");
-        const bounds = [];
-        pts.forEach((p) => {
-          if (p.lat == null || p.lon == null) return;
-          bounds.push([p.lat, p.lon]);
+        const rawPts = JSON.parse(el.dataset.points || "[]");
+        const pts = rawPts.filter((p) => p && p.lat != null && p.lon != null);
+        const markerGroup = L.featureGroup().addTo(map);
+
+        const entries = pts.map((p) => {
           let m;
           if (isHillMap) {
             const cls = p.bagged
@@ -2767,15 +2769,156 @@
               icon,
               title: titleText,
               zIndexOffset: p.bagged ? 100 : 0,
-            }).addTo(map);
+            });
           } else {
             const color = p.bagged ? "#6db87a" : "#cc9933";
-            m = L.circleMarker([p.lat, p.lon], { radius: 5, color, fillColor: color, fillOpacity: 0.85 }).addTo(map);
+            m = L.circleMarker([p.lat, p.lon], { radius: 5, color, fillColor: color, fillOpacity: 0.85 });
           }
           const link = p.url ? `<a href="${p.url}">${escapeHtml(p.name)}</a>` : escapeHtml(p.name);
           m.bindPopup(`${link}${p.metres ? " (" + Number(p.metres).toLocaleString("en-GB") + " m)" : ""}`);
+          const years = Array.isArray(p.years) ? p.years.map(String) : [];
+          return { p, marker: m, bagged: Boolean(p.bagged), years };
         });
-        if (bounds.length) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 12 });
+
+        let activeStatus = "all";
+        const selectedYears = new Set();
+
+        function applyHillFilters() {
+          markerGroup.clearLayers();
+          const hasYearFilter = selectedYears.size > 0;
+          const visibleBounds = [];
+          entries.forEach((item) => {
+            let show = true;
+            if (activeStatus === "bagged") show = item.bagged;
+            else if (activeStatus === "unbagged") show = !item.bagged;
+            if (show && hasYearFilter) {
+              show = item.bagged && item.years.some((y) => selectedYears.has(y));
+            }
+            if (show) {
+              markerGroup.addLayer(item.marker);
+              visibleBounds.push([item.p.lat, item.p.lon]);
+            }
+          });
+          if (visibleBounds.length) {
+            map.fitBounds(visibleBounds, { padding: [24, 24], maxZoom: 12 });
+          }
+          if (statusFilterEl) {
+            statusFilterEl.querySelectorAll(".map-filter-pill[data-status]").forEach(function (btn) {
+              const active = btn.dataset.status === activeStatus;
+              btn.classList.toggle("is-active", active);
+              btn.setAttribute("aria-pressed", active ? "true" : "false");
+            });
+          }
+          if (yearFilterEl) {
+            const allYears = !hasYearFilter;
+            yearFilterEl.querySelectorAll(".map-filter-pill[data-year]").forEach(function (btn) {
+              const y = btn.dataset.year;
+              const active = y === "all" ? allYears && activeStatus !== "unbagged" : selectedYears.has(y);
+              btn.classList.toggle("is-active", active);
+              btn.setAttribute("aria-pressed", active ? "true" : "false");
+            });
+          }
+        }
+
+        if (isHillMap && statusFilterEl && entries.length) {
+          const totalCount = entries.length;
+          const baggedCount = entries.filter((e) => e.bagged).length;
+          const unbaggedCount = totalCount - baggedCount;
+          statusFilterEl.innerHTML =
+            `<button type="button" class="map-filter-pill is-active" data-status="all" aria-pressed="true">` +
+              `All <span class="pill-count">(${totalCount.toLocaleString("en-GB")})</span></button>` +
+            `<button type="button" class="map-filter-pill" data-status="bagged" aria-pressed="false">` +
+              `<span class="map-cat-swatch" style="background:#2e7d32;"></span>` +
+              `Bagged <span class="pill-count">(${baggedCount.toLocaleString("en-GB")})</span></button>` +
+            `<button type="button" class="map-filter-pill" data-status="unbagged" aria-pressed="false">` +
+              `<span class="map-cat-swatch" style="background:#b91c1c;"></span>` +
+              `Unbagged <span class="pill-count">(${unbaggedCount.toLocaleString("en-GB")})</span></button>`;
+          statusFilterEl.addEventListener("click", function (ev) {
+            const btn = ev.target.closest(".map-filter-pill[data-status]");
+            if (!btn) return;
+            activeStatus = btn.dataset.status || "all";
+            if (activeStatus !== "bagged") {
+              selectedYears.clear();
+            }
+            applyHillFilters();
+          });
+        }
+
+        if (isHillMap && yearFilterEl) {
+          const yearCounts = new Map();
+          let baggedWithYear = 0;
+          entries.forEach((item) => {
+            if (!item.bagged || !item.years.length) return;
+            baggedWithYear += 1;
+            item.years.forEach((y) => {
+              yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
+            });
+          });
+          const years = Array.from(yearCounts.keys()).sort((a, b) => b.localeCompare(a));
+          if (years.length >= 1) {
+            const decades = [];
+            const seenDec = new Set();
+            years.forEach(function (y) {
+              const dec = Math.floor(parseInt(y, 10) / 10) * 10;
+              if (!isNaN(dec) && !seenDec.has(dec)) {
+                seenDec.add(dec);
+                decades.push(dec);
+              }
+            });
+            decades.sort((a, b) => b - a);
+
+            const maxYear = parseInt(years[0], 10);
+            const minYear = parseInt(years[years.length - 1], 10);
+            const singleRow = decades.length === 1;
+            const gridCells = [];
+            decades.forEach(function (dec) {
+              for (let offset = 9; offset >= 0; offset--) {
+                const yVal = dec + offset;
+                if (yVal > maxYear || yVal < minYear) {
+                  if (!singleRow) {
+                    gridCells.push(`<span class="map-year-spacer" aria-hidden="true"></span>`);
+                  }
+                  continue;
+                }
+                const yStr = String(yVal);
+                const cnt = yearCounts.get(yStr);
+                if (cnt) {
+                  gridCells.push(
+                    `<button type="button" class="map-filter-pill" data-year="${yStr}" aria-pressed="false" title="${yStr}: ${cnt} ${cnt === 1 ? "hill" : "hills"}">${yStr}</button>`
+                  );
+                } else {
+                  gridCells.push(
+                    `<button type="button" class="map-filter-pill is-empty" disabled aria-disabled="true">${yStr}</button>`
+                  );
+                }
+              }
+            });
+
+            yearFilterEl.innerHTML =
+              `<div class="map-year-all-row">` +
+                `<button type="button" class="map-filter-pill is-active" data-year="all" aria-pressed="true">` +
+                  `All years <span class="pill-count">(${baggedWithYear.toLocaleString("en-GB")})</span></button>` +
+              `</div>` +
+              `<div class="map-year-grid${singleRow ? " map-year-grid--single" : ""}">${gridCells.join("")}</div>`;
+            yearFilterEl.addEventListener("click", function (ev) {
+              const btn = ev.target.closest(".map-filter-pill[data-year]");
+              if (!btn || btn.disabled) return;
+              const y = btn.dataset.year;
+              if (y === "all") {
+                selectedYears.clear();
+                if (activeStatus === "unbagged") activeStatus = "bagged";
+              } else {
+                if (selectedYears.has(y)) selectedYears.delete(y);
+                else selectedYears.add(y);
+                if (selectedYears.size === years.length) selectedYears.clear();
+                activeStatus = "bagged";
+              }
+              applyHillFilters();
+            });
+          }
+        }
+
+        applyHillFilters();
       } catch (e) {}
     });
   });

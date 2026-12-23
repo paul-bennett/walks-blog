@@ -490,4 +490,67 @@ def test_hill_list_multi_ascent_dropdown(tmp_path: Path):
     assert re.search(r'class="?hill-ascents-more"?', munros_html)
     assert re.search(r'>3</summary>', munros_html)
     assert "2023-08-12" in munros_html and "2025-05-01" in munros_html
+    # Issue #177: hill map filter containers and per-hill ascent years
+    assert 'id="hill-status-filters"' in munros_html or "id=hill-status-filters" in munros_html
+    assert 'id="hill-year-filters"' in munros_html or "id=hill-year-filters" in munros_html
+    assert 'data-status-filter-id="hill-status-filters"' in munros_html or "data-status-filter-id=hill-status-filters" in munros_html
+    assert 'data-year-filter-id="hill-year-filters"' in munros_html or "data-year-filter-id=hill-year-filters" in munros_html
+    assert '"years":["2020","2023","2025"]' in munros_html
+
+
+def test_category_maps_and_prominent_subcategories(tmp_path: Path):
+    """Issue #178: both group-only and direct-post category pages render prominent subcategory tables and route maps."""
+    site = create_rich_site(tmp_path)
+    # Add a direct post in Walks so /categories/walks/ is rendered via term.html (like the live blog)
+    direct = site / "content" / "posts" / "2026" / "06" / "15" / "direct-walk"
+    direct.mkdir(parents=True)
+    pts = [(56.85 + i * 0.001, -5.05, 100.0 + i * 5.0, f"2026-06-15T10:0{i}:00Z") for i in range(6)]
+    (direct / "route.gpx").write_text(make_gpx([pts], name="Direct Walk"), encoding="utf-8")
+    (direct / "index.md").write_text(
+        """---
+title: "Direct Walk"
+slug: "direct-walk"
+subtitle: "Direct post in Walks"
+date: 2026-06-15T10:00:00Z
+categories: ["Walks"]
+distance_mi: 2.0
+ascent_m: 30
+---
+A walk categorised directly under Walks.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site).returncode == 0
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+
+    # Generated category GeoJSONs exist and contain features
+    for slug in ("walks", "hill-walks", "munros"):
+        gj_path = out / "generated" / "categories" / f"{slug}.geojson"
+        assert gj_path.is_file(), f"Missing generated category map: {gj_path}"
+        gj = json.loads(gj_path.read_text(encoding="utf-8"))
+        assert gj["type"] == "FeatureCollection" and len(gj["features"]) >= 1
+
+    # Chained walk (example-coast-path) uses walks/<slug>.geojson, not duplicated under categories/
+    assert (out / "generated" / "walks" / "example-coast-path.geojson").is_file()
+    assert not (out / "generated" / "categories" / "example-coast-path.geojson").exists()
+
+    # Non-walk category without tracks (General) should not emit a category map
+    assert not (out / "generated" / "categories" / "general.geojson").exists()
+
+    # /categories/walks/ (term.html with direct posts + children) shows Sub-categories table and category map
+    walks_html = (out / "categories" / "walks" / "index.html").read_text(encoding="utf-8")
+    assert "<h2>Sub-categories</h2>" in walks_html
+    assert "data-table" in walks_html
+    assert "Example Coast Path" in walks_html and "Hill Walks" in walks_html
+    assert "generated/categories/walks.geojson" in walks_html
+
+    # /categories/hill-walks/ (group.html) shows Sub-categories table and category map
+    hill_walks_html = (out / "categories" / "hill-walks" / "index.html").read_text(encoding="utf-8")
+    assert "<h2>Sub-categories</h2>" in hill_walks_html
+    assert "data-table" in hill_walks_html
+    assert "Munros" in hill_walks_html
+    assert "generated/categories/hill-walks.geojson" in hill_walks_html
+
 

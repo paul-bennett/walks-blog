@@ -161,8 +161,9 @@
       <h1 class="post-title">{{ .Title }}</h1>
       <p style="margin:0;color:var(--text-muted);">{{ partial "num.html" (len .Pages) }} direct posts · <a href="{{ printf "%sindex.xml" .RelPermalink }}">RSS feed</a></p>
       {{ if and $stats (gt $stats.distance_mi 0) }}
-      <div class="walk-summary" style="margin-top:0.9rem;margin-bottom:0;">
+      <div class="walk-summary" style="margin-top:0.9rem;">
         <div class="walk-stats-grid">
+          <div><span class="walk-stat-label">Posts:</span><strong>{{ partial "num.html" $stats.posts }}</strong></div>
           <div><span class="walk-stat-label">Total distance:</span><strong>{{ partial "num.html" $stats.distance_mi }} mi</strong> ({{ partial "num.html" $stats.distance_km }} km)</div>
           {{ if gt $stats.ascent_m 0 }}<div><span class="walk-stat-label">Total ascent:</span><strong>{{ partial "num.html" $stats.ascent_m }} m</strong> ({{ partial "num.html" $stats.ascent_ft }} ft)</div>{{ end }}
           {{ if gt $stats.duration_min 0 }}<div><span class="walk-stat-label">Total time:</span><strong>{{ $stats.duration_human }}</strong></div>{{ end }}
@@ -171,14 +172,10 @@
       {{ end }}
       {{ if eq .Data.Plural "categories" }}
         {{ $cnode := index ((hugo.Data.generated.taxonomy_tree.categories).nodes | default dict) $slug }}
-        {{ with $cnode.children }}
-        <div style="margin-top:1rem;">
-          <strong>Sub-categories:</strong>
-          {{ range . }}
-            <a class="badge" href="{{ .url | relURL }}">{{ .name }} ({{ partial "num.html" .totals.posts }})</a>
-          {{ end }}
-        </div>
+        {{ if and $cnode $cnode.has_map }}
+          <div class="walk-map" data-geojson="{{ partial "rel-root.html" . }}generated/categories/{{ $slug }}.geojson" data-root="{{ partial "rel-root.html" . }}"></div>
         {{ end }}
+        {{ partial "category-children.html" (dict "children" $cnode.children) }}
       {{ end }}
     </div>
 

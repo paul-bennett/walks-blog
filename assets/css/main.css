@@ -239,6 +239,7 @@ blockquote {
   gap: 0.4rem;
   margin: 0.75rem 0 0.25rem;
 }
+.map-cat-filters:empty,
 .map-year-filters:empty {
   display: none;
 }

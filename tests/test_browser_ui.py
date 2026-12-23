@@ -401,3 +401,61 @@ Three sections with one short gap and one long gap.
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_hill_map_status_and_year_filters(browser, staging_server_url):
+    """Issue #177: hill list maps filter markers by All / Bagged / Unbagged and per-year pills."""
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/hills/marilyns/", wait_until="load")
+        assert page_errors == []
+
+        all_btn = page.locator('#hill-status-filters .map-filter-pill[data-status="all"]')
+        bagged_btn = page.locator('#hill-status-filters .map-filter-pill[data-status="bagged"]')
+        unbagged_btn = page.locator('#hill-status-filters .map-filter-pill[data-status="unbagged"]')
+        all_btn.wait_for(state="visible", timeout=8000)
+
+        # Default (All): 1 bagged + 1 unbagged marker
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 1
+
+        # Bagged only
+        bagged_btn.click()
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 0
+
+        # Unbagged only
+        unbagged_btn.click()
+        assert page.locator(".map-hill-marker-bagged").count() == 0
+        assert page.locator(".map-hill-marker-unbagged").count() == 1
+
+        # Clicking year pill (2025) switches to bagged hills from 2025
+        year_btn = page.locator('#hill-year-filters .map-filter-pill[data-year="2025"]')
+        year_btn.wait_for(state="visible", timeout=5000)
+        year_btn.click()
+        assert "is-active" in (bagged_btn.get_attribute("class") or "")
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 0
+
+        # Back to All restores both markers
+        all_btn.click()
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 1
+        assert page_errors == []
+    finally:
+        ctx.close()
+
+
+def test_category_page_map_and_subcategories(browser, staging_server_url):
+    """Issue #178: category pages render prominent Sub-categories table and interactive route map."""
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        page.goto(f"{staging_server_url}/categories/walks/", wait_until="load")
+        assert page_errors == []
+        assert page.locator("h2", has_text="Sub-categories").is_visible()
+        assert page.locator("table.data-table a", has_text="Example Coast Path").is_visible()
+        page.locator(".leaflet-overlay-pane path.leaflet-interactive").first.wait_for(state="attached", timeout=8000)
+        assert page_errors == []
+    finally:
+        ctx.close()
+
