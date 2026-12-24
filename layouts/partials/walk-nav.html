@@ -3,23 +3,27 @@
   {{ range $wslug, $nav := $navs }}
   <div class="walk-nav">
     <div class="walk-nav-prev">
-      {{ with $nav.prev }}
-        {{ if .url }}&laquo; <a href="{{ .url }}">{{ .place }}</a>{{ else }}&laquo; <span class="unlinked-stage">{{ .place }}</span>{{ end }}
-      {{ end }}
+      {{- $prevs := $nav.prev_links -}}
+      {{- if and (not $prevs) $nav.prev }}{{ $prevs = slice $nav.prev }}{{ end -}}
+      {{- range $prevs }}
+      <span class="walk-nav-link">{{ if .url }}&laquo; <a href="{{ .url }}">{{ .place }}</a>{{ else }}&laquo; <span class="unlinked-stage">{{ .place }}</span>{{ end }}</span>
+      {{- end }}
     </div>
     <div class="walk-trail-name">
       <a href="{{ printf "/categories/%s/" $nav.walk_slug | relURL }}">{{ $nav.walk_name }}</a>
     </div>
     <div class="walk-nav-next">
-      {{ with $nav.next }}
-        {{ if .url }}<a href="{{ .url }}">{{ .place }}</a> &raquo;{{ else }}<span class="unlinked-stage">{{ .place }}</span> &raquo;{{ end }}
-      {{ end }}
+      {{- $nexts := $nav.next_links -}}
+      {{- if and (not $nexts) $nav.next }}{{ $nexts = slice $nav.next }}{{ end -}}
+      {{- range $nexts }}
+      <span class="walk-nav-link">{{ if .url }}<a href="{{ .url }}">{{ .place }}</a> &raquo;{{ else }}<span class="unlinked-stage">{{ .place }}</span> &raquo;{{ end }}</span>
+      {{- end }}
     </div>
     <div class="walk-stage-stats">
       {{- if $nav.completed -}}
-        Stage {{ partial "num.html" $nav.stage_num }} of {{ partial "num.html" $nav.stage_total }} — {{ partial "num.html" $nav.cum_mi }} of {{ partial "num.html" $nav.total_mi }} mi walked to date
+        Stage {{ partial "num.html" $nav.stage_num }} of {{ partial "num.html" $nav.stage_total }}{{ with $nav.branch }} ({{ . }}){{ end }} — {{ partial "num.html" $nav.cum_mi }} of {{ partial "num.html" $nav.total_mi }} mi walked to date
       {{- else -}}
-        Stage {{ partial "num.html" $nav.stage_num }} — {{ partial "num.html" $nav.cum_mi }} mi walked to date
+        Stage {{ partial "num.html" $nav.stage_num }}{{ with $nav.branch }} ({{ . }}){{ end }} — {{ partial "num.html" $nav.cum_mi }} mi walked to date
       {{- end -}}
     </div>
   </div>

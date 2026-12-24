@@ -68,6 +68,8 @@ Customise Site Lint thresholds and allow-lists (see [`docs/LINTING.md`](LINTING.
 | `categories` | list of strings | Must match entries in `data/taxonomy_tree.yaml`. |
 | `tags` | list of strings | Free-form post tags. |
 | `start`, `end` | string | Walk start and finish place names (auto-parsed from `title` if containing `→`). |
+| `branch` / `branches` | string / map | Optional branch label for spurs, loops, or alternatives (e.g. `branch: "Inland alternative"`, or per-walk `branches: { <walk-slug>: "Spur" }`). Shown as an inline badge in the trail's Stages table and used to disambiguate fork links in `walk-nav`. |
+| `walk_nav` | map | Optional per-walk navigation override (`walk_nav: { <walk-slug>: { prev: ..., next: ..., branch: ... } }`) where `prev`/`next` accept a stage URL/slug, list of URLs/slugs, or `[]` to suppress. |
 | `distance_mi` / `distance_km` | number | Walk distance (supply either; the other is calculated automatically). |
 | `ascent_m` | number | Total ascent in **metres**. |
 | `duration` | string (`"H:MM"`) | Quoted duration string (e.g. `"3:45"`). |
