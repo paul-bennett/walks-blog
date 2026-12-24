@@ -74,6 +74,17 @@ DEFAULT_TRACK_STYLES = {
         "dash_array": "",
         "overview": True,
     },
+    "reconstructed": {
+        "label": "Reconstructed route",
+        "aliases": ["approx", "approximate", "ghost", "recreated"],
+        "pattern": "chevrons",
+        "colour": "category",
+        "opacity": 0.92,
+        "weight": 4.0,
+        "dash_array": "",
+        "ghost": True,
+        "overview": True,
+    },
 }
 
 # Default per-day colour palette for multi-day write-ups ("category" inherits the post's category colour)

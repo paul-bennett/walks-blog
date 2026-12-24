@@ -1027,3 +1027,119 @@ Three days out camping.
     assert detail2["cruach-ardrain-test-2003"]["ascents"][0]["date"] == "2023-06-04"
     rj2 = json.loads(rj_path.read_text(encoding="utf-8"))
     assert [s["style"] for s in rj2["properties"].get("elevation_segment_styles") or []] == ["day-1", "day-2", "day-3"]
+
+
+def test_reconstructed_ghost_track_style(tmp_path: Path):
+    """Issue #192: composable reconstructed (approx/ghost) track style across walk, cycle, ferry, approach, overview, and GPX."""
+    import xml.etree.ElementTree as ET
+    from walks_lib.track_styles import detect_styles_from_filename, load_track_styles_config, resolve_style_spec
+
+    site = create_rich_site(tmp_path)
+    theme_root = Path(__file__).resolve().parent.parent
+    styles, def_style = load_track_styles_config(site, theme_root)
+    assert "reconstructed" in styles
+    assert styles["reconstructed"]["ghost"] is True
+
+    # Filename alias detection and composition
+    assert detect_styles_from_filename("1999-05-01-approx.gpx", styles, default_style=def_style) == ["reconstructed"]
+    assert detect_styles_from_filename("1999-05-01-ghost.gpx", styles, default_style=def_style) == ["reconstructed"]
+    assert detect_styles_from_filename("1999-05-01-approx-bike.gpx", styles, default_style=def_style) == [
+        "reconstructed",
+        "cycle",
+    ]
+    assert detect_styles_from_filename("1999-05-01-approx-ferry.gpx", styles, default_style=def_style) == [
+        "reconstructed",
+        "ferry",
+    ]
+    assert detect_styles_from_filename("1999-05-01-approx-approach-bike.gpx", styles, default_style=def_style) == [
+        "reconstructed",
+        "approach",
+        "cycle",
+    ]
+
+    # Resolved composed specs preserve pattern, colour, overview, and ghost flag
+    sp_walk = resolve_style_spec(["reconstructed"], styles, "#2b6cb0")
+    assert sp_walk["style"] == "reconstructed"
+    assert sp_walk["pattern"] == "chevrons"
+    assert sp_walk["colour"] == "#2b6cb0"
+    assert sp_walk["ghost"] is True
+    assert sp_walk["overview"] is True
+
+    sp_bike = resolve_style_spec(["approx", "bike"], styles, "#2b6cb0")
+    assert sp_bike["style"] == "cycle+reconstructed"
+    assert sp_bike["pattern"] == "cycle"
+    assert sp_bike["colour"] == "#2b6cb0"
+    assert sp_bike["ghost"] is True
+    assert sp_bike["overview"] is True
+
+    sp_ferry = resolve_style_spec(["approx", "ferry"], styles, "#2b6cb0")
+    assert sp_ferry["style"] == "ferry+reconstructed"
+    assert sp_ferry["pattern"] == "ferry"
+    assert sp_ferry["ghost"] is True
+    assert sp_ferry["overview"] is True
+
+    sp_app_bike = resolve_style_spec(["approx", "approach", "bike"], styles, "#2b6cb0")
+    assert sp_app_bike["style"] == "approach+cycle+reconstructed"
+    assert sp_app_bike["pattern"] == "cycle"
+    assert sp_app_bike["ghost"] is True
+    assert sp_app_bike["overview"] is False
+
+    # End-to-end prebuild with reconstructed walk + reconstructed bike + reconstructed approach bike
+    pdir = site / "content" / "posts" / "1999" / "05" / "01" / "historic-walk"
+    pdir.mkdir(parents=True)
+    seg_walk = [(56.9200 + i * 0.0005, -5.1200, 120.0 + i * 20.0, f"1999-05-01T09:0{i}:00Z") for i in range(4)]
+    seg_bike = [(56.9225 + i * 0.0005, -5.1200, 180.0 - i * 10.0, f"1999-05-01T10:0{i}:00Z") for i in range(4)]
+    seg_app = [(56.9180 + i * 0.0004, -5.1200, 90.0, f"1999-05-01T08:0{i}:00Z") for i in range(4)]
+    (pdir / "1999-05-01-approx.gpx").write_text(make_gpx([seg_walk], name="Walk"), encoding="utf-8")
+    (pdir / "1999-05-01-approx-bike.gpx").write_text(make_gpx([seg_bike], name="Bike"), encoding="utf-8")
+    (pdir / "1999-05-01-approx-approach-bike.gpx").write_text(make_gpx([seg_app], name="Approach"), encoding="utf-8")
+    (pdir / "index.md").write_text(
+        """---
+title: "Historic Walk"
+slug: "historic-walk"
+subtitle: "Reconstructed from memory"
+date: 1999-05-01T09:00:00Z
+categories: ["Walks"]
+---
+A pre-2001 walk with reconstructed GPX tracks.
+""",
+        encoding="utf-8",
+    )
+
+    res = run_prebuild(site)
+    assert res.returncode == 0, res.stderr
+
+    rj = json.loads((site / "static" / "generated" / "routes" / "1999-05-01-historic-walk.json").read_text(encoding="utf-8"))
+    # Reconstructed tracks are emitted in styled_tracks (not plain default walk geometry)
+    assert rj["geometry"] is None
+    styled = rj["properties"].get("styled_tracks") or []
+    by_style = {st["style"]: st for st in styled}
+    assert set(by_style.keys()) == {"reconstructed", "cycle+reconstructed", "approach+cycle+reconstructed"}
+    assert by_style["reconstructed"]["pattern"] == "chevrons"
+    assert by_style["reconstructed"]["ghost"] is True
+    assert by_style["cycle+reconstructed"]["pattern"] == "cycle"
+    assert by_style["cycle+reconstructed"]["ghost"] is True
+    assert by_style["approach+cycle+reconstructed"]["overview"] is False
+    assert by_style["approach+cycle+reconstructed"]["ghost"] is True
+
+    # Legend and elevation metadata carry ghost: True
+    legend = rj["properties"].get("track_legend") or []
+    assert len(legend) == 3
+    assert all(item.get("ghost") is True for item in legend)
+    elev_styles = rj["properties"].get("elevation_segment_styles") or []
+    assert len(elev_styles) == 3
+    assert all(es.get("ghost") is True for es in elev_styles)
+
+    # Overview GeoJSON includes reconstructed walk & bike (excluding approach) and propagates ghost: True
+    all_gj = json.loads((site / "static" / "generated" / "all_routes.geojson").read_text(encoding="utf-8"))
+    hist_feats = [f for f in all_gj["features"] if f["properties"].get("url") == "/1999/05/01/historic-walk/"]
+    assert len(hist_feats) == 2
+    assert {f["properties"].get("style") for f in hist_feats} == {"reconstructed", "cycle+reconstructed"}
+    assert all(f["properties"].get("ghost") is True for f in hist_feats)
+
+    # Downloadable GPX names include "Reconstructed route"
+    gpx_root = ET.fromstring((site / "static" / "generated" / "routes" / "1999-05-01-historic-walk.gpx").read_text(encoding="utf-8"))
+    ns = {"gpx": "http://www.topografix.com/GPX/1/1"}
+    trk_names = [t.findtext("gpx:name", default="", namespaces=ns) for t in gpx_root.findall("gpx:trk", ns)]
+    assert any("Reconstructed route" in n for n in trk_names), f"Unexpected track names: {trk_names}"
+

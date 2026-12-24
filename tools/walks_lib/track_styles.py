@@ -97,6 +97,10 @@ def load_track_styles_config(root: Path, theme_root: Path) -> Tuple[Dict[str, Di
                     pass
             if "overview" in spec and spec["overview"] is not None:
                 base["overview"] = bool(spec["overview"])
+            if "ghost" in spec and spec["ghost"] is not None:
+                base["ghost"] = bool(spec["ghost"])
+            else:
+                base.setdefault("ghost", False)
             if not base.get("label"):
                 base["label"] = k.replace("-", " ").replace("_", " ").title()
             styles[k] = base
@@ -249,6 +253,9 @@ def resolve_style_spec(
     # Compose overview: excluded if ANY component style has overview: false
     overview = all(bool(sp.get("overview", True)) for sp in specs)
 
+    # Compose ghost: enabled if ANY component style has ghost: true (e.g. reconstructed + bike)
+    ghost = any(bool(sp.get("ghost", False)) for sp in specs)
+
     # Compose label: join unique labels
     label_parts: List[str] = []
     for k, sp in zip(keys, specs):
@@ -283,6 +290,8 @@ def resolve_style_spec(
                 pass
         if overrides.get("overview") is not None:
             overview = bool(overrides["overview"])
+        if overrides.get("ghost") is not None:
+            ghost = bool(overrides["ghost"])
 
     return {
         "style": canonical_key,
@@ -293,6 +302,7 @@ def resolve_style_spec(
         "weight": weight,
         "dash_array": dash_array,
         "overview": overview,
+        "ghost": ghost,
     }
 
 
@@ -485,17 +495,18 @@ def build_styled_tracks(
     raw_elev_pieces: List[Tuple[Tuple, Dict, List[Tuple]]] = []
 
     def register_legend(spec: Dict) -> None:
-        lkey = (spec["style"], spec["colour"], spec["pattern"])
+        lkey = (spec["style"], spec["colour"], spec["pattern"], bool(spec.get("ghost", False)))
         if lkey not in seen_legend:
             seen_legend.add(lkey)
-            legend_order.append(
-                {
-                    "style": spec["style"],
-                    "label": spec["label"],
-                    "pattern": spec["pattern"],
-                    "colour": spec["colour"],
-                }
-            )
+            item = {
+                "style": spec["style"],
+                "label": spec["label"],
+                "pattern": spec["pattern"],
+                "colour": spec["colour"],
+            }
+            if spec.get("ghost"):
+                item["ghost"] = True
+            legend_order.append(item)
 
     for fi, (fname, raw_segs) in enumerate(parsed_files):
         if not raw_segs:
@@ -539,6 +550,7 @@ def build_styled_tracks(
                 or file_override.get("color") is not None
                 or file_override.get("pattern") is not None
                 or file_override.get("overview") is not None
+                or file_override.get("ghost") is not None
             )
         else:
             fn_styles = detect_styles_from_filename(fname, track_styles, default_style=default_style)
@@ -573,9 +585,10 @@ def build_styled_tracks(
                         and eff_sp["pattern"] == "chevrons"
                         and eff_sp["colour"] == category_colour
                         and eff_sp["overview"] is True
+                        and not eff_sp.get("ghost", False)
                         and not base_is_custom
                     )
-                    elev_is_default = eff_sp["style"] == default_style
+                    elev_is_default = eff_sp["style"] == default_style and not eff_sp.get("ghost", False)
                     put_in_walk_segs = is_plain_default
                     if is_multi_day and day_ymd and day_ymd in day_info:
                         dinfo = day_info[day_ymd]
@@ -602,6 +615,8 @@ def build_styled_tracks(
                         "dash_array": eff_sp["dash_array"],
                         "is_default": elev_is_default,
                     }
+                    if eff_sp.get("ghost"):
+                        elev_meta["ghost"] = True
                     ft = _first_pt_time(run_pts)
                     raw_elev_pieces.append(((ft == "", ft, fi, si, pi, di), elev_meta, list(run_pts)))
                     if put_in_walk_segs:
@@ -617,6 +632,7 @@ def build_styled_tracks(
                             eff_sp["dash_array"],
                             eff_sp["overview"],
                             eff_sp.get("overview_colour", ""),
+                            bool(eff_sp.get("ghost", False)),
                         )
                         if gkey not in grouped:
                             grouped[gkey] = {**eff_sp, "coords": []}

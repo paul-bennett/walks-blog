@@ -74,3 +74,12 @@ styles:
     opacity: 0.9
     weight: 3.5
     overview: true
+  reconstructed:
+    label: "Reconstructed route"
+    aliases: [approx, approximate, ghost, recreated]
+    pattern: chevrons
+    colour: category
+    opacity: 0.92
+    weight: 4
+    ghost: true
+    overview: true

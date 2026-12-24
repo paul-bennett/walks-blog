@@ -453,6 +453,8 @@ def main():
                 st_props["weight"] = st["weight"]
                 if st.get("dash_array"):
                     st_props["dash_array"] = st["dash_array"]
+                if st.get("ghost"):
+                    st_props["ghost"] = True
                 if st["pattern"] == "ferry":
                     st_props["kind"] = "ferry"
                 dest.append(
