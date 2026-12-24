@@ -96,6 +96,7 @@ from walks_lib.hills import (
     build_hills_data,
     compress_number_ranges,
     compute_bag_numbers,
+    extract_hill_dates,
     first_ascent_keys,
     hill_list_singular,
     load_dobih,
@@ -103,7 +104,7 @@ from walks_lib.hills import (
 )
 from walks_lib.lint import print_lint_summary, run_staging_maintenance
 from walks_lib.nearby import build_nearby_posts
-from walks_lib.track_styles import build_styled_tracks, load_track_styles_config
+from walks_lib.track_styles import build_styled_tracks, load_day_colours, load_track_styles_config
 from walks_lib.tracks import (
     _extract_ferries_from_segments,
     _ferry_coords_distance_m,
@@ -423,6 +424,7 @@ def main():
     # Load track cache (non-public metadata stored in data/generated/track_cache.json;
     # route geometry & elevation are read directly from cached static/generated/routes/<key>.json)
     track_styles, default_track_style = load_track_styles_config(root, theme_root)
+    day_colours = load_day_colours(root, theme_root)
 
     def _append_overview_features(
         dest: List[Dict],
@@ -444,7 +446,7 @@ def main():
                 if not st.get("overview", True) or not st.get("coords"):
                     continue
                 st_props = dict(base_props)
-                st_props["color"] = st.get("colour") or st.get("color") or base_props.get("color")
+                st_props["color"] = st.get("overview_colour") or st.get("colour") or st.get("color") or base_props.get("color")
                 st_props["style"] = st["style"]
                 st_props["pattern"] = st["pattern"]
                 st_props["opacity"] = st["opacity"]
@@ -599,6 +601,18 @@ def main():
         elev_gap_labels: List[Optional[str]] = []
         raw_hills = fm.get("hills")
         hills = []
+        gpx_hill_dates: Dict[str, str] = {}
+        fm_hill_dates: Dict[str, str] = {}
+        raw_hill_dates = fm.get("hill_dates")
+        if isinstance(raw_hill_dates, dict):
+            for _hk, _hv in raw_hill_dates.items():
+                try:
+                    _hid_key = str(int(_hk))
+                except (TypeError, ValueError):
+                    continue
+                _hd_str = str(_hv or "").strip()[:10]
+                if len(_hd_str) == 10 and _hd_str[4] == "-" and _hd_str[7] == "-":
+                    fm_hill_dates[_hid_key] = _hd_str
         post_near_misses: List[Dict] = []
         post_walk_segs: List[List[List[float]]] = []
         post_styled_tracks: List[Dict] = []
@@ -717,6 +731,7 @@ def main():
                 elev_gap_labels = list(cached_meta.get("elevation_gap_labels") or [])
                 if dobih_hills:
                     cached_hill_order = cached_meta.get("hill_order") or {}
+                    gpx_hill_dates = dict(cached_meta.get("hill_dates") or {})
                     if not fm.get("hills_reviewed"):
                         matched = [int(h) for h in (cached_meta.get("matched_hills") or [])]
                         hills = _merge_hills_in_order(hills, matched, cached_hill_order)
@@ -788,6 +803,7 @@ def main():
                     matched_hills, raw_nears, hill_order = match_gpx_to_hills(
                         gpx_data["points"], dobih_hills, extra_ids=hills
                     )
+                    gpx_hill_dates = extract_hill_dates(gpx_data["points"], hill_order)
                     if not fm.get("hills_reviewed"):
                         hills = _merge_hills_in_order(hills, matched_hills, hill_order)
                         post_near_misses = [nm for nm in raw_nears if nm["id"] not in hills]
@@ -846,6 +862,7 @@ def main():
                         exclusion_zones=exclusion_zones,
                         default_track_policy=default_track_policy,
                         default_style=default_track_style,
+                        day_colours=day_colours,
                     )
                     if post_elev_legs and pub_gpx_data is not None:
                         styled_elev_data = _summarize_track_segments(
@@ -869,6 +886,7 @@ def main():
                         "raw_elapsed_min": int(gpx_data.get("elapsed_min") or 0),
                         "matched_hills": matched_hills,
                         "hill_order": hill_order,
+                        "hill_dates": gpx_hill_dates,
                         "near_misses": raw_nears,
                         "privacy_events": raw_privacy_events,
                         "track_gaps": track_gaps,
@@ -1244,6 +1262,7 @@ def main():
                 ),
                 "leg_count": leg_count,
                 "hills": hills,
+                "hill_dates": {**gpx_hill_dates, **fm_hill_dates},
                 "near_misses": post_near_misses,
                 "gpx": gpx_rel,
                 "track_color": track_color,

@@ -912,7 +912,118 @@ Stage writeup.
     assert ">Inland<" in cat_html and ">Cliff<" in cat_html and ">South Arm<" in cat_html
 
 
+def test_multiday_post_hill_dates_and_day_styling(tmp_path: Path):
+    """Issue #189 / blog-content#44: multi-day posts record per-hill ascent dates and distinguish days on map/elevation/GPX."""
+    import xml.etree.ElementTree as ET
 
+    site = create_rich_site(tmp_path)
+    # Add 3 distinct hills far from the exclusion zone (56.8000, -5.1000)
+    dobih_path = site / "data" / "dobih" / "hillcsv.csv"
+    dobih_path.write_text(
+        dobih_path.read_text(encoding="utf-8")
+        + '2001,An Caisteal Test,995.0,3264,NN378193,56.335000,-4.620000,"M,Ma",S,Crianlarich\n'
+        + '2002,Beinn Tulaichean Test,946.0,3104,NN416196,56.338000,-4.618000,"M,Ma",S,Crianlarich\n'
+        + '2003,Cruach Ardrain Test,1046.0,3432,NN409212,56.341000,-4.616000,"M,Ma",S,Crianlarich\n'
+        + '2004,Manual Override Hill,910.0,2986,NN420220,56.360000,-4.550000,"M,Ma",S,Crianlarich\n',
+        encoding="utf-8",
+    )
 
+    pdir = site / "content" / "posts" / "2023" / "06" / "04" / "wild-camp-test"
+    pdir.mkdir(parents=True)
+    day1 = [
+        (56.3340, -4.6210, 820.0, "2023-06-02T17:30:00Z"),
+        (56.3350, -4.6200, 995.0, "2023-06-02T19:30:00Z"),  # An Caisteal Test on 2023-06-02
+        (56.3360, -4.6195, 900.0, "2023-06-02T20:15:00Z"),
+    ]
+    day2 = [
+        (56.3365, -4.6190, 900.0, "2023-06-03T07:00:00Z"),
+        (56.3380, -4.6180, 946.0, "2023-06-03T12:00:00Z"),  # Beinn Tulaichean Test on 2023-06-03
+        (56.3395, -4.6170, 880.0, "2023-06-03T17:00:00Z"),
+    ]
+    day3 = [
+        (56.3400, -4.6165, 880.0, "2023-06-04T06:45:00Z"),
+        (56.3410, -4.6160, 1046.0, "2023-06-04T08:30:00Z"),  # Cruach Ardrain Test on 2023-06-04
+        (56.3420, -4.6150, 750.0, "2023-06-04T10:45:00Z"),
+    ]
+    (pdir / "2023-06-02.gpx").write_text(make_gpx([day1], name="Day 1"), encoding="utf-8")
+    (pdir / "2023-06-03.gpx").write_text(make_gpx([day2], name="Day 2"), encoding="utf-8")
+    (pdir / "2023-06-04.gpx").write_text(make_gpx([day3], name="Day 3"), encoding="utf-8")
+    (pdir / "index.md").write_text(
+        """---
+title: "Wild Camp Test"
+slug: "wild-camp-test"
+subtitle: "Three days in the hills"
+date: 2023-06-04T18:00:00Z
+categories: ["Walks"]
+hills: [2004]
+hill_dates:
+  2004: "2023-06-03"
+---
+Three days out camping.
+""",
+        encoding="utf-8",
+    )
 
+    res = run_prebuild(site, "--staging")
+    assert res.returncode == 0, res.stderr
 
+    # 1. Per-hill ascent dates recorded on their actual climb day in hills.json and hill-bagging.csv
+    detail = json.loads((site / "data" / "generated" / "hills.json").read_text(encoding="utf-8"))["bagged"]
+    assert detail["an-caisteal-test-2001"]["ascents"][0]["date"] == "2023-06-02"
+    assert detail["beinn-tulaichean-test-2002"]["ascents"][0]["date"] == "2023-06-03"
+    assert detail["cruach-ardrain-test-2003"]["ascents"][0]["date"] == "2023-06-04"
+    assert detail["manual-override-hill-2004"]["ascents"][0]["date"] == "2023-06-03"
+
+    csv_lines = (site / "static" / "exports" / "hill-bagging.csv").read_text(encoding="utf-8").splitlines()
+    assert "2001,2023-06-02,Wild Camp Test" in csv_lines
+    assert "2002,2023-06-03,Wild Camp Test" in csv_lines
+    assert "2003,2023-06-04,Wild Camp Test" in csv_lines
+    assert "2004,2023-06-03,Wild Camp Test" in csv_lines
+
+    # 2. Per-post route JSON distinguishes the 3 days with distinct colours, legend, and elevation styles
+    rj_path = site / "static" / "generated" / "routes" / "2023-06-04-wild-camp-test.json"
+    rj = json.loads(rj_path.read_text(encoding="utf-8"))
+    assert rj["geometry"] is not None  # Day 1 in category colour
+    styled = rj["properties"].get("styled_tracks") or []
+    assert [st["style"] for st in styled] == ["day-2", "day-3"]
+    assert [st["label"] for st in styled] == ["Day 2 (3 Jun)", "Day 3 (4 Jun)"]
+    day1_col = rj["properties"]["color"].lower()
+    assert styled[0]["colour"].lower() != day1_col
+    assert styled[1]["colour"].lower() != day1_col
+    assert styled[0]["colour"].lower() != styled[1]["colour"].lower()
+
+    legend = rj["properties"].get("track_legend") or []
+    assert [it["label"] for it in legend] == ["Day 1 (2 Jun)", "Day 2 (3 Jun)", "Day 3 (4 Jun)"]
+    elev_styles = rj["properties"].get("elevation_segment_styles") or []
+    assert [s["style"] for s in elev_styles] == ["day-1", "day-2", "day-3"]
+    assert [s["is_default"] for s in elev_styles] == [True, False, False]
+
+    # 3. Overview map keeps all 3 days in the post's category colour
+    all_gj = json.loads((site / "static" / "generated" / "all_routes.geojson").read_text(encoding="utf-8"))
+    camp_feats = [f for f in all_gj["features"] if f["properties"].get("url") == "/2023/06/04/wild-camp-test/"]
+    assert len(camp_feats) == 3
+    assert all(f["properties"]["color"].lower() == day1_col for f in camp_feats)
+
+    # 4. Downloadable GPX has 2 overnight transition <wpt>s and 3 named <trk>s
+    gpx_root = ET.fromstring((site / "static" / "generated" / "routes" / "2023-06-04-wild-camp-test.gpx").read_text(encoding="utf-8"))
+    ns = {"gpx": "http://www.topografix.com/GPX/1/1"}
+    wpts = gpx_root.findall("gpx:wpt", ns)
+    assert [w.findtext("gpx:name", default="", namespaces=ns) for w in wpts] == [
+        "Day 1 (2 Jun) \u2192 Day 2 (3 Jun)",
+        "Day 2 (3 Jun) \u2192 Day 3 (4 Jun)",
+    ]
+    trks = gpx_root.findall("gpx:trk", ns)
+    assert [t.findtext("gpx:name", default="", namespaces=ns) for t in trks] == [
+        "Wild Camp Test \u2014 Day 1 (2 Jun)",
+        "Wild Camp Test \u2014 Day 2 (3 Jun)",
+        "Wild Camp Test \u2014 Day 3 (4 Jun)",
+    ]
+
+    # 5. Cached second run preserves hill_dates and multi-day styling identically
+    assert run_prebuild(site).returncode == 0
+    detail2 = json.loads((site / "data" / "generated" / "hills.json").read_text(encoding="utf-8"))["bagged"]
+    assert detail2["an-caisteal-test-2001"]["ascents"][0]["date"] == "2023-06-02"
+    assert detail2["beinn-tulaichean-test-2002"]["ascents"][0]["date"] == "2023-06-03"
+    assert detail2["cruach-ardrain-test-2003"]["ascents"][0]["date"] == "2023-06-04"
+    rj2 = json.loads(rj_path.read_text(encoding="utf-8"))
+    assert [s["style"] for s in rj2["properties"].get("elevation_segment_styles") or []] == ["day-1", "day-2", "day-3"]

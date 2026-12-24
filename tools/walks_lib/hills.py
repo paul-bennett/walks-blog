@@ -5,8 +5,10 @@ from __future__ import annotations
 import collections
 import csv
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -19,6 +21,24 @@ from .constants import (
 )
 from .tracks import haversine_m
 from .utils import slugify
+
+_UK_TZ = ZoneInfo("Europe/London")
+
+
+def iso_to_uk_date(ts: Optional[str]) -> Optional[str]:
+    """Convert an ISO-8601 timestamp string to a UK local YYYY-MM-DD date string."""
+    if not ts:
+        return None
+    s = str(ts).strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_UK_TZ).strftime("%Y-%m-%d")
+    except ValueError:
+        return s[:10] if len(s) >= 10 and s[4] == "-" and s[7] == "-" else None
 
 def load_dobih(csv_path: Path) -> Tuple[Dict[int, Dict], Dict[str, List[int]]]:
     """Load DoBIH or hill-bagging.co.uk CSV if present. Returns (hills_by_id, ids_by_classification)."""
@@ -218,6 +238,22 @@ def match_gpx_to_hills(
     return [hid for _, hid in hits], near_misses, hill_order
 
 
+def extract_hill_dates(pts: List[Tuple], hill_order: Dict[str, int]) -> Dict[str, str]:
+    """Return {str(hid): 'YYYY-MM-DD'} in UK local time for every hill whose matched trackpoint has a timestamp."""
+    out: Dict[str, str] = {}
+    if not pts or not hill_order:
+        return out
+    n = len(pts)
+    for hid_str, idx in hill_order.items():
+        if isinstance(idx, int) and 0 <= idx < n:
+            pt = pts[idx]
+            if len(pt) > 3 and pt[3]:
+                d = iso_to_uk_date(pt[3])
+                if d:
+                    out[str(hid_str)] = d
+    return out
+
+
 def _merge_hills_in_order(
     fm_hills: List[int],
     matched_hills: List[int],
@@ -245,15 +281,15 @@ def _merge_hills_in_order(
 
 def first_ascent_keys(
     extra_ascents: List[Tuple[int, str]],
-    post_hills: List[Tuple[str, List[int]]],
+    post_hills: List[Tuple],
 ) -> Dict[int, Tuple]:
     """Return a sortable chronological key for each hill's first ascent.
 
     extra_ascents is a list of (hill_id, date) in data-file order; post_hills is a list of
-    (date, ordered hill ids) per post in post order (hills already in in-walk order).
-    Keys sort by date, then extra ascents before posts on the same day (matching the
-    ascent ordering used elsewhere), then post order, then in-walk order. The key's
-    second/third elements identify the source: (date, 0, extra_idx, 0) or
+    (date, ordered hill ids) or (date, ordered hill ids, hill_dates_dict) per post in post order
+    (hills already in in-walk order). Keys sort by date, then extra ascents before posts on the
+    same day (matching the ascent ordering used elsewhere), then post order, then in-walk order.
+    The key's second/third elements identify the source: (date, 0, extra_idx, 0) or
     (date, 1, post_idx, hill_idx)."""
     keys: Dict[int, Tuple] = {}
 
@@ -263,9 +299,13 @@ def first_ascent_keys(
 
     for ei, (hid, d) in enumerate(extra_ascents):
         consider(int(hid), (d or "9999-99-99", 0, ei, 0))
-    for pi, (d, hids) in enumerate(post_hills):
+    for pi, item in enumerate(post_hills):
+        d = item[0]
+        hids = item[1]
+        hdates = item[2] if len(item) > 2 and isinstance(item[2], dict) else {}
         for hi, hid in enumerate(hids):
-            consider(int(hid), (d or "9999-99-99", 1, pi, hi))
+            hd = hdates.get(str(hid)) or d or "9999-99-99"
+            consider(int(hid), (hd, 1, pi, hi))
     return keys
 
 
@@ -306,6 +346,11 @@ def hill_list_singular(lcfg: Dict) -> str:
 
 
 
+def _post_hill_date(p: Dict, hid: int) -> str:
+    hdates = p.get("hill_dates") or {}
+    return str(hdates.get(str(hid)) or p["date_ymd"])
+
+
 def build_hills_data(
     posts: List[Dict],
     dobih_hills: Dict[int, Dict],
@@ -317,8 +362,8 @@ def build_hills_data(
 ) -> Tuple[Dict[int, List[Dict]], Dict[str, List[Dict]], Dict[str, List[Dict]], List[Dict], Dict[str, Dict]]:
     """Aggregate DoBIH ascents, chronological bag numbers, list totals, and hill-bagging CSV."""
     # 4. DoBIH hill-bagging summaries & export CSV
-    all_post_hill_dates = {(hid, p["date_ymd"]) for p in posts for hid in p["hills"]}
-    pub_post_hill_dates = {(hid, p["date_ymd"]) for p in posts if not p["draft"] for hid in p["hills"]}
+    all_post_hill_dates = {(hid, _post_hill_date(p, hid)) for p in posts for hid in p["hills"]}
+    pub_post_hill_dates = {(hid, _post_hill_date(p, hid)) for p in posts if not p["draft"] for hid in p["hills"]}
 
     extra_ascents_raw = list(extra_ascents_cfg.get("ascents") or [])
     kept_extra_on_disk = []
@@ -355,7 +400,12 @@ def build_hills_data(
     for p in posts:
         for hid in p["hills"]:
             ascents_by_hill[hid].append(
-                {"date": p["date_ymd"], "url": None if p["unpublished"] else p["url"], "title": p["title"], "extra": False}
+                {
+                    "date": _post_hill_date(p, hid),
+                    "url": None if p["unpublished"] else p["url"],
+                    "title": p["title"],
+                    "extra": False,
+                }
             )
     for hid in ascents_by_hill:
         ascents_by_hill[hid].sort(key=lambda a: a["date"] or "9999-99-99")
@@ -368,25 +418,30 @@ def build_hills_data(
         items = []
         for hid in p["hills"]:
             h = dobih_hills.get(hid, {"id": hid, "name": f"DoBIH #{hid}", "slug": f"hill-{hid}", "metres": 0, "feet": 0, "classes": []})
+            hdate = _post_hill_date(p, hid)
             first = ascents_by_hill[hid][0]
-            is_first = (first["url"] == p["url"]) and (first["date"] == p["date_ymd"])
-            items.append(
-                {
-                    "id": hid,
-                    "name": h["name"],
-                    "slug": h["slug"],
-                    "metres": h["metres"],
-                    "feet": h["feet"],
-                    "classes": h["classes"],
-                    "first_ascent": is_first,
-                }
-            )
+            is_first = (first["url"] == p["url"]) and (first["date"] == hdate)
+            entry = {
+                "id": hid,
+                "name": h["name"],
+                "slug": h["slug"],
+                "metres": h["metres"],
+                "feet": h["feet"],
+                "classes": h["classes"],
+                "first_ascent": is_first,
+            }
+            if hdate != p["date_ymd"]:
+                entry["date"] = hdate
+            items.append(entry)
         post_hills_out[p["url"]] = items
 
     # Chronological bag numbers per tracked hill list (issue #133): each list's bagged hills
     # are numbered 1..N in order of first ascent (date, then in-walk order). Only first
     # ascents get numbers; totals are the list's DoBIH membership size.
-    fa_keys = first_ascent_keys(counted_extra_ascents, [(p["date_ymd"], p["hills"]) for p in posts])
+    fa_keys = first_ascent_keys(
+        counted_extra_ascents,
+        [(p["date_ymd"], p["hills"], p.get("hill_dates") or {}) for p in posts],
+    )
     tracked_lists = [l for l in (hill_lists_cfg.get("lists") or []) if l.get("code")]
     bag_numbers = compute_bag_numbers(fa_keys, {str(l["code"]): dobih_by_class.get(l["code"], []) for l in tracked_lists})
     post_counts_out: Dict[str, List[Dict]] = {}

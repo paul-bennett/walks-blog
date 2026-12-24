@@ -805,7 +805,8 @@
           const col = st.colour || st.color || "#cc9933";
           const safeCol = escapeHtml(col);
           const strokeOp = st.opacity != null ? Math.max(0.45, Math.min(1, Number(st.opacity))) : 0.95;
-          const fillOp = st.is_default ? 0.24 : 0.14;
+          const isDayLeg = /^day-\d+$/.test(String(st.style || ""));
+          const fillOp = (st.is_default || isDayLeg) ? 0.22 : 0.14;
           const pat = st.pattern || "chevrons";
           let dashAttr = "";
           if (pat === "dashed") {
@@ -816,7 +817,7 @@
             dashAttr = ` stroke-dasharray="2 4" stroke-linecap="round"`;
           }
           const segW = Math.max(0, lay.pxEnd - lay.pxStart);
-          if (!st.is_default && segW >= 1) {
+          if (!st.is_default && !isDayLeg && segW >= 1) {
             legBandSvgParts.push(
               `<rect class="elev-leg-band" data-leg-style="${stKey}" x="${lay.pxStart.toFixed(1)}" y="${padT}" width="${segW.toFixed(1)}" height="${plotH}" fill="${hexToRgba(col, 0.08)}"/>`
             );
@@ -1039,10 +1040,21 @@
       const tempSummary = showTemp
         ? ` · ${convTemp(minTempC).toFixed(1)}–${convTemp(maxTempC).toFixed(1)} °${tUnit}`
         : "";
-      const segNote = isMultiSeg && legFilter === "all" ? ` · ${rawSegs.length} tracks` : "";
+      const allDayLegs = Boolean(
+        distinctLegStyles.length > 1 &&
+        distinctLegStyles.every((st) => /^day-\d+$/.test(String((st && st.style) || "")))
+      );
+      const defLegObj = distinctLegStyles.find((st) => st && st.is_default);
+      const defLegFilterLabel =
+        defLegObj && /^day-\d+$/.test(String(defLegObj.style || ""))
+          ? String(defLegObj.label || "Day 1")
+          : "Walk only";
+      const segNote = isMultiSeg && legFilter === "all"
+        ? (allDayLegs ? ` · ${distinctLegStyles.length} days` : ` · ${rawSegs.length} tracks`)
+        : "";
       let summaryPrefix = "Elevation";
       if (legFilter === "default") {
-        summaryPrefix = "Walk only";
+        summaryPrefix = defLegFilterLabel;
       } else if (legFilter !== "all" && activeSegStyles && activeSegStyles[0]) {
         summaryPrefix = activeSegStyles[0].label || legFilter;
       }
@@ -1052,9 +1064,10 @@
 
       let legSelectHtml = "";
       if (canFilterLegs) {
-        const legOpts = [`<option value="all"${legFilter === "all" ? " selected" : ""}>All legs</option>`];
+        const allOptLabel = allDayLegs ? "All days" : "All legs";
+        const legOpts = [`<option value="all"${legFilter === "all" ? " selected" : ""}>${allOptLabel}</option>`];
         if (hasDefaultLeg && hasNonDefaultLeg) {
-          legOpts.push(`<option value="default"${legFilter === "default" ? " selected" : ""}>Walk only</option>`);
+          legOpts.push(`<option value="default"${legFilter === "default" ? " selected" : ""}>${escapeHtml(defLegFilterLabel)}</option>`);
         }
         distinctLegStyles.forEach((st) => {
           if (hasDefaultLeg && hasNonDefaultLeg && st.is_default) return;

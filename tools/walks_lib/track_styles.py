@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import copy
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
 import yaml
 
-from .constants import DEFAULT_TRACK_STYLES, SIMPLIFY_DP_EPS_DEG
+from .constants import DEFAULT_DAY_COLOURS, DEFAULT_TRACK_STYLES, SIMPLIFY_DP_EPS_DEG
+from .hills import iso_to_uk_date
 from .tracks import haversine_m, process_track_exclusions, simplify_dp
 
 _PATTERN_PRIORITY = {
@@ -21,6 +23,26 @@ _PATTERN_PRIORITY = {
 }
 
 _TOKEN_SPLIT_RE = re.compile(r"[-_\s.+]+")
+
+
+def load_day_colours(root: Path, theme_root: Path) -> List[str]:
+    """Load per-day colour palette for multi-day write-ups from data/track_styles.yaml."""
+    palette: List[str] = list(DEFAULT_DAY_COLOURS)
+    for cfg_path in (theme_root / "data" / "track_styles.yaml", root / "data" / "track_styles.yaml"):
+        if not cfg_path.is_file():
+            continue
+        try:
+            raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            continue
+        if not isinstance(raw, dict):
+            continue
+        raw_cols = raw.get("day_colours") if raw.get("day_colours") is not None else raw.get("day_colors")
+        if isinstance(raw_cols, list):
+            cleaned = [str(c).strip() for c in raw_cols if str(c).strip()]
+            if cleaned:
+                palette = cleaned
+    return palette
 
 
 def load_track_styles_config(root: Path, theme_root: Path) -> Tuple[Dict[str, Dict], str]:
@@ -334,6 +356,74 @@ def _first_pt_time(pts: List[Tuple]) -> str:
     return ""
 
 
+def _format_short_day(ymd: str) -> str:
+    """Format 'YYYY-MM-DD' as compact UK date like '2 Jun'."""
+    try:
+        dt = datetime.strptime(ymd, "%Y-%m-%d")
+        return f"{dt.day} {dt.strftime('%b')}"
+    except ValueError:
+        return ymd
+
+
+def _split_pts_by_day(pts: List[Tuple]) -> List[Tuple[Optional[str], List[Tuple]]]:
+    """Split a trackpoint sequence into contiguous runs sharing the same UK local calendar date."""
+    if not pts:
+        return []
+    runs: List[Tuple[Optional[str], List[Tuple]]] = []
+    cur_day: Optional[str] = None
+    cur_pts: List[Tuple] = []
+    for pt in pts:
+        d = iso_to_uk_date(pt[3]) if len(pt) > 3 and pt[3] else None
+        if d is None:
+            d = cur_day
+        if cur_pts and d is not None and cur_day is not None and d != cur_day:
+            runs.append((cur_day, cur_pts))
+            cur_pts = [pt]
+            cur_day = d
+        else:
+            if cur_day is None and d is not None:
+                cur_day = d
+            cur_pts.append(pt)
+    if cur_pts:
+        runs.append((cur_day, cur_pts))
+    return runs
+
+
+def _resolve_day_palette(
+    distinct_days: List[str],
+    category_colour: str,
+    day_colours: Optional[List[str]] = None,
+) -> Dict[str, Dict]:
+    """Assign each chronological day a style key, label, and distinct colour."""
+    palette = list(day_colours) if day_colours else list(DEFAULT_DAY_COLOURS)
+    if not palette:
+        palette = list(DEFAULT_DAY_COLOURS)
+    cat_norm = str(category_colour or "").strip().lower()
+    # Build candidate colours for Day 2+ excluding colours that match the post's category colour
+    alt_pool: List[str] = []
+    for raw_c in palette:
+        rc = _resolve_colour_value(raw_c, category_colour)
+        if rc.lower() != cat_norm and rc.lower() not in [c.lower() for c in alt_pool]:
+            alt_pool.append(rc)
+    if not alt_pool:
+        alt_pool = [c for c in DEFAULT_DAY_COLOURS[1:] if c.lower() != cat_norm] or ["#0891b2", "#16a34a"]
+
+    out: Dict[str, Dict] = {}
+    for idx, ymd in enumerate(distinct_days):
+        day_num = idx + 1
+        if idx == 0:
+            col = _resolve_colour_value(palette[0], category_colour)
+        else:
+            col = alt_pool[(idx - 1) % len(alt_pool)]
+        out[ymd] = {
+            "day_num": day_num,
+            "style": f"day-{day_num}",
+            "label": f"Day {day_num} ({_format_short_day(ymd)})",
+            "colour": col,
+        }
+    return out
+
+
 def build_styled_tracks(
     parsed_files: List[Tuple[str, List[List[Tuple]]]],
     fm_tracks: List[Dict],
@@ -342,15 +432,37 @@ def build_styled_tracks(
     exclusion_zones: List[Dict],
     default_track_policy: str,
     default_style: str = "walk",
+    day_colours: Optional[List[str]] = None,
 ) -> Tuple[List[List[List[float]]], List[Dict], List[Dict], List[Tuple[Dict, List[Tuple]]]]:
-    """Classify per-file/per-range track segments by style (combining multiple matched styles).
+    """Classify per-file/per-range track segments by style (combining multiple matched styles)
+    and automatically distinguish days when a post's tracks span 2+ UK calendar days.
 
     Returns (walk_coord_segments, styled_tracks, track_legend, elev_legs), where elev_legs is a
     chronologically ordered list of (style_meta, raw_pts) pairs for styled elevation plotting
-    (empty when the post has no non-default styled tracks).
+    (empty when the post has no non-default styled tracks and spans at most one day).
     """
     if not parsed_files:
         return [], [], [], []
+
+    # Pre-scan published points to detect multi-day posts (2+ distinct UK calendar dates)
+    distinct_day_set = set()
+    for _fname, raw_segs in parsed_files:
+        for seg_pts in raw_segs or []:
+            if len(seg_pts) < 2:
+                continue
+            pub_pts = (
+                process_track_exclusions(seg_pts, exclusion_zones, default_track_policy)[0]
+                if exclusion_zones
+                else seg_pts
+            )
+            for pt in pub_pts:
+                if len(pt) > 3 and pt[3]:
+                    d = iso_to_uk_date(pt[3])
+                    if d:
+                        distinct_day_set.add(d)
+    distinct_days = sorted(distinct_day_set)
+    is_multi_day = len(distinct_days) >= 2
+    day_info = _resolve_day_palette(distinct_days, category_colour, day_colours) if is_multi_day else {}
 
     clean_fm = [t for t in (fm_tracks or []) if isinstance(t, dict)]
     def_spec = resolve_style_spec(default_style, track_styles, category_colour, default_style=default_style)
@@ -360,7 +472,7 @@ def build_styled_tracks(
         and def_spec["overview"] is True
     )
 
-    any_non_default = (not default_is_standard_chevrons) or bool(clean_fm) or any(
+    any_non_default = is_multi_day or (not default_is_standard_chevrons) or bool(clean_fm) or any(
         bool(detect_styles_from_filename(fname, track_styles, default_style=default_style)) for fname, _ in parsed_files
     )
     if not any_non_default:
@@ -450,51 +562,72 @@ def build_styled_tracks(
 
             pieces = _slice_segment_by_km_ranges(pub_pts, base_spec, range_specs) if range_specs else [(base_spec, pub_pts)]
             for pi, (sp, piece_pts) in enumerate(pieces):
-                coords = _simplify_seg_coords(piece_pts)
-                if len(coords) < 2:
-                    continue
-                is_plain_default = (
-                    sp["style"] == default_style
-                    and sp["pattern"] == "chevrons"
-                    and sp["colour"] == category_colour
-                    and sp["overview"] is True
-                    and not base_is_custom
-                )
-                register_legend(sp)
-                elev_meta = {
-                    "style": sp["style"],
-                    "label": sp["label"],
-                    "pattern": sp["pattern"],
-                    "colour": sp["colour"],
-                    "opacity": sp["opacity"],
-                    "dash_array": sp["dash_array"],
-                    "is_default": sp["style"] == default_style,
-                }
-                ft = _first_pt_time(piece_pts)
-                raw_elev_pieces.append(((ft == "", ft, fi, si, pi), elev_meta, list(piece_pts)))
-                if is_plain_default:
-                    walk_segs.append(coords)
-                else:
-                    gkey = (
-                        sp["style"],
-                        sp["label"],
-                        sp["pattern"],
-                        sp["colour"],
-                        sp["opacity"],
-                        sp["weight"],
-                        sp["dash_array"],
-                        sp["overview"],
+                sub_runs = _split_pts_by_day(piece_pts) if is_multi_day else [(None, piece_pts)]
+                for di, (day_ymd, run_pts) in enumerate(sub_runs):
+                    coords = _simplify_seg_coords(run_pts)
+                    if len(coords) < 2:
+                        continue
+                    eff_sp = dict(sp)
+                    is_plain_default = (
+                        eff_sp["style"] == default_style
+                        and eff_sp["pattern"] == "chevrons"
+                        and eff_sp["colour"] == category_colour
+                        and eff_sp["overview"] is True
+                        and not base_is_custom
                     )
-                    if gkey not in grouped:
-                        grouped[gkey] = {**sp, "coords": []}
-                    grouped[gkey]["coords"].append(coords)
+                    elev_is_default = eff_sp["style"] == default_style
+                    put_in_walk_segs = is_plain_default
+                    if is_multi_day and day_ymd and day_ymd in day_info:
+                        dinfo = day_info[day_ymd]
+                        if is_plain_default:
+                            eff_sp["style"] = dinfo["style"]
+                            eff_sp["label"] = dinfo["label"]
+                            eff_sp["colour"] = dinfo["colour"]
+                            eff_sp["overview_colour"] = category_colour
+                            elev_is_default = dinfo["day_num"] == 1
+                            put_in_walk_segs = (
+                                dinfo["day_num"] == 1
+                                and dinfo["colour"].lower() == str(category_colour).lower()
+                            )
+                        else:
+                            eff_sp["label"] = f"{dinfo['label']} \u00b7 {eff_sp['label']}"
+
+                    register_legend(eff_sp)
+                    elev_meta = {
+                        "style": eff_sp["style"],
+                        "label": eff_sp["label"],
+                        "pattern": eff_sp["pattern"],
+                        "colour": eff_sp["colour"],
+                        "opacity": eff_sp["opacity"],
+                        "dash_array": eff_sp["dash_array"],
+                        "is_default": elev_is_default,
+                    }
+                    ft = _first_pt_time(run_pts)
+                    raw_elev_pieces.append(((ft == "", ft, fi, si, pi, di), elev_meta, list(run_pts)))
+                    if put_in_walk_segs:
+                        walk_segs.append(coords)
+                    else:
+                        gkey = (
+                            eff_sp["style"],
+                            eff_sp["label"],
+                            eff_sp["pattern"],
+                            eff_sp["colour"],
+                            eff_sp["opacity"],
+                            eff_sp["weight"],
+                            eff_sp["dash_array"],
+                            eff_sp["overview"],
+                            eff_sp.get("overview_colour", ""),
+                        )
+                        if gkey not in grouped:
+                            grouped[gkey] = {**eff_sp, "coords": []}
+                        grouped[gkey]["coords"].append(coords)
 
     styled_tracks = list(grouped.values())
     if not styled_tracks:
         return [], [], [], []
 
     # Sort elevation pieces chronologically and merge adjacent pieces only when they share the
-    # same style and are within TRACK_JOIN_THRESHOLD_M (preserving leg boundaries).
+    # same style and are within TRACK_JOIN_THRESHOLD_M (preserving leg and day boundaries).
     from .constants import TRACK_JOIN_THRESHOLD_M
 
     raw_elev_pieces.sort(key=lambda item: item[0])
@@ -513,6 +646,15 @@ def build_styled_tracks(
                     prev_pts.extend(pts)
                     continue
         merged_elev_legs.append((meta, list(pts)))
+
+    # Keep day-* legend items in chronological Day 1, Day 2, ... order even if filenames weren't
+    if is_multi_day:
+        def _legend_sort_key(item: Dict) -> Tuple[int, int]:
+            st = str(item.get("style") or "")
+            if st.startswith("day-") and st[4:].isdigit():
+                return (0, int(st[4:]))
+            return (1, 0)
+        legend_order.sort(key=_legend_sort_key)
 
     # Only show legend when there are 2+ styles or a non-default style is present
     show_legend = len(legend_order) > 1 or any(item["style"] != default_style for item in legend_order)

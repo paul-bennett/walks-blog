@@ -11,7 +11,7 @@ KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
 
 # Track cache schema version (bump whenever cached route/hill results change)
-ROUTE_CACHE_VERSION = 8
+ROUTE_CACHE_VERSION = 9
 
 DEFAULT_TRACK_STYLES = {
     "walk": {
@@ -75,6 +75,17 @@ DEFAULT_TRACK_STYLES = {
         "overview": True,
     },
 }
+
+# Default per-day colour palette for multi-day write-ups ("category" inherits the post's category colour)
+DEFAULT_DAY_COLOURS = [
+    "category",
+    "#0891b2",  # teal
+    "#16a34a",  # emerald
+    "#be185d",  # rose
+    "#2563eb",  # royal blue
+    "#d97706",  # amber
+    "#7c3aed",  # violet
+]
 
 # Track simplification, segmentation & elevation profiles
 SIMPLIFY_DP_EPS_DEG = 0.00015                  # Douglas-Peucker tolerance in degrees (~15 m)
