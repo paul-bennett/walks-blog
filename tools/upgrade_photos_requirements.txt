@@ -1,0 +1,10 @@
+# Optional local-only dependencies for tools/upgrade_photos.py
+# Kept separate from tools/requirements.txt so CI builds stay lightweight.
+Pillow>=10.0.0
+osxphotos>=0.68.0
+numpy>=1.26.0
+
+# Optional accelerators (uncomment if you want crop/filter fallback):
+# opencv-python-headless>=4.9.0   # SIFT + RANSAC geometric matching & crop recovery
+# pillow-heif>=0.16.0             # HEIC decoding when using --folder mode
+# pyobjc-framework-Vision>=10.0   # macOS native VNFeaturePrintObservation scoring

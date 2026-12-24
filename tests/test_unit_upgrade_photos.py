@@ -1,0 +1,201 @@
+"""Unit tests for tools/upgrade_photos.py."""
+
+from __future__ import annotations
+
+import datetime
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PIL")
+from PIL import Image, ImageDraw
+
+import upgrade_photos
+
+
+def _make_textured_image(
+    size: tuple[int, int], seed: int = 1, *, variant: str = "scene_a"
+) -> Image.Image:
+    """Create a deterministic, visually rich synthetic landscape image."""
+    w, h = size
+    im = Image.new("RGB", (w, h))
+    draw = ImageDraw.Draw(im)
+
+    if variant == "scene_a":
+        # Sky gradient + hills + bright sun + diagonal path
+        for y in range(h):
+            t = y / max(1, h - 1)
+            r = int(40 + 140 * (1 - t) + (seed * 7) % 20)
+            g = int(80 + 110 * (1 - t))
+            b = int(160 + 70 * (1 - t))
+            draw.line([(0, y), (w, y)], fill=(min(255, r), min(255, g), min(255, b)))
+        draw.polygon(
+            [(0, int(h * 0.65)), (int(w * 0.35), int(h * 0.38)), (int(w * 0.7), int(h * 0.58)), (w, int(h * 0.42)), (w, h), (0, h)],
+            fill=(45, 110, 52),
+        )
+        draw.ellipse(
+            [int(w * 0.72), int(h * 0.12), int(w * 0.86), int(h * 0.30)],
+            fill=(250, 230, 90),
+        )
+        draw.polygon(
+            [(int(w * 0.45), h), (int(w * 0.55), h), (int(w * 0.52), int(h * 0.52)), (int(w * 0.49), int(h * 0.52))],
+            fill=(195, 175, 130),
+        )
+    else:
+        # Contrasting geometric seascape (different layout & colours)
+        for y in range(h):
+            t = y / max(1, h - 1)
+            r = int(190 * t + 30)
+            g = int(60 + 90 * (1 - t))
+            b = int(90 + 130 * t)
+            draw.line([(0, y), (w, y)], fill=(min(255, r), min(255, g), min(255, b)))
+        draw.rectangle([0, 0, int(w * 0.42), int(h * 0.75)], fill=(30, 35, 50))
+        draw.rectangle([int(w * 0.55), int(h * 0.25), int(w * 0.92), int(h * 0.85)], fill=(220, 95, 45))
+        draw.ellipse([int(w * 0.15), int(h * 0.55), int(w * 0.45), int(h * 0.95)], fill=(240, 240, 240))
+
+    return im
+
+
+def _save_jpeg_with_exif(
+    im: Image.Image,
+    path: Path,
+    *,
+    exif_dt: str | None = None,
+    quality: int = 90,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    kwargs: dict = {"format": "JPEG", "quality": quality}
+    if exif_dt:
+        exif = Image.Exif()
+        exif[306] = exif_dt
+        exif[36867] = exif_dt
+        kwargs["exif"] = exif.tobytes()
+    im.save(path, **kwargs)
+
+
+def test_parse_exif_datetime_and_year_month():
+    dt = upgrade_photos.parse_exif_datetime("2018:07:14 13:45:02")
+    assert dt == datetime.datetime(2018, 7, 14, 13, 45, 2)
+    assert upgrade_photos.parse_exif_datetime("not-a-date") is None
+    assert upgrade_photos.parse_year_month("2019-02") == (2019, 2)
+
+
+def test_haversine_km():
+    # London to Edinburgh is ~534 km
+    d = upgrade_photos.haversine_km((51.5074, -0.1278), (55.9533, -3.1883))
+    assert 520.0 < d < 550.0
+    assert upgrade_photos.haversine_km((51.5, -0.1), (51.5, -0.1)) == 0.0
+
+
+def test_scan_blog_images_filters_date_and_resolution(tmp_path: Path):
+    posts = tmp_path / "posts"
+
+    # Pre-2019-02 low-res image (should be included)
+    p1 = posts / "2018" / "07" / "14" / "coast-walk"
+    p1.mkdir(parents=True)
+    (p1 / "index.md").write_text("---\ntitle: Coast\ndate: '2018-07-14T18:00:00Z'\n---\n", encoding="utf-8")
+    _save_jpeg_with_exif(_make_textured_image((640, 480)), p1 / "lowres.jpg", exif_dt="2018:07:14 14:20:00")
+
+    # Pre-2019-02 already HD image (should be skipped)
+    _save_jpeg_with_exif(_make_textured_image((2400, 1600)), p1 / "already_hd.jpg")
+
+    # Post-2019-02 low-res image (should be skipped by --before 2019-02)
+    p2 = posts / "2019" / "03" / "05" / "later-walk"
+    p2.mkdir(parents=True)
+    (p2 / "index.md").write_text("---\ntitle: Later\ndate: '2019-03-05T12:00:00Z'\n---\n", encoding="utf-8")
+    _save_jpeg_with_exif(_make_textured_image((640, 480)), p2 / "later.jpg")
+
+    found = upgrade_photos.scan_blog_images(posts, before="2019-02", min_dim=1600)
+    assert len(found) == 1
+    assert found[0].rel_path == "2018/07/14/coast-walk/lowres.jpg"
+    assert found[0].width == 640 and found[0].height == 480
+    assert found[0].exif_date == datetime.datetime(2018, 7, 14, 14, 20, 0)
+    assert found[0].post_date == datetime.datetime(2018, 7, 14, 18, 0, 0)
+
+
+def test_match_and_apply_end_to_end_folder_backend(tmp_path: Path):
+    posts = tmp_path / "posts"
+    lib_dir = tmp_path / "photos_lib"
+    out_dir = tmp_path / "run"
+
+    # Build a high-res original (3200x2400) and a different distractor photo on the same day
+    hd_orig = _make_textured_image((3200, 2400), variant="scene_a")
+    distractor = _make_textured_image((3200, 2400), variant="scene_b")
+    _save_jpeg_with_exif(hd_orig, lib_dir / "IMG_1001.jpg", exif_dt="2018:07:14 14:20:00", quality=92)
+    _save_jpeg_with_exif(distractor, lib_dir / "IMG_1002.jpg", exif_dt="2018:07:14 14:25:00", quality=92)
+
+    # Blog has a 640x480 downsample of IMG_1001 (without EXIF to test post-date window too)
+    post_dir = posts / "2018" / "07" / "15" / "cliff-path"
+    post_dir.mkdir(parents=True)
+    (post_dir / "index.md").write_text("---\ntitle: Cliff\ndate: '2018-07-15T20:00:00Z'\n---\n", encoding="utf-8")
+    blog_img_path = post_dir / "view.jpg"
+    _save_jpeg_with_exif(hd_orig.resize((640, 480), Image.Resampling.LANCZOS), blog_img_path, quality=80)
+
+    # Run match via CLI
+    rc = upgrade_photos.main([
+        "match",
+        "--content", str(posts),
+        "--folder", str(lib_dir),
+        "--before", "2019-02",
+        "--out", str(out_dir),
+    ])
+    assert rc == 0
+
+    manifest_path = out_dir / "manifest.json"
+    review_html = out_dir / "review.html"
+    assert manifest_path.is_file()
+    assert review_html.is_file()
+    assert "data:image/jpeg;base64," in review_html.read_text(encoding="utf-8")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["summary"]["auto"] == 1
+    rec = manifest["records"][0]
+    assert rec["status"] == "auto"
+    assert rec["decision"] == "approve"
+    assert rec["selected_uuid"] == "folder:IMG_1001.jpg"
+    assert rec["candidates"][0]["ncc"] > 0.95
+
+    # Dry-run apply should not modify the blog image
+    rc = upgrade_photos.main(["apply", "--manifest", str(manifest_path), "--dry-run"])
+    assert rc == 0
+    with Image.open(blog_img_path) as im:
+        assert im.size == (640, 480)
+
+    # Real apply should replace with min_dim == 1600 (2133x1600)
+    rc = upgrade_photos.main(["apply", "--manifest", str(manifest_path), "--min-dim", "1600"])
+    assert rc == 0
+    with Image.open(blog_img_path) as im:
+        w, h = im.size
+        assert min(w, h) == 1600
+        assert max(w, h) == 2133
+
+
+def test_resize_for_blog_never_upscales_smaller_originals(tmp_path: Path):
+    src = tmp_path / "old_camera_2mp.jpg"
+    dest = tmp_path / "blog.jpg"
+    _save_jpeg_with_exif(_make_textured_image((1280, 960)), src)
+
+    w, h = upgrade_photos.resize_for_blog(src, dest, target_min_dim=1600)
+    assert (w, h) == (1280, 960)
+    with Image.open(dest) as im:
+        assert im.size == (1280, 960)
+
+
+def test_no_upgrade_when_library_photo_is_not_larger(tmp_path: Path):
+    posts = tmp_path / "posts"
+    lib_dir = tmp_path / "lib"
+
+    small = _make_textured_image((640, 480), variant="scene_a")
+    _save_jpeg_with_exif(small, lib_dir / "same_size.jpg", exif_dt="2015:05:10 10:00:00")
+
+    post_dir = posts / "2015" / "05" / "10" / "old-walk"
+    post_dir.mkdir(parents=True)
+    _save_jpeg_with_exif(small, post_dir / "pic.jpg", exif_dt="2015:05:10 10:00:00")
+
+    blog_imgs = upgrade_photos.scan_blog_images(posts, before="2019-02", min_dim=1600)
+    library = upgrade_photos.FolderPhotoBackend(lib_dir)
+    rec = upgrade_photos.match_blog_image(blog_imgs[0], library, {})
+    assert rec.status == "no_upgrade"
+    assert rec.decision == "skip"
