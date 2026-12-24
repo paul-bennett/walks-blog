@@ -603,6 +603,7 @@ def main():
         post_walk_segs: List[List[List[float]]] = []
         post_styled_tracks: List[Dict] = []
         post_track_legend: List[Dict] = []
+        post_elev_seg_styles: List[Dict] = []
         fm_tracks = fm.get("tracks") if isinstance(fm.get("tracks"), list) else []
         if isinstance(raw_hills, list):
             for _h in raw_hills:
@@ -671,7 +672,9 @@ def main():
                                 else:
                                     c_segs = []
                                 cached_styled = list(cached_meta.get("styled_tracks") or [])
-                                if c_segs or cached_styled:
+                                if cached_styled and "elevation_segment_styles" not in cached_meta:
+                                    used_cache = False
+                                elif c_segs or cached_styled:
                                     cprops = cached_rj.get("properties") or {}
                                     all_c_segs = list(c_segs)
                                     for st in cached_styled:
@@ -693,6 +696,11 @@ def main():
                                     post_styled_tracks = cached_styled
                                     post_walk_segs = list(c_segs) if cached_styled else []
                                     post_track_legend = list(cached_meta.get("track_legend") or [])
+                                    post_elev_seg_styles = list(
+                                        cprops.get("elevation_segment_styles")
+                                        or cached_meta.get("elevation_segment_styles")
+                                        or []
+                                    )
                                     used_cache = True
                             except Exception:
                                 used_cache = False
@@ -827,7 +835,7 @@ def main():
                         pub_gpx_data = _summarize_track_segments(pub_segments)
 
                 if not strip_loc:
-                    post_walk_segs, post_styled_tracks, post_track_legend = build_styled_tracks(
+                    post_walk_segs, post_styled_tracks, post_track_legend, post_elev_legs = build_styled_tracks(
                         parsed_files=parsed_files,
                         fm_tracks=fm_tracks,
                         track_styles=track_styles,
@@ -836,6 +844,18 @@ def main():
                         default_track_policy=default_track_policy,
                         default_style=default_track_style,
                     )
+                    if post_elev_legs and pub_gpx_data is not None:
+                        styled_elev_data = _summarize_track_segments(
+                            [pts for _, pts in post_elev_legs], fm_dist_km=d_km
+                        )
+                        if styled_elev_data.get("elevation"):
+                            pub_gpx_data = {
+                                **pub_gpx_data,
+                                "elevation": styled_elev_data["elevation"],
+                                "elevation_segments": styled_elev_data["elevation_segments"],
+                                "elevation_gaps": styled_elev_data["elevation_gaps"],
+                            }
+                            post_elev_seg_styles = [meta for meta, _ in post_elev_legs]
                     new_track_cache[route_key] = {
                         "track_files": tf_names,
                         "ferries_sig": ferries_sig,
@@ -853,6 +873,7 @@ def main():
                         "elevation_gap_labels": elev_gap_labels,
                         "styled_tracks": post_styled_tracks,
                         "track_legend": post_track_legend,
+                        "elevation_segment_styles": post_elev_seg_styles,
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
                     }
 
@@ -1191,6 +1212,7 @@ def main():
                 "descent_m": gpx_data["descent_m"] if gpx_data else 0,
                 "elevation": pub_gpx_data["elevation"] if (not strip_loc and pub_gpx_data) else None,
                 "elevation_segments": pub_gpx_data["elevation_segments"] if (not strip_loc and pub_gpx_data) else None,
+                "elevation_segment_styles": post_elev_seg_styles if not strip_loc else [],
                 "elevation_gaps": pub_gpx_data["elevation_gaps"] if (not strip_loc and pub_gpx_data) else [],
                 "elevation_gap_labels": elev_gap_labels if not strip_loc else [],
                 "track_gaps": track_gaps if not strip_loc else [],
@@ -1449,6 +1471,8 @@ def main():
                 )
                 if p.get("elevation_segments"):
                     props["elevation_segments"] = p["elevation_segments"]
+                if p.get("elevation_segment_styles"):
+                    props["elevation_segment_styles"] = p["elevation_segment_styles"]
                 if p.get("elevation_gaps"):
                     props["elevation_gaps"] = p["elevation_gaps"]
                 if any(p.get("elevation_gap_labels") or []):

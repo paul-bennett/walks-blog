@@ -327,6 +327,13 @@ def _simplify_seg_coords(pts: List[Tuple]) -> List[List[float]]:
     return [[round(lon, 5), round(lat, 5)] for lat, lon in simp]
 
 
+def _first_pt_time(pts: List[Tuple]) -> str:
+    for pt in pts:
+        if len(pt) > 3 and pt[3]:
+            return str(pt[3])
+    return ""
+
+
 def build_styled_tracks(
     parsed_files: List[Tuple[str, List[List[Tuple]]]],
     fm_tracks: List[Dict],
@@ -335,10 +342,15 @@ def build_styled_tracks(
     exclusion_zones: List[Dict],
     default_track_policy: str,
     default_style: str = "walk",
-) -> Tuple[List[List[List[float]]], List[Dict], List[Dict]]:
-    """Classify per-file/per-range track segments by style (combining multiple matched styles)."""
+) -> Tuple[List[List[List[float]]], List[Dict], List[Dict], List[Tuple[Dict, List[Tuple]]]]:
+    """Classify per-file/per-range track segments by style (combining multiple matched styles).
+
+    Returns (walk_coord_segments, styled_tracks, track_legend, elev_legs), where elev_legs is a
+    chronologically ordered list of (style_meta, raw_pts) pairs for styled elevation plotting
+    (empty when the post has no non-default styled tracks).
+    """
     if not parsed_files:
-        return [], [], []
+        return [], [], [], []
 
     clean_fm = [t for t in (fm_tracks or []) if isinstance(t, dict)]
     def_spec = resolve_style_spec(default_style, track_styles, category_colour, default_style=default_style)
@@ -352,12 +364,13 @@ def build_styled_tracks(
         bool(detect_styles_from_filename(fname, track_styles, default_style=default_style)) for fname, _ in parsed_files
     )
     if not any_non_default:
-        return [], [], []
+        return [], [], [], []
 
     walk_segs: List[List[List[float]]] = []
     grouped: Dict[Tuple, Dict] = {}
     legend_order: List[Dict] = []
     seen_legend = set()
+    raw_elev_pieces: List[Tuple[Tuple, Dict, List[Tuple]]] = []
 
     def register_legend(spec: Dict) -> None:
         lkey = (spec["style"], spec["colour"], spec["pattern"])
@@ -372,7 +385,7 @@ def build_styled_tracks(
                 }
             )
 
-    for fname, raw_segs in parsed_files:
+    for fi, (fname, raw_segs) in enumerate(parsed_files):
         if not raw_segs:
             continue
         file_override = None
@@ -425,7 +438,7 @@ def build_styled_tracks(
             )
             base_is_custom = bool(fn_styles)
 
-        for seg_pts in raw_segs:
+        for si, seg_pts in enumerate(raw_segs):
             if len(seg_pts) < 2:
                 continue
             if exclusion_zones:
@@ -436,7 +449,7 @@ def build_styled_tracks(
                 continue
 
             pieces = _slice_segment_by_km_ranges(pub_pts, base_spec, range_specs) if range_specs else [(base_spec, pub_pts)]
-            for sp, piece_pts in pieces:
+            for pi, (sp, piece_pts) in enumerate(pieces):
                 coords = _simplify_seg_coords(piece_pts)
                 if len(coords) < 2:
                     continue
@@ -448,6 +461,17 @@ def build_styled_tracks(
                     and not base_is_custom
                 )
                 register_legend(sp)
+                elev_meta = {
+                    "style": sp["style"],
+                    "label": sp["label"],
+                    "pattern": sp["pattern"],
+                    "colour": sp["colour"],
+                    "opacity": sp["opacity"],
+                    "dash_array": sp["dash_array"],
+                    "is_default": sp["style"] == default_style,
+                }
+                ft = _first_pt_time(piece_pts)
+                raw_elev_pieces.append(((ft == "", ft, fi, si, pi), elev_meta, list(piece_pts)))
                 if is_plain_default:
                     walk_segs.append(coords)
                 else:
@@ -467,7 +491,29 @@ def build_styled_tracks(
 
     styled_tracks = list(grouped.values())
     if not styled_tracks:
-        return [], [], []
+        return [], [], [], []
+
+    # Sort elevation pieces chronologically and merge adjacent pieces only when they share the
+    # same style and are within TRACK_JOIN_THRESHOLD_M (preserving leg boundaries).
+    from .constants import TRACK_JOIN_THRESHOLD_M
+
+    raw_elev_pieces.sort(key=lambda item: item[0])
+    merged_elev_legs: List[Tuple[Dict, List[Tuple]]] = []
+    for _skey, meta, pts in raw_elev_pieces:
+        if merged_elev_legs:
+            prev_meta, prev_pts = merged_elev_legs[-1]
+            same_style = (
+                prev_meta["style"] == meta["style"]
+                and prev_meta["colour"] == meta["colour"]
+                and prev_meta["pattern"] == meta["pattern"]
+            )
+            if same_style:
+                gap_m = haversine_m(prev_pts[-1][0], prev_pts[-1][1], pts[0][0], pts[0][1])
+                if gap_m <= TRACK_JOIN_THRESHOLD_M:
+                    prev_pts.extend(pts)
+                    continue
+        merged_elev_legs.append((meta, list(pts)))
+
     # Only show legend when there are 2+ styles or a non-default style is present
     show_legend = len(legend_order) > 1 or any(item["style"] != default_style for item in legend_order)
-    return walk_segs, styled_tracks, (legend_order if show_legend else [])
+    return walk_segs, styled_tracks, (legend_order if show_legend else []), merged_elev_legs

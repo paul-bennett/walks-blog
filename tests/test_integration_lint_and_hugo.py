@@ -645,6 +645,14 @@ Multi-style GPX test.
     assert styled["return"]["colour"] == "#8a8680"  # US `color` fallback accepted
     assert styled["return"]["label"] == "Return to car"
     assert len(rj["properties"].get("track_legend") or []) == 4
+    elev_styles = rj["properties"].get("elevation_segment_styles") or []
+    elev_segs = rj["properties"].get("elevation_segments") or []
+    assert len(elev_styles) == 4
+    assert len(elev_segs) == 4
+    assert [s["style"] for s in elev_styles] == ["approach", "cycle", "walk", "return"]
+    assert [s["is_default"] for s in elev_styles] == [False, False, True, False]
+    assert elev_styles[1]["pattern"] == "cycle"
+    assert elev_styles[1]["colour"] == "#7b2cbf"
 
     # Overview maps (all_routes.geojson & walks/example-coast-path.geojson) exclude approach & return, include cycle
     for gj_path in (
@@ -667,10 +675,16 @@ Multi-style GPX test.
                 for d in h.get("diags") or []:
                     assert d["rule"] != "unknown-frontmatter-key"
 
-    # Cached second run preserves styled_tracks and overview filtering identically
+    # Cached second run preserves styled_tracks, elevation_segment_styles, and overview filtering identically
     assert run_prebuild(site).returncode == 0
     rj2 = json.loads(rj_path.read_text(encoding="utf-8"))
     assert {st["style"] for st in rj2["properties"].get("styled_tracks") or []} == {"approach", "cycle", "return"}
+    assert [s["style"] for s in rj2["properties"].get("elevation_segment_styles") or []] == [
+        "approach",
+        "cycle",
+        "walk",
+        "return",
+    ]
 
 
 def test_custom_search_page_and_metadata(built_sites):

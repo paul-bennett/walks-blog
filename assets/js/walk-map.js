@@ -181,8 +181,19 @@
       .replace(/"/g, "&quot;");
   }
 
-  function renderElevation(container, pts, map, trackLines, elevSegments, elevGaps, hills, root, elevGapLabels) {
-    if (!container || !pts || pts.length < 2) return;
+  function hexToRgba(hex, alpha) {
+    const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(String(hex || "").trim());
+    if (!m) return `rgba(204,153,51,${alpha})`;
+    let h = m[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  function renderElevation(container, pts, map, trackLines, elevSegments, elevGaps, hills, root, elevGapLabels, elevSegStyles, legCallbacks) {
+    if (!container || !pts || pts.length < 2) return null;
     const hillList = Array.isArray(hills) ? hills.filter((h) => h && h.lat != null && h.lon != null) : [];
     const rootPrefix = root || "";
     const rawSegs =
@@ -192,27 +203,32 @@
     const isMultiSeg = rawSegs.length > 1;
     const gapsKm = Array.isArray(elevGaps) ? elevGaps : [];
     const gapLabels = Array.isArray(elevGapLabels) ? elevGapLabels : [];
+    const rawSegStyles =
+      Array.isArray(elevSegStyles) && elevSegStyles.length === rawSegs.length
+        ? elevSegStyles
+        : null;
+    const hasLegStyles = Boolean(rawSegStyles);
 
-    const maxDistKm = pts[pts.length - 1][0] || 0.01;
-    let minE = Infinity, maxE = -Infinity;
-    pts.forEach((p) => { if (p[1] < minE) minE = p[1]; if (p[1] > maxE) maxE = p[1]; });
-
-    // Check if timestamps are present and span > 0 seconds
-    const timedPts = pts.filter((p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4]));
-    const hasTime = timedPts.length >= 2 && timedPts[timedPts.length - 1][4] > timedPts[0][4];
-    const t0 = hasTime ? timedPts[0][4] : 0;
-    const tEnd = hasTime ? timedPts[timedPts.length - 1][4] : 0;
-
-    // Check if temperature records (°C at index 5) are present
-    const tempPtsAll = pts.filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]));
-    const hasTemp = tempPtsAll.length >= 2;
-    let minTempC = Infinity, maxTempC = -Infinity;
-    if (hasTemp) {
-      tempPtsAll.forEach((p) => {
-        if (p[5] < minTempC) minTempC = p[5];
-        if (p[5] > maxTempC) maxTempC = p[5];
+    const distinctLegStyles = [];
+    const seenLegStyleKeys = new Set();
+    let hasDefaultLeg = false;
+    let hasNonDefaultLeg = false;
+    if (rawSegStyles) {
+      rawSegStyles.forEach((st) => {
+        if (!st) return;
+        if (st.is_default) hasDefaultLeg = true;
+        else hasNonDefaultLeg = true;
+        const key = String(st.style || "walk");
+        if (!seenLegStyleKeys.has(key)) {
+          seenLegStyleKeys.add(key);
+          distinctLegStyles.push(st);
+        }
       });
     }
+    const canFilterLegs = hasLegStyles && ((hasDefaultLeg && hasNonDefaultLeg) || distinctLegStyles.length > 1);
+    let legFilter = "all";
+    let highlightedStyle = null;
+    let applyHighlightFn = function () {};
 
     let yUnit = "m";
     let tUnit = "C";
@@ -230,11 +246,6 @@
         if (legacy === "mi" || legacy === "km") xMode = legacy;
       }
     } catch (_) {}
-
-    const W = 640, H = hillList.length ? 220 : 205;
-    const padL = 72, padT = hillList.length ? 30 : 14, padB = 42;
-    const plotH = H - padT - padB;
-    const baseY = padT + plotH;
 
     const lineLookup = buildLineDistanceLookup(trackLines);
     let hoverMapMarker = null;
@@ -277,17 +288,111 @@
     }
 
     function draw() {
+      // Apply leg filter and rebase distances when zoomed into a subset of legs
+      let filteredSegs = [];
+      let filteredStyles = hasLegStyles ? [] : null;
+      let filteredGapsKm = [];
+      let filteredGapLabels = [];
+      if (legFilter === "all" || !hasLegStyles) {
+        filteredSegs = rawSegs;
+        filteredStyles = rawSegStyles;
+        filteredGapsKm = gapsKm;
+        filteredGapLabels = gapLabels;
+      } else {
+        const keptIdx = [];
+        for (let i = 0; i < rawSegs.length; i++) {
+          const st = rawSegStyles[i];
+          const match = legFilter === "default" ? Boolean(st && st.is_default) : Boolean(st && st.style === legFilter);
+          if (match) keptIdx.push(i);
+        }
+        if (!keptIdx.length) {
+          legFilter = "all";
+          filteredSegs = rawSegs;
+          filteredStyles = rawSegStyles;
+          filteredGapsKm = gapsKm;
+          filteredGapLabels = gapLabels;
+        } else {
+          let cumDistKm = 0;
+          for (let ki = 0; ki < keptIdx.length; ki++) {
+            const origIdx = keptIdx[ki];
+            const origSeg = rawSegs[origIdx];
+            const d0 = origSeg[0][0];
+            const rebased = origSeg.map((p) => {
+              const copy = p.slice();
+              copy[0] = Math.max(0, p[0] - d0) + cumDistKm;
+              return copy;
+            });
+            cumDistKm = rebased[rebased.length - 1][0];
+            filteredSegs.push(rebased);
+            filteredStyles.push(rawSegStyles[origIdx]);
+            if (ki < keptIdx.length - 1) {
+              const nextOrig = keptIdx[ki + 1];
+              if (nextOrig === origIdx + 1) {
+                filteredGapsKm.push(gapsKm[origIdx] != null ? gapsKm[origIdx] : 0);
+                filteredGapLabels.push(gapLabels[origIdx] || null);
+              } else {
+                filteredGapsKm.push(0);
+                filteredGapLabels.push(null);
+              }
+            }
+          }
+        }
+      }
+
+      const flatFilteredPts = [];
+      for (let i = 0; i < filteredSegs.length; i++) {
+        for (let j = 0; j < filteredSegs[i].length; j++) flatFilteredPts.push(filteredSegs[i][j]);
+      }
+      if (flatFilteredPts.length < 2) return;
+
+      const maxDistKm = flatFilteredPts[flatFilteredPts.length - 1][0] || 0.01;
+      let minE = Infinity, maxE = -Infinity;
+      flatFilteredPts.forEach((p) => { if (p[1] < minE) minE = p[1]; if (p[1] > maxE) maxE = p[1]; });
+
+      const timedPts = flatFilteredPts.filter((p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4]));
+      const hasTime = timedPts.length >= 2 && timedPts[timedPts.length - 1][4] > timedPts[0][4];
+      const t0 = hasTime ? timedPts[0][4] : 0;
+      const tEnd = hasTime ? timedPts[timedPts.length - 1][4] : 0;
+
+      const tempPtsAll = flatFilteredPts.filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]));
+      const hasTemp = tempPtsAll.length >= 2;
+      let minTempC = Infinity, maxTempC = -Infinity;
+      if (hasTemp) {
+        tempPtsAll.forEach((p) => {
+          if (p[5] < minTempC) minTempC = p[5];
+          if (p[5] > maxTempC) maxTempC = p[5];
+        });
+      }
+
+      const showLegRibbon = Boolean(
+        filteredStyles && (filteredStyles.length > 1 || (filteredStyles[0] && !filteredStyles[0].is_default))
+      );
+      const ribbonH = showLegRibbon ? 16 : 0;
+      const W = 640, H = (hillList.length ? 220 : 205) + ribbonH;
+      const padL = 72, padT = (hillList.length ? 30 : 14) + ribbonH, padB = 42;
+      const plotH = H - padT - padB;
+      const baseY = padT + plotH;
+
       const showTemp = hasTemp && tUnit !== "off";
       const padR = showTemp ? 68 : 18;
       const plotW = W - padL - padR;
 
       const activeXMode = !hasTime && (xMode === "elapsed" || xMode === "wall") ? "mi" : xMode;
       const isTimeMode = activeXMode === "elapsed" || activeXMode === "wall";
-      const activeSegs = isTimeMode
-        ? rawSegs
-            .map((s) => s.filter((p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4])))
-            .filter((s) => s.length >= 2)
-        : rawSegs;
+      let activeSegs = [];
+      let activeSegStyles = filteredStyles ? [] : null;
+      if (isTimeMode) {
+        for (let i = 0; i < filteredSegs.length; i++) {
+          const ts = filteredSegs[i].filter((p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4]));
+          if (ts.length >= 2) {
+            activeSegs.push(ts);
+            if (activeSegStyles) activeSegStyles.push(filteredStyles[i]);
+          }
+        }
+      } else {
+        activeSegs = filteredSegs;
+        activeSegStyles = filteredStyles;
+      }
       if (!activeSegs.length) return;
       const multiActive = activeSegs.length > 1;
 
@@ -329,8 +434,8 @@
           cumElapsed += dur;
           totalActiveTime += dur;
         }
-        if (si < activeSegs.length - 1 && gapsKm[si] > 0) {
-          cumGapDist += gapsKm[si] * distFactor;
+        if (si < activeSegs.length - 1 && filteredGapsKm[si] > 0) {
+          cumGapDist += filteredGapsKm[si] * distFactor;
         }
       }
       const totalGapDist = cumGapDist;
@@ -351,8 +456,9 @@
           // Show accurate continuous time gap for same-day walks (<= 24h); use broken axis for multi-day gaps
           useBrokenAxis = overlapping || wallSpan > 86400;
         } else {
-          // Use continuous estimated-distance axis whenever estimated gap distances are available
-          useBrokenAxis = totalGapDist <= 0;
+          // Contiguous styled legs (gap == 0) stay on a continuous axis; only break when gaps are missing
+          const allGapsKnown = hasLegStyles && filteredGapsKm.length === activeSegs.length - 1;
+          useBrokenAxis = !allGapsKnown && totalGapDist <= 0;
         }
       }
 
@@ -396,8 +502,8 @@
               pxEnd: curPx + segW + GAP_PX,
               eleStart: s[s.length - 1][1],
               eleEnd: nextS[0][1],
-              gapKm: gapsKm[si] != null ? gapsKm[si] : null,
-              ferryName: gapLabels[si] || null,
+              gapKm: filteredGapsKm[si] != null ? filteredGapsKm[si] : null,
+              ferryName: filteredGapLabels[si] || null,
               timeGapSec,
               broken: true,
             });
@@ -435,8 +541,8 @@
               pxEnd: segLayouts[si].pxStart,
               eleStart: prevS[prevS.length - 1][1],
               eleEnd: s[0][1],
-              gapKm: gapsKm[si - 1] != null ? gapsKm[si - 1] : null,
-              ferryName: gapLabels[si - 1] || null,
+              gapKm: filteredGapsKm[si - 1] != null ? filteredGapsKm[si - 1] : null,
+              ferryName: filteredGapLabels[si - 1] || null,
               timeGapSec,
               broken: false,
             });
@@ -498,16 +604,92 @@
         return interpolateBetween(si, a, b, t);
       }
 
-      // Build per-segment area fills, elevation polylines, and temperature polylines
+      // Build per-segment area fills, elevation polylines, shaded bands, top leg ribbon, and temperature polylines
+      const legBandSvgParts = [];
+      const legDividerSvgParts = [];
+      const legRibbonSvgParts = [];
       const areaSvgParts = [];
       const lineSvgParts = [];
       const tempSvgParts = [];
+      const ribbonY = padT - 15;
+      const ribbonBoxH = 12;
       for (let si = 0; si < segLayouts.length; si++) {
         const lay = segLayouts[si];
         const sCoords = lay.pts.map((p) => `${xForSegVal(si, segXValOf(si, p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
         const area = `${lay.pxStart.toFixed(1)},${baseY} ` + sCoords.join(" ") + ` ${lay.pxEnd.toFixed(1)},${baseY}`;
-        areaSvgParts.push(`<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>`);
-        lineSvgParts.push(`<polyline points="${sCoords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>`);
+        const st = activeSegStyles && activeSegStyles[si] ? activeSegStyles[si] : null;
+        if (st) {
+          const stKey = escapeHtml(st.style || "walk");
+          const col = st.colour || st.color || "#cc9933";
+          const safeCol = escapeHtml(col);
+          const strokeOp = st.opacity != null ? Math.max(0.45, Math.min(1, Number(st.opacity))) : 0.95;
+          const fillOp = st.is_default ? 0.24 : 0.14;
+          const pat = st.pattern || "chevrons";
+          let dashAttr = "";
+          if (pat === "dashed") {
+            dashAttr = ` stroke-dasharray="${escapeHtml(st.dash_array || "6 4")}"`;
+          } else if (pat === "cycle") {
+            dashAttr = ` stroke-dasharray="4 2.5" stroke-linecap="round"`;
+          } else if (pat === "ferry") {
+            dashAttr = ` stroke-dasharray="2 4" stroke-linecap="round"`;
+          }
+          const segW = Math.max(0, lay.pxEnd - lay.pxStart);
+          if (!st.is_default && segW >= 1) {
+            legBandSvgParts.push(
+              `<rect class="elev-leg-band" data-leg-style="${stKey}" x="${lay.pxStart.toFixed(1)}" y="${padT}" width="${segW.toFixed(1)}" height="${plotH}" fill="${hexToRgba(col, 0.08)}"/>`
+            );
+          }
+          if (si > 0 && lay.pxStart - segLayouts[si - 1].pxEnd < 2) {
+            const xDiv = lay.pxStart.toFixed(1);
+            legDividerSvgParts.push(
+              `<line class="elev-leg-divider" x1="${xDiv}" y1="${showLegRibbon ? ribbonY : padT}" x2="${xDiv}" y2="${baseY}" stroke="rgba(255,255,255,0.22)" stroke-dasharray="2 3" stroke-width="1"/>`
+            );
+          }
+          if (showLegRibbon && segW >= 2) {
+            const lbl = String(st.label || st.style || "Track");
+            const rx = lay.pxStart;
+            const midX = rx + segW / 2;
+            const hasBike = pat === "cycle" && segW >= 18;
+            const hasFerry = pat === "ferry" && segW >= 14;
+            const hasGlyph = hasBike || hasFerry;
+            const textNeedW = lbl.length * 5.6 + (hasGlyph ? 22 : 10);
+            const showLabel = segW >= textNeedW;
+            let contentSvg = "";
+            if (hasBike) {
+              const gx = showLabel ? midX - (lbl.length * 2.8) - 8 : midX - 7;
+              const gy = ribbonY + 1.5;
+              contentSvg +=
+                `<g transform="translate(${gx.toFixed(1)},${gy.toFixed(1)}) scale(0.65)" fill="none" stroke="${safeCol}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` +
+                  `<circle cx="4.5" cy="9.5" r="3"/><circle cx="15.5" cy="9.5" r="3"/>` +
+                  `<path d="M4.5 9.5 L9.5 9.5 L13.2 4.5 L7.2 4.5 Z M15.5 9.5 L12.8 3.2 L14.8 3.2 M7.2 4.5 L6.8 3.2 M5.6 3.2 L8.2 3.2"/>` +
+                `</g>`;
+            } else if (hasFerry) {
+              const gx = showLabel ? midX - (lbl.length * 2.8) - 6 : midX;
+              contentSvg += `<text x="${gx.toFixed(1)}" y="${(ribbonY + ribbonBoxH / 2 + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${safeCol}" font-size="11" font-weight="700">~</text>`;
+            }
+            if (showLabel) {
+              const tx = hasGlyph ? midX + 7 : midX;
+              contentSvg += `<text x="${tx.toFixed(1)}" y="${(ribbonY + ribbonBoxH / 2 + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#d4d4d8" font-size="9" font-weight="600">${escapeHtml(lbl)}</text>`;
+            }
+            legRibbonSvgParts.push(
+              `<g class="elev-leg-ribbon" data-leg-style="${stKey}" tabindex="0" role="button" aria-label="Filter elevation to ${escapeHtml(lbl)}">` +
+                `<title>${escapeHtml(lbl)} (click to filter)</title>` +
+                `<rect x="${rx.toFixed(1)}" y="${ribbonY}" width="${segW.toFixed(1)}" height="${ribbonBoxH}" rx="2" fill="${hexToRgba(col, st.is_default ? 0.24 : 0.18)}"/>` +
+                `<line x1="${rx.toFixed(1)}" y1="${ribbonY + ribbonBoxH}" x2="${(rx + segW).toFixed(1)}" y2="${ribbonY + ribbonBoxH}" stroke="${safeCol}" stroke-opacity="${strokeOp.toFixed(2)}" stroke-width="1.8"${dashAttr}/>` +
+                contentSvg +
+              `</g>`
+            );
+          }
+          areaSvgParts.push(
+            `<polygon class="elev-leg-area" data-leg-style="${stKey}" points="${area}" fill="${hexToRgba(col, fillOp)}"/>`
+          );
+          lineSvgParts.push(
+            `<polyline class="elev-leg-line" data-leg-style="${stKey}" points="${sCoords.join(" ")}" fill="none" stroke="${safeCol}" stroke-opacity="${strokeOp.toFixed(2)}" stroke-width="2" stroke-linejoin="round"${dashAttr}/>`
+          );
+        } else {
+          areaSvgParts.push(`<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>`);
+          lineSvgParts.push(`<polyline points="${sCoords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>`);
+        }
         if (showTemp) {
           const tCoords = lay.pts
             .filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]))
@@ -670,10 +852,34 @@
       const tempSummary = showTemp
         ? ` · ${convTemp(minTempC).toFixed(1)}–${convTemp(maxTempC).toFixed(1)} °${tUnit}`
         : "";
-      const segNote = isMultiSeg ? ` · ${rawSegs.length} tracks` : "";
+      const segNote = isMultiSeg && legFilter === "all" ? ` · ${rawSegs.length} tracks` : "";
+      let summaryPrefix = "Elevation";
+      if (legFilter === "default") {
+        summaryPrefix = "Walk only";
+      } else if (legFilter !== "all" && activeSegStyles && activeSegStyles[0]) {
+        summaryPrefix = activeSegStyles[0].label || legFilter;
+      }
       const defaultSummary =
-        `Elevation: ${Math.round(minE * yFactor).toLocaleString("en-GB")}–` +
+        `${summaryPrefix}: ${Math.round(minE * yFactor).toLocaleString("en-GB")}–` +
         `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}${tempSummary}${segNote}`;
+
+      let legSelectHtml = "";
+      if (canFilterLegs) {
+        const legOpts = [`<option value="all"${legFilter === "all" ? " selected" : ""}>All legs</option>`];
+        if (hasDefaultLeg && hasNonDefaultLeg) {
+          legOpts.push(`<option value="default"${legFilter === "default" ? " selected" : ""}>Walk only</option>`);
+        }
+        distinctLegStyles.forEach((st) => {
+          if (hasDefaultLeg && hasNonDefaultLeg && st.is_default) return;
+          const k = String(st.style || "");
+          const lbl = String(st.label || k);
+          legOpts.push(`<option value="${escapeHtml(k)}"${legFilter === k ? " selected" : ""}>${escapeHtml(lbl)}</option>`);
+        });
+        legSelectHtml =
+          `<select class="elevation-select elevation-select-leg" data-select="legfilter" aria-label="Track legs" title="Filter track legs">` +
+            legOpts.join("") +
+          `</select>`;
+      }
 
       const xOptions = [
         `<option value="mi"${activeXMode === "mi" ? " selected" : ""}>mi</option>`,
@@ -805,6 +1011,7 @@
         `<div class="elevation-header">` +
           `<span class="elevation-title">${defaultSummary}</span>` +
           `<div class="elevation-controls">` +
+            legSelectHtml +
             `<select class="elevation-select" data-select="yunit" aria-label="Height units" title="Height units">` +
               `<option value="m"${yUnit === "m" ? " selected" : ""}>m</option>` +
               `<option value="ft"${yUnit === "ft" ? " selected" : ""}>ft</option>` +
@@ -816,9 +1023,11 @@
           `</div>` +
         `</div>` +
         `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
+          legBandSvgParts.join("") +
           yGridSvg +
           tGridSvg +
           gapBandsSvg +
+          legDividerSvgParts.join("") +
           xGridSvg +
           `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
           xAxisBaseSvg +
@@ -845,9 +1054,68 @@
               : "") +
           `</g>` +
           `<rect class="elev-hit" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;"/>` +
+          legRibbonSvgParts.join("") +
           hillMarkersSvg +
         `</svg>` +
         (elevHills.length ? `<div class="elev-hill-tooltip" role="tooltip" hidden></div>` : "");
+
+      applyHighlightFn = function (styleKey) {
+        highlightedStyle = styleKey || null;
+        if (!hasLegStyles) return;
+        const els = container.querySelectorAll(".elev-leg-area, .elev-leg-line, .elev-leg-band, .elev-leg-ribbon");
+        els.forEach((node) => {
+          const match = !highlightedStyle || node.getAttribute("data-leg-style") === highlightedStyle;
+          node.classList.toggle("is-leg-dimmed", Boolean(highlightedStyle) && !match);
+          node.classList.toggle("is-leg-active", Boolean(highlightedStyle) && match);
+        });
+      };
+      if (highlightedStyle) applyHighlightFn(highlightedStyle);
+
+      const legSel = container.querySelector('select[data-select="legfilter"]');
+      if (legSel) {
+        legSel.addEventListener("change", () => {
+          legFilter = legSel.value;
+          if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
+            legCallbacks.onFilterChange(legFilter);
+          }
+          draw();
+        });
+      }
+
+      if (showLegRibbon) {
+        container.querySelectorAll(".elev-leg-ribbon").forEach((rib) => {
+          const stKey = rib.getAttribute("data-leg-style");
+          const onEnter = () => {
+            applyHighlightFn(stKey);
+            if (legCallbacks && typeof legCallbacks.onHighlight === "function") legCallbacks.onHighlight(stKey);
+          };
+          const onLeave = () => {
+            applyHighlightFn(null);
+            if (legCallbacks && typeof legCallbacks.onHighlight === "function") legCallbacks.onHighlight(null);
+          };
+          const onToggle = () => {
+            if (!canFilterLegs) return;
+            const stObj = distinctLegStyles.find((d) => String(d.style) === stKey);
+            const target = stObj && stObj.is_default && hasDefaultLeg && hasNonDefaultLeg ? "default" : stKey;
+            legFilter = legFilter === target ? "all" : target;
+            if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
+              legCallbacks.onFilterChange(legFilter);
+            }
+            draw();
+          };
+          rib.addEventListener("mouseenter", onEnter);
+          rib.addEventListener("mouseleave", onLeave);
+          rib.addEventListener("focus", onEnter);
+          rib.addEventListener("blur", onLeave);
+          rib.addEventListener("click", onToggle);
+          rib.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onToggle();
+            }
+          });
+        });
+      }
 
       const ySel = container.querySelector('select[data-select="yunit"]');
       if (ySel) {
@@ -1088,7 +1356,19 @@
         } else {
           headerXStr = xLabels.join(" &amp; ");
         }
-        titleEl.innerHTML = `<span class="elevation-readout">${headerXStr} &middot; ${eleStr}${tempReadout}</span>`;
+        const activeLegSt = activeSegStyles && activeSegStyles[primary.segIdx] ? activeSegStyles[primary.segIdx] : null;
+        let legReadout = "";
+        if (activeLegSt) {
+          const legCol = escapeHtml(activeLegSt.colour || activeLegSt.color || "#cc9933");
+          const legLbl = escapeHtml(activeLegSt.label || activeLegSt.style || "Track");
+          legReadout = `<span class="elev-readout-leg"><span class="elev-readout-dot" style="background:${legCol};"></span>${legLbl}</span> &middot; `;
+          dot.setAttribute("fill", activeLegSt.colour || activeLegSt.color || "#cc9933");
+          applyHighlightFn(activeLegSt.style || null);
+          if (legCallbacks && typeof legCallbacks.onHighlight === "function") {
+            legCallbacks.onHighlight(activeLegSt.style || null);
+          }
+        }
+        titleEl.innerHTML = `<span class="elevation-readout">${legReadout}${headerXStr} &middot; ${eleStr}${tempReadout}</span>`;
         const mp = mapPointSample || primary;
         updateMapMarker(mp.lat, mp.lon);
       }
@@ -1105,6 +1385,10 @@
             hoverG.style.display = "none";
             hoverExtra.innerHTML = "";
             updateMapMarker(null, null);
+            applyHighlightFn(null);
+            if (legCallbacks && typeof legCallbacks.onHighlight === "function") {
+              legCallbacks.onHighlight(null);
+            }
             const parts = [g.ferryName ? `~ ${escapeHtml(g.ferryName)}` : "Track gap"];
             if (g.gapKm != null) {
               if (activeXMode === "km") parts.push(`${g.gapKm.toFixed(1)} km${g.ferryName ? "" : " apart"}`);
@@ -1146,6 +1430,10 @@
         hoverExtra.innerHTML = "";
         titleEl.textContent = defaultSummary;
         updateMapMarker(null, null);
+        applyHighlightFn(null);
+        if (legCallbacks && typeof legCallbacks.onHighlight === "function") {
+          legCallbacks.onHighlight(null);
+        }
       }
 
       // Hill marker hover/focus tooltips with clickable link to /hills/<slug>/
@@ -1355,6 +1643,30 @@
     }
 
     draw();
+    return {
+      setHighlight: function (styleKey) {
+        applyHighlightFn(styleKey || null);
+      },
+      setLegFilter: function (styleKey) {
+        if (!canFilterLegs) return;
+        const stObj = styleKey && styleKey !== "all" && styleKey !== "default"
+          ? distinctLegStyles.find((d) => String(d.style) === String(styleKey))
+          : null;
+        const target = !styleKey || styleKey === "all"
+          ? "all"
+          : (styleKey === "default" || (stObj && stObj.is_default && hasDefaultLeg && hasNonDefaultLeg))
+            ? "default"
+            : String(styleKey);
+        legFilter = legFilter === target && target !== "all" ? "all" : target;
+        if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
+          legCallbacks.onFilterChange(legFilter);
+        }
+        draw();
+      },
+      getLegFilter: function () {
+        return legFilter;
+      },
+    };
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -2486,6 +2798,63 @@
           const ferryItems = extractGeoJsonFerries(gj);
           const cycleItems = extractGeoJsonCycles(gj);
 
+          // Per-leg map highlight overlay (synced with elevation chart & interactive track legend)
+          const legHighlightGroup = gj.type === "Feature" ? L.featureGroup().addTo(map) : null;
+          const legCoordsByStyle = new Map();
+          let activeMapHighlightStyle = null;
+          let elevCtrl = null;
+          let legendEl = null;
+
+          function registerLegCoords(styleKey, colour, latLngs) {
+            if (!styleKey || !latLngs || latLngs.length < 2) return;
+            let entry = legCoordsByStyle.get(styleKey);
+            if (!entry) {
+              entry = { colour: colour || DEFAULT_TRACK_COLOR, lines: [] };
+              legCoordsByStyle.set(styleKey, entry);
+            }
+            entry.lines.push(latLngs);
+          }
+
+          function highlightMapLeg(styleKey) {
+            if (!legHighlightGroup) return;
+            const next = styleKey || null;
+            if (next === activeMapHighlightStyle) return;
+            activeMapHighlightStyle = next;
+            legHighlightGroup.clearLayers();
+            if (!next) return;
+            const entry = legCoordsByStyle.get(next);
+            if (!entry || !entry.lines.length) return;
+            entry.lines.forEach(function (latLngs) {
+              L.polyline(latLngs, {
+                color: "#ffffff",
+                weight: 8,
+                opacity: 0.72,
+                interactive: false,
+                lineCap: "round",
+                lineJoin: "round",
+              }).addTo(legHighlightGroup);
+              L.polyline(latLngs, {
+                color: entry.colour,
+                weight: 4.5,
+                opacity: 0.96,
+                interactive: false,
+                lineCap: "round",
+                lineJoin: "round",
+              }).addTo(legHighlightGroup);
+            });
+          }
+
+          if (gj.type === "Feature" && gj.properties && trackLines.length) {
+            const defElevStyle = Array.isArray(gj.properties.elevation_segment_styles)
+              ? gj.properties.elevation_segment_styles.find(function (s) { return s && s.is_default; })
+              : null;
+            const defStyleKey = (defElevStyle && defElevStyle.style) || "walk";
+            const defCol = (defElevStyle && (defElevStyle.colour || defElevStyle.color)) || gj.properties.colour || gj.properties.color || DEFAULT_TRACK_COLOR;
+            trackLines.forEach(function (latLngs) {
+              registerLegCoords(defStyleKey, defCol, latLngs);
+            });
+          }
+
           // Render per-post styled_tracks (e.g. approach, return, cycle, ferry, alt)
           if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.styled_tracks)) {
             const styledChevronItems = [];
@@ -2500,6 +2869,7 @@
                 const b = L.latLngBounds(latLngs);
                 if (b.isValid()) allBounds.extend(b);
                 trackLines.push(latLngs);
+                registerLegCoords(st.style || "custom", col, latLngs);
                 if (pat === "cycle") {
                   const hit = L.polyline(latLngs, { color: col, weight: 14, opacity: 0 }).addTo(map);
                   hit.bindTooltip(escapeHtml(label), { sticky: true });
@@ -2550,14 +2920,33 @@
             cycleLayer = new CycleBikeLayer(cycleItems, { step: 24 }).addTo(map);
           }
 
-          // Render a compact legend strip beneath the map when a post uses styled tracks
+          function syncLegendActive(filterKey) {
+            if (!legendEl) return;
+            const defStyle = Array.isArray(gj.properties && gj.properties.elevation_segment_styles)
+              ? gj.properties.elevation_segment_styles.find(function (s) { return s && s.is_default; })
+              : null;
+            const defKey = defStyle ? defStyle.style : "walk";
+            legendEl.querySelectorAll(".map-legend-item[data-leg-style]").forEach(function (btn) {
+              const stKey = btn.dataset.legStyle;
+              const active = Boolean(
+                filterKey &&
+                filterKey !== "all" &&
+                (filterKey === stKey || (filterKey === "default" && stKey === defKey))
+              );
+              btn.classList.toggle("is-active", active);
+              btn.setAttribute("aria-pressed", active ? "true" : "false");
+            });
+          }
+
+          // Render a compact interactive legend strip beneath the map when a post uses styled tracks
           if (gj.type === "Feature" && gj.properties && Array.isArray(gj.properties.track_legend) && gj.properties.track_legend.length) {
-            const legendEl = document.createElement("div");
+            legendEl = document.createElement("div");
             legendEl.className = "map-track-legend";
             legendEl.setAttribute("aria-label", "Map track styles");
             legendEl.innerHTML = gj.properties.track_legend.map(function (item) {
               const col = escapeHtml(item.colour || item.color || DEFAULT_TRACK_COLOR);
               const pat = item.pattern || "chevrons";
+              const stKey = escapeHtml(item.style || "walk");
               let swatch;
               if (pat === "cycle") {
                 swatch = `<svg class="map-legend-icon" viewBox="0 0 20 14" aria-hidden="true"><circle cx="4.5" cy="9.5" r="3" fill="none" stroke="${col}" stroke-width="1.6"/><circle cx="15.5" cy="9.5" r="3" fill="none" stroke="${col}" stroke-width="1.6"/><path d="M4.5 9.5 L9.5 9.5 L13.2 4.5 L7.2 4.5 Z M15.5 9.5 L12.8 3.2 L14.8 3.2 M7.2 4.5 L6.8 3.2 M5.6 3.2 L8.2 3.2" fill="none" stroke="${col}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -2568,8 +2957,26 @@
               } else {
                 swatch = `<span class="map-legend-line" style="background:${col};"></span>`;
               }
-              return `<span class="map-legend-item">${swatch}<span>${escapeHtml(item.label || item.style)}</span></span>`;
+              return `<button type="button" class="map-legend-item" data-leg-style="${stKey}" aria-pressed="false" title="Highlight or filter ${escapeHtml(item.label || item.style)}">${swatch}<span>${escapeHtml(item.label || item.style)}</span></button>`;
             }).join("");
+            legendEl.querySelectorAll(".map-legend-item[data-leg-style]").forEach(function (btn) {
+              const stKey = btn.dataset.legStyle;
+              const onEnter = function () {
+                highlightMapLeg(stKey);
+                if (elevCtrl) elevCtrl.setHighlight(stKey);
+              };
+              const onLeave = function () {
+                highlightMapLeg(null);
+                if (elevCtrl) elevCtrl.setHighlight(null);
+              };
+              btn.addEventListener("mouseenter", onEnter);
+              btn.addEventListener("mouseleave", onLeave);
+              btn.addEventListener("focus", onEnter);
+              btn.addEventListener("blur", onLeave);
+              btn.addEventListener("click", function () {
+                if (elevCtrl) elevCtrl.setLegFilter(stKey);
+              });
+            });
             if (el.parentNode) {
               el.parentNode.insertBefore(legendEl, el.nextSibling);
             }
@@ -3143,7 +3550,22 @@
           }
           if (props.elevation && el.dataset.elevationId) {
             const chartEl = document.getElementById(el.dataset.elevationId);
-            renderElevation(chartEl, props.elevation, map, trackLines, props.elevation_segments, props.elevation_gaps, props.hills, root, props.elevation_gap_labels);
+            elevCtrl = renderElevation(
+              chartEl,
+              props.elevation,
+              map,
+              trackLines,
+              props.elevation_segments,
+              props.elevation_gaps,
+              props.hills,
+              root,
+              props.elevation_gap_labels,
+              props.elevation_segment_styles,
+              {
+                onHighlight: highlightMapLeg,
+                onFilterChange: syncLegendActive,
+              }
+            );
           }
         })
         .catch(() => {});
