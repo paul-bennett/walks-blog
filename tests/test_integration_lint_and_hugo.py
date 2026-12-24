@@ -654,6 +654,34 @@ Multi-style GPX test.
     assert elev_styles[1]["pattern"] == "cycle"
     assert elev_styles[1]["colour"] == "#7b2cbf"
 
+    # Downloadable GPX emits <wpt> transition waypoints and separate named/typed <trk> elements per leg
+    import xml.etree.ElementTree as ET
+    gpx_path = site / "static" / "generated" / "routes" / "2026-07-05-bike-and-hike.gpx"
+    gpx_root = ET.fromstring(gpx_path.read_text(encoding="utf-8"))
+    ns = {"gpx": "http://www.topografix.com/GPX/1/1"}
+    child_tags = [c.tag.rsplit("}", 1)[-1] for c in list(gpx_root)]
+    assert child_tags == ["wpt", "wpt", "wpt", "trk", "trk", "trk", "trk"]
+    wpts = gpx_root.findall("gpx:wpt", ns)
+    assert [w.findtext("gpx:name", default="", namespaces=ns) for w in wpts] == [
+        "Approach \u2192 Bike leg",
+        "Bike leg \u2192 Walk",
+        "Walk \u2192 Return to car",
+    ]
+    assert all(w.findtext("gpx:type", default="", namespaces=ns) == "Transition" for w in wpts)
+    trks = gpx_root.findall("gpx:trk", ns)
+    assert [t.findtext("gpx:type", default="", namespaces=ns) for t in trks] == [
+        "hiking",
+        "cycling",
+        "hiking",
+        "hiking",
+    ]
+    assert [t.findtext("gpx:name", default="", namespaces=ns) for t in trks] == [
+        "Bike and Hike \u2014 Approach",
+        "Bike and Hike \u2014 Bike leg",
+        "Bike and Hike \u2014 Walk",
+        "Bike and Hike \u2014 Return to car",
+    ]
+
     # Overview maps (all_routes.geojson & walks/example-coast-path.geojson) exclude approach & return, include cycle
     for gj_path in (
         site / "static" / "generated" / "all_routes.geojson",

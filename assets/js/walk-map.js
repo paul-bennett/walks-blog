@@ -229,6 +229,71 @@
     let legFilter = "all";
     let highlightedStyle = null;
     let applyHighlightFn = function () {};
+    let zoomWindow = null; // null => full range [0, 1], else { startFrac, endFrac }
+    let isFullscreen = false;
+    let fsPlaceholder = null;
+    const MIN_ZOOM_SPAN = 0.02;
+
+    const elevExpandIconSvg =
+      '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<polyline points="10 2 14 2 14 6"/><line x1="14" y1="2" x2="9.5" y2="6.5"/>' +
+      '<polyline points="6 14 2 14 2 10"/><line x1="2" y1="14" x2="6.5" y2="9.5"/>' +
+      "</svg>";
+    const elevCollapseIconSvg =
+      '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<polyline points="14 6 10 6 10 2"/><line x1="10" y1="6" x2="14.5" y2="1.5"/>' +
+      '<polyline points="2 10 6 10 6 14"/><line x1="6" y1="10" x2="1.5" y2="14.5"/>' +
+      "</svg>";
+
+    function onFsKeyDown(e) {
+      if (e.key === "Escape") setFullscreen(false);
+    }
+
+    function setFullscreen(next) {
+      if (next === isFullscreen) return;
+      isFullscreen = next;
+      if (isFullscreen) {
+        fsPlaceholder = document.createElement("div");
+        fsPlaceholder.className = "elevation-chart-placeholder";
+        fsPlaceholder.style.height = container.offsetHeight + "px";
+        if (container.parentNode) container.parentNode.insertBefore(fsPlaceholder, container);
+        container.classList.add("elevation-chart-fullscreen");
+        document.documentElement.classList.add("has-fullscreen-map");
+        document.addEventListener("keydown", onFsKeyDown);
+      } else {
+        container.classList.remove("elevation-chart-fullscreen");
+        document.documentElement.classList.remove("has-fullscreen-map");
+        if (fsPlaceholder && fsPlaceholder.parentNode) fsPlaceholder.parentNode.removeChild(fsPlaceholder);
+        fsPlaceholder = null;
+        document.removeEventListener("keydown", onFsKeyDown);
+      }
+      draw();
+    }
+
+    function zoomByFactor(factor, centreFrac) {
+      const curStart = zoomWindow ? zoomWindow.startFrac : 0;
+      const curEnd = zoomWindow ? zoomWindow.endFrac : 1;
+      const curSpan = curEnd - curStart;
+      const nextSpan = Math.min(1, Math.max(MIN_ZOOM_SPAN, curSpan * factor));
+      if (nextSpan >= 0.995) {
+        zoomWindow = null;
+      } else {
+        const anchor = centreFrac != null ? centreFrac : 0.5;
+        const focus = curStart + anchor * curSpan;
+        let ns = focus - anchor * nextSpan;
+        let ne = ns + nextSpan;
+        if (ns < 0) {
+          ne -= ns;
+          ns = 0;
+        }
+        if (ne > 1) {
+          ns = Math.max(0, ns - (ne - 1));
+          ne = 1;
+        }
+        zoomWindow = { startFrac: ns, endFrac: ne };
+      }
+      draw();
+    }
 
     let yUnit = "m";
     let tUnit = "C";
@@ -368,7 +433,8 @@
         filteredStyles && (filteredStyles.length > 1 || (filteredStyles[0] && !filteredStyles[0].is_default))
       );
       const ribbonH = showLegRibbon ? 16 : 0;
-      const W = 640, H = (hillList.length ? 220 : 205) + ribbonH;
+      const W = isFullscreen ? 960 : 640;
+      const H = (isFullscreen ? 360 : (hillList.length ? 220 : 205)) + ribbonH;
       const padL = 72, padT = (hillList.length ? 30 : 14) + ribbonH, padB = 42;
       const plotH = H - padT - padB;
       const baseY = padT + plotH;
@@ -397,25 +463,7 @@
       const multiActive = activeSegs.length > 1;
 
       const yFactor = yUnit === "ft" ? FT_PER_M : 1;
-      const yAxis = niceTicks(
-        minE * yFactor,
-        Math.max((minE + 10) * yFactor, maxE * yFactor),
-        4
-      );
-      const yMin = yAxis.min;
-      const ySpan = Math.max(10, yAxis.max - yMin);
-
       const convTemp = (c) => (tUnit === "F" ? c * 1.8 + 32 : c);
-      const tAxis = showTemp
-        ? niceTicks(
-            convTemp(minTempC),
-            Math.max(convTemp(minTempC) + (tUnit === "F" ? 5 : 2), convTemp(maxTempC)),
-            4
-          )
-        : null;
-      const tMin = tAxis ? tAxis.min : 0;
-      const tSpan = tAxis ? Math.max(1, tAxis.max - tMin) : 1;
-
       const distFactor = activeXMode === "mi" ? 1 / KM_PER_MILE : 1;
 
       // Per-segment elapsed offset (for broken multi-segment Elapsed mode)
@@ -462,13 +510,13 @@
         }
       }
 
-      function segXValOf(si, p) {
+      function rawSegXValOf(origSi, p) {
         if (activeXMode === "elapsed") {
-          if (multiActive && useBrokenAxis) return segElapsedOffsets[si] + (p[4] - activeSegs[si][0][4]);
+          if (multiActive && useBrokenAxis) return segElapsedOffsets[origSi] + (p[4] - activeSegs[origSi][0][4]);
           return p[4] - t0;
         }
         if (activeXMode === "wall") return p[4];
-        return p[0] * distFactor + (multiActive && !useBrokenAxis ? segDistGapOffsets[si] : 0);
+        return p[0] * distFactor + (multiActive && !useBrokenAxis ? segDistGapOffsets[origSi] : 0);
       }
 
       let xAxisLabel;
@@ -476,22 +524,24 @@
       else if (activeXMode === "wall") xAxisLabel = "Time of day";
       else xAxisLabel = activeXMode === "mi" ? "Distance (mi)" : "Distance (km)";
 
-      const segLayouts = [];
-      const gapBands = [];
+      let segLayouts = [];
+      let gapBands = [];
       let totalXSpan = 1e-6;
+      let contGMin = 0;
+      let contGMax = 1;
 
       if (useBrokenAxis) {
         const GAP_PX = Math.min(20, Math.max(14, plotW / (activeSegs.length * 10)));
         const usableW = Math.max(20, plotW - GAP_PX * (activeSegs.length - 1));
-        const spans = activeSegs.map((s, si) => Math.max(1e-6, segXValOf(si, s[s.length - 1]) - segXValOf(si, s[0])));
+        const spans = activeSegs.map((s, si) => Math.max(1e-6, rawSegXValOf(si, s[s.length - 1]) - rawSegXValOf(si, s[0])));
         totalXSpan = spans.reduce((a, b) => a + b, 0) || 1e-6;
         let curPx = padL;
         for (let si = 0; si < activeSegs.length; si++) {
           const s = activeSegs[si];
-          const sMin = segXValOf(si, s[0]);
-          const sMax = segXValOf(si, s[s.length - 1]);
+          const sMin = rawSegXValOf(si, s[0]);
+          const sMax = rawSegXValOf(si, s[s.length - 1]);
           const segW = (spans[si] / totalXSpan) * usableW;
-          segLayouts.push({ pts: s, segIdx: si, xMin: sMin, xMax: sMax, pxStart: curPx, pxEnd: curPx + segW });
+          segLayouts.push({ pts: s, segIdx: si, origSi: si, xMin: sMin, xMax: sMax, pxStart: curPx, pxEnd: curPx + segW });
           if (si < activeSegs.length - 1) {
             const nextS = activeSegs[si + 1];
             const prevT = s[s.length - 1].length >= 5 && typeof s[s.length - 1][4] === "number" ? s[s.length - 1][4] : null;
@@ -511,26 +561,25 @@
           curPx += segW + GAP_PX;
         }
       } else {
-        let gMin, gMax;
         if (activeXMode === "elapsed") {
           const lastS = activeSegs[activeSegs.length - 1];
-          gMin = 0;
-          gMax = Math.max(60, lastS[lastS.length - 1][4] - t0);
+          contGMin = 0;
+          contGMax = Math.max(60, lastS[lastS.length - 1][4] - t0);
         } else if (activeXMode === "wall") {
-          gMin = activeSegs[0][0][4];
+          contGMin = activeSegs[0][0][4];
           const lastS = activeSegs[activeSegs.length - 1];
-          gMax = Math.max(gMin + 60, lastS[lastS.length - 1][4]);
+          contGMax = Math.max(contGMin + 60, lastS[lastS.length - 1][4]);
         } else {
-          gMin = 0;
-          gMax = maxDistKm * distFactor + totalGapDist;
+          contGMin = 0;
+          contGMax = maxDistKm * distFactor + totalGapDist;
         }
-        totalXSpan = Math.max(1e-6, gMax - gMin);
-        const linX = (xv) => padL + ((xv - gMin) / totalXSpan) * plotW;
+        totalXSpan = Math.max(1e-6, contGMax - contGMin);
+        const linX = (xv) => padL + ((xv - contGMin) / totalXSpan) * plotW;
         for (let si = 0; si < activeSegs.length; si++) {
           const s = activeSegs[si];
-          const sMin = segXValOf(si, s[0]);
-          const sMax = segXValOf(si, s[s.length - 1]);
-          segLayouts.push({ pts: s, segIdx: si, xMin: sMin, xMax: sMax, pxStart: linX(sMin), pxEnd: linX(sMax) });
+          const sMin = rawSegXValOf(si, s[0]);
+          const sMax = rawSegXValOf(si, s[s.length - 1]);
+          segLayouts.push({ pts: s, segIdx: si, origSi: si, xMin: sMin, xMax: sMax, pxStart: linX(sMin), pxEnd: linX(sMax) });
           if (si > 0) {
             const prevS = activeSegs[si - 1];
             const prevT = prevS[prevS.length - 1].length >= 5 && typeof prevS[prevS.length - 1][4] === "number" ? prevS[prevS.length - 1][4] : null;
@@ -548,6 +597,139 @@
             });
           }
         }
+      }
+
+      // Apply horizontal zoom window (clipping segments & gapBands and rescaling both X and Y axes)
+      let viewContGMin = contGMin;
+      let viewContGMax = contGMax;
+      if (zoomWindow && zoomWindow.endFrac - zoomWindow.startFrac < 0.999) {
+        const zPx0 = padL + zoomWindow.startFrac * plotW;
+        const zPx1 = padL + zoomWindow.endFrac * plotW;
+        const zPxSpan = Math.max(1e-6, zPx1 - zPx0);
+        const remapPx = (px) => padL + ((px - zPx0) / zPxSpan) * plotW;
+        const lerpPt = (a, b, t) => {
+          const out = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
+            out.push(a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t);
+          } else if (a.length >= 4) {
+            out.push(a[2], a[3]);
+          }
+          if (a.length >= 5 && b.length >= 5 && a[4] != null && b[4] != null) {
+            out.push(a[4] + (b[4] - a[4]) * t);
+          } else if (a.length >= 5) {
+            out.push(a[4]);
+          }
+          if (a.length >= 6 && b.length >= 6 && typeof a[5] === "number" && typeof b[5] === "number") {
+            out.push(a[5] + (b[5] - a[5]) * t);
+          } else if (a.length >= 6) {
+            out.push(a[5]);
+          }
+          return out;
+        };
+
+        const zSegLayouts = [];
+        const zSegStyles = activeSegStyles ? [] : null;
+        for (let si = 0; si < segLayouts.length; si++) {
+          const lay = segLayouts[si];
+          if (lay.pxEnd <= zPx0 || lay.pxStart >= zPx1) continue;
+          const origSpanPx = Math.max(1e-6, lay.pxEnd - lay.pxStart);
+          const origSpanX = lay.xMax - lay.xMin;
+          const cPxStart = Math.max(lay.pxStart, zPx0);
+          const cPxEnd = Math.min(lay.pxEnd, zPx1);
+          const cXMin = lay.xMin + ((cPxStart - lay.pxStart) / origSpanPx) * origSpanX;
+          const cXMax = lay.xMin + ((cPxEnd - lay.pxStart) / origSpanPx) * origSpanX;
+
+          const clipped = [];
+          const sPts = lay.pts;
+          for (let i = 0; i < sPts.length; i++) {
+            const p = sPts[i];
+            const px = rawSegXValOf(lay.origSi, p);
+            if (i > 0) {
+              const prev = sPts[i - 1];
+              const prevX = rawSegXValOf(lay.origSi, prev);
+              if (prevX < cXMin && px >= cXMin) {
+                const t = px > prevX ? (cXMin - prevX) / (px - prevX) : 0;
+                clipped.push(lerpPt(prev, p, Math.max(0, Math.min(1, t))));
+              }
+              if (prevX <= cXMax && px > cXMax) {
+                const t = px > prevX ? (cXMax - prevX) / (px - prevX) : 1;
+                clipped.push(lerpPt(prev, p, Math.max(0, Math.min(1, t))));
+                break;
+              }
+            }
+            if (px >= cXMin && px <= cXMax) clipped.push(p);
+          }
+          if (clipped.length < 2) continue;
+          zSegLayouts.push({
+            pts: clipped,
+            segIdx: zSegLayouts.length,
+            origSi: lay.origSi,
+            xMin: rawSegXValOf(lay.origSi, clipped[0]),
+            xMax: rawSegXValOf(lay.origSi, clipped[clipped.length - 1]),
+            pxStart: remapPx(cPxStart),
+            pxEnd: remapPx(cPxEnd),
+          });
+          if (zSegStyles) zSegStyles.push(activeSegStyles[si]);
+        }
+
+        if (zSegLayouts.length) {
+          segLayouts = zSegLayouts;
+          activeSegStyles = zSegStyles;
+          gapBands = gapBands
+            .filter((g) => g.pxEnd > zPx0 && g.pxStart < zPx1)
+            .map((g) => ({
+              ...g,
+              pxStart: remapPx(Math.max(g.pxStart, zPx0)),
+              pxEnd: remapPx(Math.min(g.pxEnd, zPx1)),
+            }));
+          if (!useBrokenAxis) {
+            viewContGMin = contGMin + zoomWindow.startFrac * (contGMax - contGMin);
+            viewContGMax = contGMin + zoomWindow.endFrac * (contGMax - contGMin);
+            totalXSpan = Math.max(1e-6, viewContGMax - viewContGMin);
+          }
+          // Recompute vertical bounds over the zoomed visible points
+          minE = Infinity;
+          maxE = -Infinity;
+          if (hasTemp) {
+            minTempC = Infinity;
+            maxTempC = -Infinity;
+          }
+          segLayouts.forEach((lay) => {
+            lay.pts.forEach((p) => {
+              if (p[1] < minE) minE = p[1];
+              if (p[1] > maxE) maxE = p[1];
+              if (hasTemp && p.length >= 6 && typeof p[5] === "number" && isFinite(p[5])) {
+                if (p[5] < minTempC) minTempC = p[5];
+                if (p[5] > maxTempC) maxTempC = p[5];
+              }
+            });
+          });
+        } else {
+          zoomWindow = null;
+        }
+      }
+
+      const yAxis = niceTicks(
+        minE * yFactor,
+        Math.max((minE + 10) * yFactor, maxE * yFactor),
+        isFullscreen ? 6 : 4
+      );
+      const yMin = yAxis.min;
+      const ySpan = Math.max(10, yAxis.max - yMin);
+
+      const tAxis = showTemp && isFinite(minTempC) && isFinite(maxTempC)
+        ? niceTicks(
+            convTemp(minTempC),
+            Math.max(convTemp(minTempC) + (tUnit === "F" ? 5 : 2), convTemp(maxTempC)),
+            isFullscreen ? 6 : 4
+          )
+        : null;
+      const tMin = tAxis ? tAxis.min : 0;
+      const tSpan = tAxis ? Math.max(1, tAxis.max - tMin) : 1;
+
+      function segXValOf(si, p) {
+        const origSi = segLayouts[si] ? segLayouts[si].origSi : si;
+        return rawSegXValOf(origSi, p);
       }
 
       function xForSegVal(si, xv) {
@@ -789,20 +971,25 @@
 
       // Build X-axis tick marks & labels (preventing collisions across broken-axis gaps)
       const xTickItems = [];
+      const xTargetTicks = isFullscreen ? 8 : 5;
       if (!useBrokenAxis) {
-        const gMin = segLayouts[0].xMin;
-        const gMax = segLayouts[segLayouts.length - 1].xMax;
-        const linX = (xv) => padL + ((xv - (activeXMode === "wall" ? gMin : 0)) / totalXSpan) * plotW;
+        const gMin = viewContGMin;
+        const gMax = viewContGMax;
+        const linX = (xv) => padL + ((xv - gMin) / totalXSpan) * plotW;
         if (activeXMode === "elapsed") {
-          const tt = niceTimeTicks(0, Math.max(60, tEnd - t0), 5, false);
-          tt.ticks.forEach((v) => xTickItems.push({ x: linX(v), label: formatElapsed(v) }));
+          const tt = niceTimeTicks(gMin, Math.max(gMin + 60, gMax), xTargetTicks, false);
+          tt.ticks
+            .filter((v) => v >= gMin - 1e-6 && v <= gMax + 1e-6)
+            .forEach((v) => xTickItems.push({ x: linX(v), label: formatElapsed(v) }));
         } else if (activeXMode === "wall") {
-          const tt = niceTimeTicks(gMin, Math.max(gMin + 60, gMax), 5, true);
-          tt.ticks.forEach((v) => xTickItems.push({ x: linX(v), label: formatWallTime(v) }));
+          const tt = niceTimeTicks(gMin, Math.max(gMin + 60, gMax), xTargetTicks, true);
+          tt.ticks
+            .filter((v) => v >= gMin - 1e-6 && v <= gMax + 1e-6)
+            .forEach((v) => xTickItems.push({ x: linX(v), label: formatWallTime(v) }));
         } else {
-          const xa = niceTicks(0, maxDistKm * distFactor, 5);
-          const ticks = xa.ticks.filter((v) => v >= 0 && v <= maxDistKm * distFactor + 1e-6);
-          if (!ticks.length || ticks[0] > 0) ticks.unshift(0);
+          const xa = niceTicks(gMin, gMax, xTargetTicks);
+          const ticks = xa.ticks.filter((v) => v >= gMin - 1e-6 && v <= gMax + 1e-6);
+          if (!zoomWindow && (!ticks.length || ticks[0] > 0)) ticks.unshift(0);
           ticks.forEach((v) => xTickItems.push({ x: linX(v), label: formatDistTick(v, xa.step) }));
         }
       } else {
@@ -1007,6 +1194,17 @@
           `</g>`;
       }
 
+      const isZoomed = Boolean(zoomWindow);
+      const zoomBtnsHtml =
+        `<span class="elevation-btn-group" role="group" aria-label="Zoom elevation plot">` +
+          `<button type="button" class="elevation-btn" data-action="zoom-in" aria-label="Zoom in" title="Zoom in (or drag across plot)">+</button>` +
+          `<button type="button" class="elevation-btn" data-action="zoom-out" aria-label="Zoom out" title="Zoom out"${isZoomed ? "" : " disabled"}>&minus;</button>` +
+          (isZoomed
+            ? `<button type="button" class="elevation-btn elevation-btn-reset" data-action="zoom-reset" aria-label="Reset zoom" title="Reset zoom (or double-click plot)">Reset</button>`
+            : "") +
+        `</span>` +
+        `<button type="button" class="elevation-btn elevation-btn-fs" data-action="fullscreen" aria-label="${isFullscreen ? "Exit full-window elevation plot" : "Expand elevation plot to full window"}" aria-pressed="${isFullscreen ? "true" : "false"}" title="${isFullscreen ? "Exit full screen (Esc)" : "Expand elevation plot"}">${isFullscreen ? elevCollapseIconSvg : elevExpandIconSvg}</button>`;
+
       container.innerHTML =
         `<div class="elevation-header">` +
           `<span class="elevation-title">${defaultSummary}</span>` +
@@ -1020,6 +1218,7 @@
             `<select class="elevation-select" data-select="xmode" aria-label="Horizontal axis" title="Horizontal axis">` +
               xOptions.join("") +
             `</select>` +
+            zoomBtnsHtml +
           `</div>` +
         `</div>` +
         `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
@@ -1037,6 +1236,7 @@
           tempSvgParts.join("") +
           lineSvgParts.join("") +
           hillDropsSvg +
+          `<rect class="elev-zoom-brush" x="0" y="${padT}" width="0" height="${plotH}" style="display:none;pointer-events:none;"/>` +
           `<g class="elev-hover-extra" style="pointer-events:none;"></g>` +
           `<g class="elev-hover" style="display:none;pointer-events:none;">` +
             `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
@@ -1071,10 +1271,25 @@
       };
       if (highlightedStyle) applyHighlightFn(highlightedStyle);
 
+      const zoomInBtn = container.querySelector('button[data-action="zoom-in"]');
+      if (zoomInBtn) zoomInBtn.addEventListener("click", () => zoomByFactor(0.5, 0.5));
+      const zoomOutBtn = container.querySelector('button[data-action="zoom-out"]');
+      if (zoomOutBtn) zoomOutBtn.addEventListener("click", () => zoomByFactor(2.0, 0.5));
+      const zoomResetBtn = container.querySelector('button[data-action="zoom-reset"]');
+      if (zoomResetBtn) {
+        zoomResetBtn.addEventListener("click", () => {
+          zoomWindow = null;
+          draw();
+        });
+      }
+      const fsBtn = container.querySelector('button[data-action="fullscreen"]');
+      if (fsBtn) fsBtn.addEventListener("click", () => setFullscreen(!isFullscreen));
+
       const legSel = container.querySelector('select[data-select="legfilter"]');
       if (legSel) {
         legSel.addEventListener("change", () => {
           legFilter = legSel.value;
+          zoomWindow = null;
           if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
             legCallbacks.onFilterChange(legFilter);
           }
@@ -1098,6 +1313,7 @@
             const stObj = distinctLegStyles.find((d) => String(d.style) === stKey);
             const target = stObj && stObj.is_default && hasDefaultLeg && hasNonDefaultLeg ? "default" : stKey;
             legFilter = legFilter === target ? "all" : target;
+            zoomWindow = null;
             if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
               legCallbacks.onFilterChange(legFilter);
             }
@@ -1143,6 +1359,7 @@
       if (xSel) {
         xSel.addEventListener("change", () => {
           xMode = xSel.value;
+          zoomWindow = null;
           try {
             if (window.localStorage) window.localStorage.setItem("walks-blog-elev-xmode", xMode);
           } catch (_) {}
@@ -1636,10 +1853,98 @@
       };
       onMapLeave = hideHover;
 
-      hit.addEventListener("pointermove", (e) => showAtClientX(e.clientX));
-      hit.addEventListener("pointerdown", (e) => showAtClientX(e.clientX));
-      hit.addEventListener("pointerleave", hideHover);
-      hit.addEventListener("pointercancel", hideHover);
+      const zoomBrush = container.querySelector(".elev-zoom-brush");
+      let dragStartSvgX = null;
+      let dragActive = false;
+
+      function clientXToPlotSvgX(clientX) {
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width) return padL;
+        const raw = ((clientX - rect.left) / rect.width) * W;
+        return Math.max(padL, Math.min(padL + plotW, raw));
+      }
+
+      function clearDragBrush() {
+        dragStartSvgX = null;
+        dragActive = false;
+        if (zoomBrush) zoomBrush.style.display = "none";
+      }
+
+      hit.addEventListener("pointerdown", (e) => {
+        if (e.button != null && e.button !== 0) return;
+        dragStartSvgX = clientXToPlotSvgX(e.clientX);
+        dragActive = false;
+        if (typeof hit.setPointerCapture === "function") {
+          try { hit.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        showAtClientX(e.clientX);
+      });
+
+      hit.addEventListener("pointermove", (e) => {
+        if (dragStartSvgX != null) {
+          const curX = clientXToPlotSvgX(e.clientX);
+          if (!dragActive && Math.abs(curX - dragStartSvgX) >= 6) {
+            dragActive = true;
+            hideHover();
+          }
+          if (dragActive && zoomBrush) {
+            const x1 = Math.min(dragStartSvgX, curX);
+            const x2 = Math.max(dragStartSvgX, curX);
+            zoomBrush.setAttribute("x", x1.toFixed(1));
+            zoomBrush.setAttribute("width", Math.max(1, x2 - x1).toFixed(1));
+            zoomBrush.style.display = "";
+          }
+          return;
+        }
+        showAtClientX(e.clientX);
+      });
+
+      hit.addEventListener("pointerup", (e) => {
+        if (dragStartSvgX != null && dragActive) {
+          const endX = clientXToPlotSvgX(e.clientX);
+          const x1 = Math.min(dragStartSvgX, endX);
+          const x2 = Math.max(dragStartSvgX, endX);
+          clearDragBrush();
+          if (x2 - x1 >= 8) {
+            const f1 = Math.max(0, Math.min(1, (x1 - padL) / plotW));
+            const f2 = Math.max(0, Math.min(1, (x2 - padL) / plotW));
+            const curStart = zoomWindow ? zoomWindow.startFrac : 0;
+            const curEnd = zoomWindow ? zoomWindow.endFrac : 1;
+            const curSpan = curEnd - curStart;
+            let ns = curStart + f1 * curSpan;
+            let ne = curStart + f2 * curSpan;
+            if (ne - ns < MIN_ZOOM_SPAN) {
+              const mid = (ns + ne) / 2;
+              ns = Math.max(0, mid - MIN_ZOOM_SPAN / 2);
+              ne = Math.min(1, ns + MIN_ZOOM_SPAN);
+            }
+            zoomWindow = { startFrac: ns, endFrac: ne };
+            draw();
+          }
+          return;
+        }
+        clearDragBrush();
+      });
+
+      hit.addEventListener("pointerleave", () => {
+        if (!dragActive) hideHover();
+      });
+      hit.addEventListener("pointercancel", () => {
+        clearDragBrush();
+        hideHover();
+      });
+      hit.addEventListener("dblclick", () => {
+        if (zoomWindow) {
+          zoomWindow = null;
+          draw();
+        }
+      });
+      hit.addEventListener("wheel", (e) => {
+        if (!isFullscreen) return;
+        e.preventDefault();
+        const fx = Math.max(0, Math.min(1, (clientXToPlotSvgX(e.clientX) - padL) / plotW));
+        zoomByFactor(e.deltaY > 0 ? 1.4 : 0.7, fx);
+      }, { passive: false });
     }
 
     draw();
@@ -1658,6 +1963,7 @@
             ? "default"
             : String(styleKey);
         legFilter = legFilter === target && target !== "all" ? "all" : target;
+        zoomWindow = null;
         if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
           legCallbacks.onFilterChange(legFilter);
         }

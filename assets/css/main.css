@@ -673,6 +673,82 @@ html.has-fullscreen-map {
 .elev-leg-line.is-leg-active {
   stroke-width: 2.8;
 }
+.elevation-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.elevation-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.55rem;
+  height: 1.55rem;
+  padding: 0 0.38rem;
+  background-color: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.elevation-btn:hover:not(:disabled),
+.elevation-btn:focus-visible:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--text);
+  outline: none;
+}
+.elevation-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.elevation-btn-reset {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0 0.45rem;
+}
+.elevation-btn-fs {
+  padding: 0 0.32rem;
+}
+.elev-zoom-brush {
+  fill: rgba(204, 153, 51, 0.22);
+  stroke: #e5c158;
+  stroke-width: 1.2;
+  stroke-dasharray: 3 2;
+}
+.elevation-chart.elevation-chart-fullscreen {
+  position: fixed !important;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 1rem 1.25rem 1.25rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg, #18181b);
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-sizing: border-box;
+  overflow: auto;
+}
+.elevation-chart.elevation-chart-fullscreen .elevation-header {
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto 0.65rem;
+  font-size: 0.92rem;
+}
+.elevation-chart.elevation-chart-fullscreen svg {
+  max-width: 1280px;
+  max-height: calc(100dvh - 5rem);
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
 .leaflet-marker-icon.map-elev-hover-dot,
 .map-elev-hover-dot {
   border-radius: 50%;

@@ -856,21 +856,92 @@ def parse_track(path: Path) -> Dict:
     return parse_gpx(path)
 
 
-def write_clean_gpx(out_path: Path, name: str, pts_or_segments: List) -> None:
-    """Write a sanitized GPX 1.1 file containing only lat/lon, altitude, and UTC time (no heart rate or extensions)."""
+def _gpx_activity_type(meta: Dict) -> str:
+    """Map a resolved track style dict to a standard GPX 1.1 <type> value."""
+    pat = str(meta.get("pattern") or "").strip().lower()
+    style = str(meta.get("style") or "").strip().lower()
+    if pat == "cycle" or "cycle" in style or "bike" in style:
+        return "cycling"
+    if pat == "ferry" or "ferry" in style or "boat" in style:
+        return "ferry"
+    return "hiking"
+
+
+def write_clean_gpx(
+    out_path: Path,
+    name: str,
+    pts_or_segments: List,
+    styled_legs: Optional[List[Tuple[Dict, List[Tuple]]]] = None,
+) -> None:
+    """Write a sanitised GPX 1.1 file containing only lat/lon, altitude, and UTC time (no heart rate or extensions).
+
+    When styled_legs is provided (a chronological list of (style_meta, pts) pairs), writes:
+    - <wpt> transition waypoints at each leg boundary (GPX 1.1 schema places <wpt> before <trk>), and
+    - one named, typed <trk> per leg.
+    """
     from xml.sax.saxutils import escape
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<gpx version="1.1" creator="pab-blog" xmlns="http://www.topografix.com/GPX/1/1">',
+    ]
+
+    valid_legs = [(meta or {}, pts) for meta, pts in (styled_legs or []) if pts]
+    if valid_legs:
+        # Emit <wpt> transition waypoints at each leg boundary (in strict GPX 1.1 element order)
+        for idx in range(1, len(valid_legs)):
+            prev_meta, _prev_pts = valid_legs[idx - 1]
+            cur_meta, cur_pts = valid_legs[idx]
+            lat, lon, ele, ts, *_ = cur_pts[0]
+            prev_lbl = str(prev_meta.get("label") or prev_meta.get("style") or "Track").strip()
+            cur_lbl = str(cur_meta.get("label") or cur_meta.get("style") or "Track").strip()
+            wpt_name = f"{prev_lbl} \u2192 {cur_lbl}"
+            wpt_desc = f"Leg transition from {prev_lbl} to {cur_lbl}"
+            lines.append(f'  <wpt lat="{lat:.6f}" lon="{lon:.6f}">')
+            if ele is not None:
+                lines.append(f"    <ele>{ele:.1f}</ele>")
+            if ts:
+                lines.append(f"    <time>{escape(ts)}</time>")
+            lines.append(f"    <name>{escape(wpt_name)}</name>")
+            lines.append(f"    <desc>{escape(wpt_desc)}</desc>")
+            lines.append("    <type>Transition</type>")
+            lines.append("  </wpt>")
+
+        # Emit one named, typed <trk> per chronological leg
+        base_title = str(name or "").strip()
+        for meta, leg_pts in valid_legs:
+            lbl = str(meta.get("label") or meta.get("style") or "Track").strip()
+            trk_name = f"{base_title} \u2014 {lbl}" if base_title else lbl
+            trk_type = _gpx_activity_type(meta)
+            lines.extend([
+                "  <trk>",
+                f"    <name>{escape(trk_name)}</name>",
+                f"    <type>{escape(trk_type)}</type>",
+                "    <trkseg>",
+            ])
+            for lat, lon, ele, ts, *_ in leg_pts:
+                parts = [f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}">']
+                if ele is not None:
+                    parts.append(f"<ele>{ele:.1f}</ele>")
+                if ts:
+                    parts.append(f"<time>{escape(ts)}</time>")
+                parts.append("</trkpt>")
+                lines.append("".join(parts))
+            lines.extend(["    </trkseg>", "  </trk>"])
+
+        lines.extend(["</gpx>", ""])
+        out_path.write_text("\n".join(lines), encoding="utf-8")
+        return
 
     if pts_or_segments and isinstance(pts_or_segments[0], list):
         segments = [seg for seg in pts_or_segments if seg]
     else:
         segments = [pts_or_segments] if pts_or_segments else []
 
-    lines = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<gpx version="1.1" creator="pab-blog" xmlns="http://www.topografix.com/GPX/1/1">',
+    lines.extend([
         "  <trk>",
         f"    <name>{escape(name or 'Track')}</name>",
-    ]
+    ])
     for seg in segments:
         lines.append("    <trkseg>")
         for lat, lon, ele, ts, *_ in seg:

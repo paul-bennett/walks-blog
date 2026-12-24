@@ -672,7 +672,10 @@ def main():
                                 else:
                                     c_segs = []
                                 cached_styled = list(cached_meta.get("styled_tracks") or [])
-                                if cached_styled and "elevation_segment_styles" not in cached_meta:
+                                if cached_styled and (
+                                    "elevation_segment_styles" not in cached_meta
+                                    or not cached_meta.get("gpx_has_styled_legs")
+                                ):
                                     used_cache = False
                                 elif c_segs or cached_styled:
                                     cprops = cached_rj.get("properties") or {}
@@ -874,12 +877,18 @@ def main():
                         "styled_tracks": post_styled_tracks,
                         "track_legend": post_track_legend,
                         "elevation_segment_styles": post_elev_seg_styles,
+                        "gpx_has_styled_legs": bool(post_elev_legs),
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
                     }
 
                 if not strip_loc and pub_gpx_data and pub_gpx_data["coord_segments"]:
                     clean_gpx_name = f"{route_key}.gpx"
-                    write_clean_gpx(clean_gpx_path, title, pub_gpx_data["segments"])
+                    write_clean_gpx(
+                        clean_gpx_path,
+                        title,
+                        pub_gpx_data["segments"],
+                        styled_legs=post_elev_legs if post_elev_legs else None,
+                    )
                     route_props = {
                         "title": title,
                         "url": url,
