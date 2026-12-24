@@ -213,6 +213,10 @@ blockquote {
 .walk-nav-prev {
   grid-area: prev;
   text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
 }
 .walk-trail-name {
   grid-area: trail;
@@ -222,6 +226,13 @@ blockquote {
 .walk-nav-next {
   grid-area: next;
   text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+}
+.walk-nav-link {
+  display: block;
 }
 .walk-stage-stats {
   grid-area: stats;
@@ -824,6 +835,20 @@ table.data-table tr.bagged td:first-child { color: var(--accent-green); font-wei
 /* Keep stage number column unbreakable on all viewports */
 table.stages-table th#stages-num-col,
 table.stages-table td.stage-num-cell {
+  white-space: nowrap;
+}
+.stage-branch-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  vertical-align: middle;
   white-space: nowrap;
 }
 

@@ -1222,6 +1222,17 @@ def main():
                 "moving_duration_min": moving_min,
                 "elapsed_duration_min": elapsed_min,
                 "subtitle": fm.get("subtitle") or "",
+                "branch": str(fm.get("branch") or "").strip(),
+                "branches": (
+                    {slugify(str(k)): str(v).strip() for k, v in fm.get("branches").items() if str(v or "").strip()}
+                    if isinstance(fm.get("branches"), dict)
+                    else {}
+                ),
+                "walk_nav": (
+                    {slugify(str(k)): v for k, v in fm.get("walk_nav").items() if isinstance(v, dict)}
+                    if isinstance(fm.get("walk_nav"), dict)
+                    else {}
+                ),
                 "leg_count": leg_count,
                 "hills": hills,
                 "near_misses": post_near_misses,
@@ -1609,6 +1620,82 @@ def main():
         stage_rows = []
         walk_features = []
 
+        place_degree: Dict[str, int] = collections.defaultdict(int)
+        for p_slug, plist in by_start.items():
+            place_degree[p_slug] += len(plist)
+        for p_slug, plist in by_end.items():
+            place_degree[p_slug] += len(plist)
+
+        def _stage_branch(st: Dict) -> str:
+            wn = st.get("walk_nav", {}).get(wslug)
+            if isinstance(wn, dict) and str(wn.get("branch") or "").strip():
+                return str(wn["branch"]).strip()
+            if st.get("branches", {}).get(wslug):
+                return st["branches"][wslug]
+            return st.get("branch") or ""
+
+        stage_by_ref: Dict[str, Dict] = {}
+        for st in ordered_stages:
+            u = st["url"]
+            stage_by_ref[u] = st
+            stage_by_ref[u.rstrip("/")] = st
+            slug_part = u.strip("/").split("/")[-1]
+            if slug_part and slug_part not in stage_by_ref:
+                stage_by_ref[slug_part] = st
+            if st.get("rel_path"):
+                stage_by_ref[st["rel_path"]] = st
+
+        def _resolve_nav_override(val, default_side: str, shared_place_slug: str) -> List[Tuple[Dict, str]]:
+            if val is False or val == []:
+                return []
+            items = val if isinstance(val, list) else [val]
+            resolved: List[Tuple[Dict, str]] = []
+            seen_u = set()
+            for item in items:
+                ref = str(item or "").strip()
+                if not ref:
+                    continue
+                target = stage_by_ref.get(ref) or stage_by_ref.get(ref.rstrip("/")) or stage_by_ref.get(ref.strip("/").split("/")[-1])
+                if not target or target["url"] in seen_u:
+                    continue
+                seen_u.add(target["url"])
+                ts, _ = canon_place(target["start"])
+                te, _ = canon_place(target["end"])
+                if ts == shared_place_slug:
+                    place_txt = target["end"]
+                elif te == shared_place_slug:
+                    place_txt = target["start"]
+                else:
+                    place_txt = target["start"] if default_side == "prev" else target["end"]
+                resolved.append((target, place_txt))
+            return resolved
+
+        def _format_nav_links(pairs: List[Tuple[Dict, str]]) -> List[Dict]:
+            place_counts = collections.Counter(p_txt.strip().lower() for _, p_txt in pairs)
+            multi = len(pairs) > 1
+            out_links: List[Dict] = []
+            for cand, place_txt in pairs:
+                br = _stage_branch(cand)
+                sub = str(cand.get("subtitle") or "").strip()
+                label = place_txt
+                if place_counts[place_txt.strip().lower()] > 1:
+                    disambig = br or sub or cand["date_ymd"]
+                    if disambig:
+                        label = f"{place_txt} ({disambig})"
+                elif multi and br and br.lower() not in place_txt.lower():
+                    label = f"{place_txt} ({br})"
+                entry = {
+                    "place": label,
+                    "raw_place": place_txt,
+                    "title": cand["title"],
+                    "url": None if cand["unpublished"] else cand["url"],
+                    "unpublished": cand["unpublished"],
+                }
+                if br:
+                    entry["branch"] = br
+                out_links.append(entry)
+            return out_links
+
         for idx, s in enumerate(ordered_stages, 1):
             route_run_mi = round(route_run_mi + s["distance_mi"], 2)
             route_run_km = round(route_run_km + s["distance_km"], 2)
@@ -1616,11 +1703,48 @@ def main():
             cum_km = chrono_cum_km[s["url"]]
             ss, sname = canon_place(s["start"])
             es, ename = canon_place(s["end"])
+            s_endpoints = {ss, es}
+            s_branch = _stage_branch(s)
+            wn_override = s.get("walk_nav", {}).get(wslug) if isinstance(s.get("walk_nav"), dict) else None
 
-            prev_candidates = [c for c in by_end.get(ss, []) if c["url"] != s["url"]]
-            next_candidates = [c for c in by_start.get(es, []) if c["url"] != s["url"]]
-            prev_s = prev_candidates[0] if prev_candidates else None
-            next_s = next_candidates[0] if next_candidates else None
+            if isinstance(wn_override, dict) and "prev" in wn_override:
+                prev_pairs = _resolve_nav_override(wn_override["prev"], "prev", ss)
+            else:
+                prev_pairs = [(c, c["start"]) for c in by_end.get(ss, []) if c["url"] != s["url"]]
+                # Same-endpoint T-junction fallback at degree >= 3 start node (excluding parallel alternatives)
+                if place_degree[ss] >= 3:
+                    seen_prev_urls = {c["url"] for c, _ in prev_pairs}
+                    covered_places = {canon_place(c["start"])[0] for c, _ in prev_pairs}
+                    for c in by_start.get(ss, []):
+                        if c["url"] == s["url"] or c["url"] in seen_prev_urls:
+                            continue
+                        cs, ce = canon_place(c["start"])[0], canon_place(c["end"])[0]
+                        if {cs, ce} == s_endpoints or ce in covered_places:
+                            continue
+                        prev_pairs.append((c, c["end"]))
+                        seen_prev_urls.add(c["url"])
+                        covered_places.add(ce)
+
+            if isinstance(wn_override, dict) and "next" in wn_override:
+                next_pairs = _resolve_nav_override(wn_override["next"], "next", es)
+            else:
+                next_pairs = [(c, c["end"]) for c in by_start.get(es, []) if c["url"] != s["url"]]
+                # Same-endpoint T-junction fallback at degree >= 3 end node (excluding parallel alternatives)
+                if place_degree[es] >= 3:
+                    seen_next_urls = {c["url"] for c, _ in next_pairs}
+                    covered_places = {canon_place(c["end"])[0] for c, _ in next_pairs}
+                    for c in by_end.get(es, []):
+                        if c["url"] == s["url"] or c["url"] in seen_next_urls:
+                            continue
+                        cs, ce = canon_place(c["start"])[0], canon_place(c["end"])[0]
+                        if {cs, ce} == s_endpoints or cs in covered_places:
+                            continue
+                        next_pairs.append((c, c["start"]))
+                        seen_next_urls.add(c["url"])
+                        covered_places.add(cs)
+
+            prev_links = _format_nav_links(prev_pairs)
+            next_links = _format_nav_links(next_pairs)
 
             nav = {
                 "walk_name": walk_name,
@@ -1636,17 +1760,13 @@ def main():
                 "total_km": total_walk_km,
                 "start_slug": ss,
                 "end_slug": es,
-                "prev": (
-                    {"place": prev_s["start"], "title": prev_s["title"], "url": None if prev_s["unpublished"] else prev_s["url"], "unpublished": prev_s["unpublished"]}
-                    if prev_s
-                    else None
-                ),
-                "next": (
-                    {"place": next_s["end"], "title": next_s["title"], "url": None if next_s["unpublished"] else next_s["url"], "unpublished": next_s["unpublished"]}
-                    if next_s
-                    else None
-                ),
+                "prev": prev_links[0] if prev_links else None,
+                "next": next_links[0] if next_links else None,
+                "prev_links": prev_links,
+                "next_links": next_links,
             }
+            if s_branch:
+                nav["branch"] = s_branch
             post_walk_nav[s["url"]][wslug] = nav
 
             stage_slug = s["url"].strip("/").split("/")[-1] if s.get("url") else ""
@@ -1670,6 +1790,8 @@ def main():
                 "ascent_m": s["ascent_m"],
                 "duration": s["duration"],
             }
+            if s_branch:
+                stage_row["branch"] = s_branch
             if stage_slug:
                 stage_row["slug"] = stage_slug
             stage_rows.append(stage_row)

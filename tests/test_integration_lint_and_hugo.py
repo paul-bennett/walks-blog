@@ -777,6 +777,114 @@ Bike in, walk, bike out.
     assert detect_styles_from_filename("plain-ride-walk.gpx", styles2, default_style=def_key) == ["walk"]
 
 
+def test_branching_trail_navigation_and_badges(tmp_path: Path):
+    """Issue #185: T-junctions, parallel alternatives, inline branch badges, and walk_nav overrides."""
+    site = create_rich_site(tmp_path)
+    # Add a dedicated chained trail "Branching Way" to taxonomy_tree.yaml
+    tt_path = site / "data" / "taxonomy_tree.yaml"
+    tt_path.write_text(
+        tt_path.read_text(encoding="utf-8")
+        + "\n  - name: Branching Way\n    chained: true\n",
+        encoding="utf-8",
+    )
+
+    def _add_stage(date_str: str, slug: str, title: str, extra_fm: str = "", dist: float = 5.0):
+        y, m, d = date_str.split("-")
+        pdir = site / "content" / "posts" / y / m / d / slug
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "index.md").write_text(
+            f"""---
+title: "{title}"
+slug: "{slug}"
+subtitle: "Walk stage"
+date: {date_str}T10:00:00Z
+categories: ["Branching Way"]
+distance_mi: {dist}
+ascent_m: 100
+duration: "2:00"
+{extra_fm}---
+Stage writeup.
+""",
+            encoding="utf-8",
+        )
+
+    # T-junction at Hub:
+    # - South -> Hub (Peddars-style southern arm)
+    # - West -> Hub (head-to-head arm meeting at Hub!)
+    # - Hub -> East (eastward arm)
+    _add_stage("2025-08-01", "south-to-hub", "South → Hub", 'branch: "South Arm"\n', dist=6.0)
+    _add_stage("2025-08-02", "west-to-hub", "West → Hub", 'branch: "West Arm"\n', dist=4.0)
+    _add_stage("2025-08-03", "hub-to-east", "Hub → East", dist=5.0)
+
+    # Parallel alternatives: two stages East -> Coast, followed by Coast -> End
+    _add_stage("2025-08-04", "east-to-coast-inland", "East → Coast", 'branch: "Inland"\n', dist=7.0)
+    _add_stage("2025-08-05", "east-to-coast-cliff", "East → Coast", 'branch: "Cliff"\n', dist=8.0)
+    _add_stage("2025-08-06", "coast-to-end", "Coast → End", dist=5.0)
+
+    # Override test: Coast -> End pins next to South -> Hub (custom escape hatch)
+    _add_stage(
+        "2025-08-07",
+        "override-stage",
+        "End → Finish",
+        'walk_nav:\n  branching-way:\n    next: []\n',
+        dist=3.0,
+    )
+
+    res = run_prebuild(site, "--staging")
+    assert res.returncode == 0, res.stderr
+
+    walks_json = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    post_nav = walks_json["post_nav"]
+
+    # 1. Total distance reflects ALL walked stages (6+4+5+7+8+5+3 = 38.0 mi)
+    bw = walks_json["walks"]["branching-way"]
+    assert bw["totals"]["distance_mi"] == 38.0
+
+    # 2. T-junction at Hub:
+    # - South -> Hub connects to BOTH East (directed) and West (head-to-head T-arm)
+    south_next = post_nav["/2025/08/01/south-to-hub/"]["branching-way"]["next_links"]
+    assert {l["url"] for l in south_next} == {"/2025/08/03/hub-to-east/", "/2025/08/02/west-to-hub/"}
+    # - Hub -> East has BOTH South and West as prev_links
+    hub_prev = post_nav["/2025/08/03/hub-to-east/"]["branching-way"]["prev_links"]
+    assert {l["url"] for l in hub_prev} == {"/2025/08/01/south-to-hub/", "/2025/08/02/west-to-hub/"}
+
+    # 3. Parallel alternatives East -> Coast:
+    # - Neither links to its parallel twin as next
+    inland_next = post_nav["/2025/08/04/east-to-coast-inland/"]["branching-way"]["next_links"]
+    assert [l["url"] for l in inland_next] == ["/2025/08/06/coast-to-end/"]
+    cliff_next = post_nav["/2025/08/05/east-to-coast-cliff/"]["branching-way"]["next_links"]
+    assert [l["url"] for l in cliff_next] == ["/2025/08/06/coast-to-end/"]
+    # - Downstream Coast -> End shows BOTH incoming alternatives, disambiguated by branch label
+    coast_prev = post_nav["/2025/08/06/coast-to-end/"]["branching-way"]["prev_links"]
+    assert len(coast_prev) == 2
+    assert {l["place"] for l in coast_prev} == {"East (Inland)", "East (Cliff)"}
+
+    # 4. walk_nav override suppresses next cleanly
+    assert post_nav["/2025/08/07/override-stage/"]["branching-way"]["next_links"] == []
+
+    # 5. No unknown-front-matter-key lint warnings for branch / walk_nav
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    bad_keys = [
+        item
+        for p in maint.get("lint_posts", [])
+        for item in p.get("issues", [])
+        if item.get("rule") == "unknown-front-matter-key"
+    ]
+    assert bad_keys == [], f"Unexpected unknown-front-matter-key warnings: {bad_keys}"
+
+    # 6. Hugo build renders stacked walk-nav links and inline .stage-branch-badge
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+    coast_html = (out / "2025" / "08" / "06" / "coast-to-end" / "index.html").read_text(encoding="utf-8")
+    assert "East (Inland)" in coast_html and "East (Cliff)" in coast_html
+    assert "walk-nav-link" in coast_html
+
+    cat_html = (out / "categories" / "branching-way" / "index.html").read_text(encoding="utf-8")
+    assert 'class="stage-branch-badge"' in cat_html or "class=stage-branch-badge" in cat_html
+    assert ">Inland<" in cat_html and ">Cliff<" in cat_html and ">South Arm<" in cat_html
+
+
+
 
 
 

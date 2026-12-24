@@ -58,6 +58,7 @@
                 {{ else }}
                   <span class="unlinked-stage">{{ .title }} (unpublished)</span>
                 {{ end }}
+                {{- with .branch }} <span class="stage-branch-badge">{{ . }}</span>{{ end }}
               </td>
               <td class="stage-date-cell" style="white-space:nowrap;">{{ .date }}</td>
               <td class="stage-dist-cell{{ if not (gt .distance_mi 0) }} is-empty{{ end }}" style="white-space:nowrap;">{{ if gt .distance_mi 0 }}{{ partial "num.html" .distance_mi }} mi{{ else }}—{{ end }}</td>
