@@ -42,6 +42,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
@@ -129,6 +130,8 @@ class LibraryPhoto:
     edited_path: Optional[Path] = None
     has_edits: bool = False
     in_cloud_only: bool = False
+    camera_make: Optional[str] = None
+    camera_model: Optional[str] = None
 
     @property
     def min_dim(self) -> int:
@@ -150,6 +153,9 @@ class CandidateMatch:
     colour_ncc: float
     score: float
     match_method: str
+    gps: Optional[list[float]] = None
+    camera_make: Optional[str] = None
+    camera_model: Optional[str] = None
     sift_inliers: Optional[int] = None
     crop_box: Optional[list[float]] = None
     vision_dist: Optional[float] = None
@@ -179,8 +185,13 @@ class MatchRecord:
 class ImageFingerprint:
     dhash: int
     phash: int
-    gray64: list[float]  # zero-mean unit-norm 64x64 grayscale vector (or numpy array)
-    rgb32: list[float]   # zero-mean unit-norm 32x32x3 RGB vector (or numpy array)
+    gray64: list[float]  # zero-mean unit-norm 64x64 grayscale vector
+    rgb32: list[float]   # zero-mean unit-norm 32x32x3 RGB vector
+    # Optional centre-square crop features for non-square originals (matches 1:1 Instagram crops)
+    sq_dhash: Optional[int] = None
+    sq_phash: Optional[int] = None
+    sq_gray64: Optional[list[float]] = None
+    sq_rgb32: Optional[list[float]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -242,11 +253,25 @@ def extract_image_metadata(
                     break
 
     try:
-        gps = _exif_gps.extract_gps_from_file(path)
+        gps = _exif_gps.extract_image_gps(path)
     except Exception:
         gps = None
 
     return w, h, exif_date, gps
+
+
+def extract_camera_info(path: Path) -> tuple[Optional[str], Optional[str]]:
+    """Return (camera_make, camera_model) from EXIF IFD0, if present."""
+    try:
+        with Image.open(path) as raw_im:
+            exif = raw_im.getexif()
+            if not exif:
+                return None, None
+            make = str(exif.get(271)).strip().rstrip("\x00") if exif.get(271) else None
+            model = str(exif.get(272)).strip().rstrip("\x00") if exif.get(272) else None
+            return make or None, model or None
+    except Exception:
+        return None, None
 
 
 def haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -305,13 +330,22 @@ def scan_blog_images(
     content_root: Path,
     *,
     before: Optional[str] = None,
+    after: Optional[str] = None,
     year: Optional[int] = None,
     post_filter: Optional[str] = None,
     min_dim: int = 1600,
+    missing_exif: bool = False,
     limit: Optional[int] = None,
 ) -> list[BlogImage]:
-    """Scan Hugo content/posts for images whose minimum dimension is < min_dim."""
+    """
+    Scan Hugo content/posts for images to upgrade.
+
+    By default selects low-resolution images with min(width, height) < min_dim.
+    When missing_exif=True, selects images missing EXIF capture date or GPS
+    coordinates regardless of resolution (e.g. Instagram imports).
+    """
     before_ym = parse_year_month(before) if before else None
+    after_ym = parse_year_month(after) if after else None
     results: list[BlogImage] = []
     post_date_cache: dict[Path, Optional[datetime.datetime]] = {}
 
@@ -336,13 +370,21 @@ def scan_blog_images(
             if post_date is None or (post_date.year, post_date.month) >= before_ym:
                 continue
 
+        if after_ym is not None:
+            if post_date is None or (post_date.year, post_date.month) < after_ym:
+                continue
+
         try:
             w, h, exif_date, gps = extract_image_metadata(path)
         except Exception:
             continue
 
-        if min(w, h) >= min_dim:
-            continue
+        if missing_exif:
+            if exif_date is not None and gps is not None:
+                continue
+        else:
+            if min(w, h) >= min_dim:
+                continue
 
         results.append(
             BlogImage(
@@ -432,20 +474,47 @@ def hamming_distance(a: int, b: int) -> int:
     return (a ^ b).bit_count()
 
 
+def _extract_img_features(img: Image.Image) -> tuple[int, int, list[float], list[float]]:
+    dhash = compute_dhash(img)
+    phash = compute_phash(img)
+    gray64_im = img.convert("L").resize((64, 64), Image.Resampling.LANCZOS)
+    rgb32_im = img.convert("RGB").resize((32, 32), Image.Resampling.LANCZOS)
+    gray64 = _normalise_vec(list(gray64_im.getdata()))
+    rgb_flat = [c for px in rgb32_im.getdata() for c in px]
+    rgb32 = _normalise_vec(rgb_flat)
+    return dhash, phash, gray64, rgb32
+
+
 def compute_fingerprint(path: Path) -> ImageFingerprint:
     """Load an image, apply EXIF orientation, and compute fast visual features."""
     with Image.open(path) as raw:
         img = ImageOps.exif_transpose(raw)
         if img.mode not in ("RGB", "L"):
             img = img.convert("RGB")
-        dhash = compute_dhash(img)
-        phash = compute_phash(img)
-        gray64_im = img.convert("L").resize((64, 64), Image.Resampling.LANCZOS)
-        rgb32_im = img.convert("RGB").resize((32, 32), Image.Resampling.LANCZOS)
-        gray64 = _normalise_vec(list(gray64_im.getdata()))
-        rgb_flat = [c for px in rgb32_im.getdata() for c in px]
-        rgb32 = _normalise_vec(rgb_flat)
-    return ImageFingerprint(dhash=dhash, phash=phash, gray64=gray64, rgb32=rgb32)
+        dhash, phash, gray64, rgb32 = _extract_img_features(img)
+
+        sq_dhash: Optional[int] = None
+        sq_phash: Optional[int] = None
+        sq_gray64: Optional[list[float]] = None
+        sq_rgb32: Optional[list[float]] = None
+        w, h = img.size
+        if h > 0 and abs((w / h) - 1.0) > 0.08:
+            side = min(w, h)
+            left = (w - side) // 2
+            top = (h - side) // 2
+            sq_im = img.crop((left, top, left + side, top + side))
+            sq_dhash, sq_phash, sq_gray64, sq_rgb32 = _extract_img_features(sq_im)
+
+    return ImageFingerprint(
+        dhash=dhash,
+        phash=phash,
+        gray64=gray64,
+        rgb32=rgb32,
+        sq_dhash=sq_dhash,
+        sq_phash=sq_phash,
+        sq_gray64=sq_gray64,
+        sq_rgb32=sq_rgb32,
+    )
 
 
 def dot_similarity(a: Sequence[float], b: Sequence[float]) -> float:
@@ -610,6 +679,7 @@ class FolderPhotoBackend(_IndexedPhotoLibrary):
                     path.stat().st_mtime, tz=datetime.timezone.utc
                 ).replace(tzinfo=None)
             rel = path.relative_to(folder).as_posix()
+            cam_make, cam_model = extract_camera_info(path)
             photos.append(
                 LibraryPhoto(
                     uuid=f"folder:{rel}",
@@ -623,6 +693,8 @@ class FolderPhotoBackend(_IndexedPhotoLibrary):
                     edited_path=None,
                     has_edits=False,
                     in_cloud_only=False,
+                    camera_make=cam_make,
+                    camera_model=cam_model,
                 )
             )
         super().__init__(photos)
@@ -680,6 +752,10 @@ class ApplePhotosBackend(_IndexedPhotoLibrary):
             if loc and loc[0] is not None and loc[1] is not None:
                 gps = (float(loc[0]), float(loc[1]))
 
+            exif_info = getattr(p, "exif_info", None)
+            cam_make = getattr(exif_info, "camera_make", None) if exif_info else None
+            cam_model = getattr(exif_info, "camera_model", None) if exif_info else None
+
             dt = _to_naive_utc(getattr(p, "date", None))
             photos.append(
                 LibraryPhoto(
@@ -694,6 +770,8 @@ class ApplePhotosBackend(_IndexedPhotoLibrary):
                     edited_path=edited,
                     has_edits=bool(getattr(p, "hasadjustments", False)),
                     in_cloud_only=(orig is None and edited is None),
+                    camera_make=cam_make,
+                    camera_model=cam_model,
                 )
             )
         super().__init__(photos)
@@ -734,6 +812,15 @@ class ApplePhotosBackend(_IndexedPhotoLibrary):
 # Matching engine
 # ---------------------------------------------------------------------------
 
+def _visual_score(dhash_dist: int, phash_dist: int, ncc: float, colour_ncc: float) -> float:
+    return (
+        max(0.0, ncc) * 50.0
+        + max(0.0, colour_ncc) * 15.0
+        + max(0.0, (64 - phash_dist) / 64.0) * 20.0
+        + max(0.0, (64 - dhash_dist) / 64.0) * 10.0
+    )
+
+
 def _score_candidate(
     blog: BlogImage,
     blog_fp: ImageFingerprint,
@@ -747,6 +834,32 @@ def _score_candidate(
     phash_dist = hamming_distance(blog_fp.phash, cand_fp.phash)
     ncc = dot_similarity(blog_fp.gray64, cand_fp.gray64)
     colour_ncc = dot_similarity(blog_fp.rgb32, cand_fp.rgb32)
+    vis = _visual_score(dhash_dist, phash_dist, ncc, colour_ncc)
+    match_method = "hash+ncc"
+
+    # When the blog image is nearly square (e.g. 1600x1600 Instagram crop) and the
+    # candidate is non-square, also compare against the candidate's centre-square crop.
+    if (
+        0.92 <= blog.aspect_ratio <= 1.08
+        and cand_fp.sq_dhash is not None
+        and cand_fp.sq_phash is not None
+        and cand_fp.sq_gray64 is not None
+        and cand_fp.sq_rgb32 is not None
+    ):
+        sq_dhash_dist = hamming_distance(blog_fp.dhash, cand_fp.sq_dhash)
+        sq_phash_dist = hamming_distance(blog_fp.phash, cand_fp.sq_phash)
+        sq_ncc = dot_similarity(blog_fp.gray64, cand_fp.sq_gray64)
+        sq_colour_ncc = dot_similarity(blog_fp.rgb32, cand_fp.sq_rgb32)
+        sq_vis = _visual_score(sq_dhash_dist, sq_phash_dist, sq_ncc, sq_colour_ncc)
+        if sq_vis > vis:
+            dhash_dist, phash_dist, ncc, colour_ncc, vis = (
+                sq_dhash_dist,
+                sq_phash_dist,
+                sq_ncc,
+                sq_colour_ncc,
+                sq_vis,
+            )
+            match_method = "hash+ncc (centre-crop)"
 
     date_delta_hours: Optional[float] = None
     if anchor_date is not None and cand.date is not None:
@@ -755,12 +868,6 @@ def _score_candidate(
     gps_dist_km: Optional[float] = None
     if blog.gps is not None and cand.gps is not None:
         gps_dist_km = round(haversine_km(blog.gps, cand.gps), 3)
-
-    # Composite score in [0, 100]: visual similarity dominates, metadata breaks ties
-    ncc_term = max(0.0, ncc) * 50.0
-    colour_term = max(0.0, colour_ncc) * 15.0
-    phash_term = max(0.0, (64 - phash_dist) / 64.0) * 20.0
-    dhash_term = max(0.0, (64 - dhash_dist) / 64.0) * 10.0
 
     meta_bonus = 0.0
     if has_exif_anchor and date_delta_hours is not None:
@@ -774,7 +881,7 @@ def _score_candidate(
         elif gps_dist_km > 50.0:
             meta_bonus -= 5.0
 
-    score = round(min(100.0, max(0.0, ncc_term + colour_term + phash_term + dhash_term + meta_bonus)), 2)
+    score = round(min(100.0, max(0.0, vis + meta_bonus)), 2)
 
     return CandidateMatch(
         uuid=cand.uuid,
@@ -789,15 +896,25 @@ def _score_candidate(
         ncc=round(ncc, 4),
         colour_ncc=round(colour_ncc, 4),
         score=score,
-        match_method="hash+ncc",
+        match_method=match_method,
+        gps=list(cand.gps) if cand.gps else None,
+        camera_make=cand.camera_make,
+        camera_model=cand.camera_model,
         match_path=str(cand.match_path) if cand.match_path else None,
         has_edits=cand.has_edits,
         in_cloud_only=cand.in_cloud_only,
     )
 
 
-def _is_meaningful_upgrade(blog: BlogImage, cand: CandidateMatch) -> bool:
-    """True when the candidate is meaningfully higher resolution than the blog image."""
+def _is_meaningful_upgrade(
+    blog: BlogImage, cand: CandidateMatch, *, missing_exif_mode: bool = False
+) -> bool:
+    """True when the candidate improves resolution or (in missing_exif_mode) supplies missing EXIF."""
+    if missing_exif_mode:
+        adds_date = blog.exif_date is None and cand.date is not None
+        adds_gps = blog.gps is None and cand.gps is not None
+        if adds_date or adds_gps:
+            return True
     if cand.width <= 0 or cand.height <= 0:
         return True  # Unknown dimensions (e.g. cloud placeholder) — verify on export
     return min(cand.width, cand.height) >= int(blog.min_dim * 1.15)
@@ -813,6 +930,7 @@ def match_blog_image(
     expand_window: bool = True,
     use_sift: bool = True,
     use_vision: bool = False,
+    missing_exif_mode: bool = False,
     top_k: int = 3,
 ) -> MatchRecord:
     """Find the best matching Apple Photos / folder candidates for one blog image."""
@@ -947,10 +1065,13 @@ def match_blog_image(
 
         if strong_hash_ncc or strong_sift:
             selected_uuid = best.uuid
-            if not _is_meaningful_upgrade(blog, best):
+            if not _is_meaningful_upgrade(blog, best, missing_exif_mode=missing_exif_mode):
                 status = "no_upgrade"
                 decision = "skip"
-                reason = f"Matched {best.filename} ({best.width}x{best.height}), not larger than blog image ({blog.width}x{blog.height})"
+                reason = (
+                    f"Matched {best.filename} ({best.width}x{best.height}), "
+                    "no resolution or EXIF upgrade available"
+                )
             else:
                 status = "auto"
                 decision = "approve"
@@ -962,10 +1083,10 @@ def match_blog_image(
                 )
         elif plausible:
             selected_uuid = best.uuid
-            if not _is_meaningful_upgrade(blog, best):
+            if not _is_meaningful_upgrade(blog, best, missing_exif_mode=missing_exif_mode):
                 status = "no_upgrade"
                 decision = "skip"
-                reason = f"Plausible match {best.filename} ({best.width}x{best.height}) is not higher resolution"
+                reason = f"Plausible match {best.filename} ({best.width}x{best.height}) offers no upgrade"
             else:
                 status = "review"
                 decision = "pending"
@@ -1210,6 +1331,146 @@ render();
 # Apply / export / resize pipeline
 # ---------------------------------------------------------------------------
 
+def _decimal_to_dms(deg: float) -> tuple[float, float, float]:
+    val = abs(deg)
+    d = int(val)
+    rem = (val - d) * 60.0
+    m = int(rem)
+    s = round((rem - m) * 60.0, 4)
+    return (float(d), float(m), float(s))
+
+
+def build_exif_bytes(
+    *,
+    base_exif: Optional[Image.Exif] = None,
+    date_iso: Optional[str] = None,
+    gps: Optional[Sequence[float]] = None,
+    camera_make: Optional[str] = None,
+    camera_model: Optional[str] = None,
+    unique_id: Optional[str] = None,
+    strip_gps: bool = False,
+) -> Optional[bytes]:
+    """
+    Build a TIFF/EXIF byte payload (starting with b'Exif\\x00\\x00') by merging
+    optional base_exif with capture date, GPS, camera make/model, and unique ID.
+    """
+    exif = base_exif if base_exif is not None else Image.Exif()
+    exif[274] = 1  # Normalise Orientation since pixels are already oriented
+
+    if camera_make and not exif.get(271):
+        exif[271] = camera_make
+    if camera_model and not exif.get(272):
+        exif[272] = camera_model
+
+    if date_iso:
+        try:
+            dt = _to_naive_utc(datetime.datetime.fromisoformat(date_iso.replace("Z", "+00:00")))
+        except ValueError:
+            dt = None
+        if dt is not None:
+            exif_str = dt.strftime("%Y:%m:%d %H:%M:%S")
+            exif[306] = exif_str  # DateTime
+            exif_ifd = exif.get_ifd(0x8769)
+            exif_ifd[36867] = exif_str  # DateTimeOriginal
+            exif_ifd[36868] = exif_str  # DateTimeDigitized
+
+    if unique_id:
+        exif_ifd = exif.get_ifd(0x8769)
+        if not exif_ifd.get(42016):
+            exif_ifd[42016] = unique_id  # ImageUniqueID
+
+    if gps and len(gps) == 2 and not strip_gps:
+        lat, lon = float(gps[0]), float(gps[1])
+        gps_ifd = exif.get_ifd(0x8825)
+        gps_ifd[1] = "N" if lat >= 0 else "S"
+        gps_ifd[2] = _decimal_to_dms(lat)
+        gps_ifd[3] = "E" if lon >= 0 else "W"
+        gps_ifd[4] = _decimal_to_dms(lon)
+
+    try:
+        return exif.tobytes()
+    except Exception:
+        return None
+
+
+def inject_jpeg_exif(jpeg_bytes: bytes, exif_bytes: bytes) -> bytes:
+    """
+    Losslessly insert or replace the APP1 Exif segment in a JPEG byte stream
+    without decoding or re-encoding the image pixels.
+    """
+    if len(jpeg_bytes) < 2 or jpeg_bytes[:2] != b"\xff\xd8":
+        raise ValueError("Not a valid JPEG byte stream")
+    if not exif_bytes.startswith(b"Exif\x00\x00"):
+        exif_bytes = b"Exif\x00\x00" + exif_bytes
+    app1 = b"\xff\xe1" + struct.pack(">H", len(exif_bytes) + 2) + exif_bytes
+
+    out = bytearray(b"\xff\xd8")
+    out.extend(app1)
+    last_end = 2
+    for marker, payload, seg_start, seg_end in _exif_gps._iter_jpeg_segments(jpeg_bytes):
+        if marker == 0xE1 and payload.startswith(b"Exif\x00\x00"):
+            out.extend(jpeg_bytes[last_end:seg_start])
+            last_end = seg_end
+    out.extend(jpeg_bytes[last_end:])
+    return bytes(out)
+
+
+def backfill_exif_only(
+    blog_path: Path,
+    *,
+    source_path: Optional[Path] = None,
+    date_iso: Optional[str] = None,
+    gps: Optional[Sequence[float]] = None,
+    camera_make: Optional[str] = None,
+    camera_model: Optional[str] = None,
+    unique_id: Optional[str] = None,
+    strip_gps: bool = False,
+) -> bool:
+    """
+    Backfill EXIF metadata (date, GPS, camera make/model, unique ID) into
+    blog_path while keeping its existing pixels (e.g. Instagram square crop)
+    byte-for-byte untouched for JPEGs.
+    """
+    base_exif: Optional[Image.Exif] = None
+    if source_path and source_path.is_file():
+        try:
+            with Image.open(source_path) as src_im:
+                base_exif = src_im.getexif()
+        except Exception:
+            base_exif = None
+
+    exif_bytes = build_exif_bytes(
+        base_exif=base_exif,
+        date_iso=date_iso,
+        gps=gps,
+        camera_make=camera_make,
+        camera_model=camera_model,
+        unique_id=unique_id,
+        strip_gps=strip_gps,
+    )
+    if not exif_bytes:
+        return False
+
+    suffix = blog_path.suffix.lower()
+    if suffix in (".jpg", ".jpeg"):
+        patched = inject_jpeg_exif(blog_path.read_bytes(), exif_bytes)
+        if strip_gps:
+            patched, _ = _exif_gps.strip_jpeg_gps(patched)
+        blog_path.write_bytes(patched)
+        return True
+
+    # Fallback for PNG/WebP: re-save with EXIF attached
+    with Image.open(blog_path) as im:
+        buf = io.BytesIO()
+        fmt = "PNG" if suffix == ".png" else "WEBP"
+        im.save(buf, format=fmt, exif=exif_bytes)
+        data = buf.getvalue()
+        if strip_gps and suffix == ".png":
+            data, _ = _exif_gps.strip_png_exif(data)
+        blog_path.write_bytes(data)
+    return True
+
+
 def resize_for_blog(
     src_path: Path,
     dest_path: Path,
@@ -1218,6 +1479,9 @@ def resize_for_blog(
     jpeg_quality: int = 85,
     crop_box: Optional[list[float]] = None,
     strip_gps: bool = False,
+    date_iso: Optional[str] = None,
+    gps: Optional[Sequence[float]] = None,
+    unique_id: Optional[str] = None,
 ) -> tuple[int, int]:
     """
     Auto-orient src_path, optionally apply normalised crop_box, resize so
@@ -1252,14 +1516,13 @@ def resize_for_blog(
         suffix = dest_path.suffix.lower()
         buf = io.BytesIO()
 
-        # Reset EXIF Orientation tag to 1 since pixels are already transposed
-        exif_bytes: Optional[bytes] = None
-        if exif:
-            exif[274] = 1
-            try:
-                exif_bytes = exif.tobytes()
-            except Exception:
-                exif_bytes = None
+        exif_bytes = build_exif_bytes(
+            base_exif=exif if exif else None,
+            date_iso=date_iso,
+            gps=gps,
+            unique_id=unique_id,
+            strip_gps=strip_gps,
+        )
 
         if suffix in (".jpg", ".jpeg"):
             if im.mode != "RGB":
@@ -1275,12 +1538,12 @@ def resize_for_blog(
             im.save(buf, **save_kwargs)
             data = buf.getvalue()
             if strip_gps:
-                data, _ = _exif_gps.strip_gps_bytes(data, suffix)
+                data, _ = _exif_gps.strip_jpeg_gps(data)
         elif suffix == ".png":
             im.save(buf, format="PNG", optimize=True)
             data = buf.getvalue()
             if strip_gps:
-                data, _ = _exif_gps.strip_gps_bytes(data, suffix)
+                data, _ = _exif_gps.strip_png_exif(data)
         else:
             if im.mode not in ("RGB", "RGBA"):
                 im = im.convert("RGB")
@@ -1293,17 +1556,24 @@ def resize_for_blog(
 
 def apply_manifest(
     manifest: dict[str, Any],
-    library: PhotoLibrary,
+    library: Optional[PhotoLibrary],
     *,
     target_min_dim: int = 1600,
     jpeg_quality: int = 85,
     prefer_edited: bool = True,
     preserve_crop: bool = False,
+    exif_only: bool = False,
     strip_gps: bool = False,
     include_review: bool = False,
     dry_run: bool = False,
 ) -> dict[str, int]:
-    """Export approved matches from library and replace blog images in-place."""
+    """
+    Apply approved matches in manifest.
+
+    When exif_only=True, keeps existing blog image pixels untouched (ideal for
+    1600x1600 Instagram square crops) and losslessly backfills EXIF date, GPS,
+    camera info, and unique ID without needing to download iCloud originals.
+    """
     stats = {"upgraded": 0, "skipped": 0, "failed": 0}
     records = manifest.get("records", [])
 
@@ -1324,13 +1594,53 @@ def apply_manifest(
 
             cand = next((c for c in rec.get("candidates", []) if c.get("uuid") == uuid), None)
             if dry_run:
-                cw = cand["width"] if cand else "?"
-                ch = cand["height"] if cand else "?"
-                print(
-                    f"[dry-run] {rec['rel_path']} "
-                    f"({rec['blog_width']}x{rec['blog_height']} -> {cw}x{ch}, uuid={uuid})"
-                )
+                if exif_only:
+                    dt_s = cand.get("date") if cand else "?"
+                    gps_s = cand.get("gps") if cand else None
+                    print(
+                        f"[dry-run exif-only] {rec['rel_path']} "
+                        f"(date={dt_s}, gps={gps_s}, uuid={uuid})"
+                    )
+                else:
+                    cw = cand["width"] if cand else "?"
+                    ch = cand["height"] if cand else "?"
+                    print(
+                        f"[dry-run] {rec['rel_path']} "
+                        f"({rec['blog_width']}x{rec['blog_height']} -> {cw}x{ch}, uuid={uuid})"
+                    )
                 stats["upgraded"] += 1
+                continue
+
+            if exif_only:
+                local_src: Optional[Path] = None
+                if library is not None:
+                    lib_photo = library.get_by_uuid(uuid)
+                    if lib_photo is not None:
+                        local_src = lib_photo.original_path or lib_photo.edited_path
+                try:
+                    ok = backfill_exif_only(
+                        blog_path,
+                        source_path=local_src,
+                        date_iso=cand.get("date") if cand else None,
+                        gps=cand.get("gps") if cand else None,
+                        camera_make=cand.get("camera_make") if cand else None,
+                        camera_model=cand.get("camera_model") if cand else None,
+                        unique_id=uuid,
+                        strip_gps=strip_gps,
+                    )
+                    if ok:
+                        print(f"[exif-backfilled] {rec['rel_path']} (uuid={uuid})")
+                        stats["upgraded"] += 1
+                    else:
+                        print(f"[warn] Could not build EXIF for {rec['rel_path']}", file=sys.stderr)
+                        stats["failed"] += 1
+                except Exception as exc:
+                    print(f"[warn] Error backfilling EXIF for {rec['rel_path']}: {exc}", file=sys.stderr)
+                    stats["failed"] += 1
+                continue
+
+            if library is None:
+                stats["failed"] += 1
                 continue
 
             exported = library.export_photo(uuid, tmp_root / str(idx), prefer_edited=prefer_edited)
@@ -1348,6 +1658,9 @@ def apply_manifest(
                     jpeg_quality=jpeg_quality,
                     crop_box=crop_box,
                     strip_gps=strip_gps,
+                    date_iso=cand.get("date") if cand else None,
+                    gps=cand.get("gps") if cand else None,
+                    unique_id=uuid,
                 )
                 print(
                     f"[upgraded] {rec['rel_path']} "
@@ -1377,16 +1690,26 @@ def cmd_match(args: argparse.Namespace) -> int:
     out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Default --before to 2019-02 only for standard low-res runs when no date filter was passed
+    before = args.before
+    if before is None and args.after is None and args.year is None and not args.missing_exif:
+        before = "2019-02"
+
     print(f"Scanning blog images in {content_root} ...")
     blog_images = scan_blog_images(
         content_root,
-        before=args.before,
+        before=before,
+        after=args.after,
         year=args.year,
         post_filter=args.post,
         min_dim=args.min_dim,
+        missing_exif=args.missing_exif,
         limit=args.limit,
     )
-    print(f"Found {len(blog_images)} low-res blog image(s) (min dim < {args.min_dim}px).")
+    if args.missing_exif:
+        print(f"Found {len(blog_images)} blog image(s) missing EXIF date or GPS.")
+    else:
+        print(f"Found {len(blog_images)} low-res blog image(s) (min dim < {args.min_dim}px).")
     if not blog_images:
         return 0
 
@@ -1408,6 +1731,7 @@ def cmd_match(args: argparse.Namespace) -> int:
             expand_window=not args.no_expand_window,
             use_sift=not args.no_sift,
             use_vision=args.vision,
+            missing_exif_mode=args.missing_exif,
             top_k=args.top_k,
         )
         counts[rec.status] += 1
@@ -1425,6 +1749,7 @@ def cmd_match(args: argparse.Namespace) -> int:
         "content_root": str(content_root),
         "source": f"folder:{args.folder}" if args.folder else f"apple_photos:{args.photos_library or 'default'}",
         "target_min_dim": args.min_dim,
+        "missing_exif": args.missing_exif,
         "summary": counts,
         "records": records,
     }
@@ -1453,7 +1778,15 @@ def cmd_apply(args: argparse.Namespace) -> int:
         elif src.startswith("apple_photos:") and src != "apple_photos:default":
             args.photos_library = src[len("apple_photos:") :]
 
-    library = _open_library(args)
+    # For --exif-only, opening the library is optional (used only to copy extra EXIF if local)
+    library: Optional[PhotoLibrary] = None
+    if not args.exif_only or args.folder or args.photos_library:
+        try:
+            library = _open_library(args)
+        except RuntimeError:
+            if not args.exif_only:
+                raise
+
     stats = apply_manifest(
         manifest,
         library,
@@ -1461,6 +1794,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         jpeg_quality=args.quality,
         prefer_edited=not args.original_only,
         preserve_crop=args.preserve_crop,
+        exif_only=args.exif_only,
         strip_gps=args.strip_gps,
         include_review=args.include_review,
         dry_run=args.dry_run,
@@ -1474,19 +1808,21 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Match and upgrade low-res blog photos from a local Apple Photos library."
+        description="Match and upgrade low-res or EXIF-stripped blog photos from a local Apple Photos library."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_match = sub.add_parser("match", help="Scan blog images and find HD matches (dry-run)")
+    p_match = sub.add_parser("match", help="Scan blog images and find matches (dry-run)")
     p_match.add_argument("--content", required=True, help="Path to blog-content/content/posts")
     p_match.add_argument("--out", default="./upgrade-run", help="Output directory for manifest.json & review.html")
     p_match.add_argument("--photos-library", default=None, help="Path to .photoslibrary (default: system library)")
     p_match.add_argument("--folder", default=None, help="Use a plain folder of photos instead of Apple Photos")
-    p_match.add_argument("--before", default="2019-02", help="Only scan posts before YYYY-MM (default: 2019-02)")
+    p_match.add_argument("--before", default=None, help="Only scan posts before YYYY-MM (default: 2019-02 unless --after/--year/--missing-exif set)")
+    p_match.add_argument("--after", default=None, help="Only scan posts from YYYY-MM onwards (inclusive)")
     p_match.add_argument("--year", type=int, default=None, help="Only scan posts from a single year (e.g. 2018)")
     p_match.add_argument("--post", default=None, help="Only scan paths matching this substring")
     p_match.add_argument("--min-dim", type=int, default=1600, help="Flag images with min(w,h) < this (default: 1600)")
+    p_match.add_argument("--missing-exif", action="store_true", help="Select images missing EXIF date or GPS regardless of resolution (e.g. Instagram imports)")
     p_match.add_argument("--limit", type=int, default=None, help="Max number of blog images to process (for testing)")
     p_match.add_argument("--window-before", type=int, default=30, help="Days before post date to search (default: 30)")
     p_match.add_argument("--window-after", type=int, default=2, help="Days after post date to search (default: 2)")
@@ -1497,7 +1833,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_match.add_argument("--no-html", action="store_true", help="Skip generating review.html")
     p_match.set_defaults(func=cmd_match)
 
-    p_apply = sub.add_parser("apply", help="Export approved matches and replace blog images in-place")
+    p_apply = sub.add_parser("apply", help="Export approved matches and replace or backfill blog images in-place")
     p_apply.add_argument("--manifest", required=True, help="Path to manifest.json (from match or review.html)")
     p_apply.add_argument("--photos-library", default=None, help="Override .photoslibrary path")
     p_apply.add_argument("--folder", default=None, help="Override plain photo folder path")
@@ -1505,6 +1841,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--quality", type=int, default=85, help="JPEG quality (default: 85)")
     p_apply.add_argument("--original-only", action="store_true", help="Always export unedited original instead of Apple Photos edits")
     p_apply.add_argument("--preserve-crop", action="store_true", help="Re-apply SIFT-detected crop box when replacing")
+    p_apply.add_argument("--exif-only", action="store_true", help="Keep existing blog image pixels (e.g. Instagram square crop) and losslessly backfill EXIF date/GPS/ID")
     p_apply.add_argument("--strip-gps", action="store_true", help="Strip GPS EXIF/XMP metadata from replaced images")
     p_apply.add_argument("--include-review", action="store_true", help="Also apply pending review matches without manual approval")
     p_apply.add_argument("--dry-run", action="store_true", help="Print planned upgrades without modifying any files")

@@ -199,3 +199,86 @@ def test_no_upgrade_when_library_photo_is_not_larger(tmp_path: Path):
     rec = upgrade_photos.match_blog_image(blog_imgs[0], library, {})
     assert rec.status == "no_upgrade"
     assert rec.decision == "skip"
+
+
+def test_instagram_square_crop_match_and_lossless_exif_backfill(tmp_path: Path):
+    """1600x1600 EXIF-stripped Instagram square crop matches 4:3 original and restores EXIF losslessly."""
+    import exif_gps
+
+    posts = tmp_path / "posts"
+    lib_dir = tmp_path / "photos_lib"
+    out_dir = tmp_path / "ig_run"
+
+    # 4:3 original with full EXIF (date, GPS, camera make/model)
+    hd_4x3 = _make_textured_image((2400, 1800), variant="scene_a")
+    orig_path = lib_dir / "IMG_2022.jpg"
+    orig_path.parent.mkdir(parents=True, exist_ok=True)
+    orig_exif = upgrade_photos.build_exif_bytes(
+        date_iso="2022-08-15T14:30:00",
+        gps=(56.8198, -5.1052),
+        camera_make="Apple",
+        camera_model="iPhone 13",
+    )
+    hd_4x3.save(orig_path, format="JPEG", quality=92, exif=orig_exif)
+
+    # Distractor on the same day
+    _save_jpeg_with_exif(
+        _make_textured_image((2400, 1800), variant="scene_b"),
+        lib_dir / "IMG_2023.jpg",
+        exif_dt="2022:08:15 14:35:00",
+    )
+
+    # Simulate Instagram import: centre-square 1600x1600 crop with NO EXIF at all
+    side = 1800
+    left = (2400 - side) // 2
+    ig_square = hd_4x3.crop((left, 0, left + side, side)).resize((1600, 1600), Image.Resampling.LANCZOS)
+    post_dir = posts / "2022" / "08" / "16" / "ben-nevis"
+    post_dir.mkdir(parents=True)
+    (post_dir / "index.md").write_text("---\ntitle: Ben Nevis\ndate: '2022-08-16T19:00:00Z'\n---\n", encoding="utf-8")
+    ig_path = post_dir / "summit.jpg"
+    ig_square.save(ig_path, format="JPEG", quality=85)
+
+    # Capture pixel data before backfill to prove lossless EXIF injection
+    with Image.open(ig_path) as before_im:
+        before_size = before_im.size
+        before_bytes = before_im.tobytes()
+
+    # Match with --missing-exif --after 2019-02
+    rc = upgrade_photos.main([
+        "match",
+        "--content", str(posts),
+        "--folder", str(lib_dir),
+        "--after", "2019-02",
+        "--missing-exif",
+        "--out", str(out_dir),
+    ])
+    assert rc == 0
+
+    manifest_path = out_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["summary"]["auto"] == 1
+    rec = manifest["records"][0]
+    assert rec["status"] == "auto"
+    assert rec["selected_uuid"] == "folder:IMG_2022.jpg"
+    assert "centre-crop" in rec["candidates"][0]["match_method"]
+
+    # Apply with --exif-only
+    rc = upgrade_photos.main(["apply", "--manifest", str(manifest_path), "--exif-only"])
+    assert rc == 0
+
+    # Verify pixels are 100% identical (square crop preserved, no re-encoding)
+    with Image.open(ig_path) as after_im:
+        assert after_im.size == before_size == (1600, 1600)
+        assert after_im.tobytes() == before_bytes
+        e = after_im.getexif()
+        assert e.get(271) == "Apple"
+        assert e.get(272) == "iPhone 13"
+        exif_ifd = e.get_ifd(0x8769)
+        assert exif_ifd.get(36867) == "2022:08:15 14:30:00"
+        assert exif_ifd.get(42016) == "folder:IMG_2022.jpg"
+
+    gps = exif_gps.extract_image_gps(ig_path)
+    assert gps is not None
+    assert abs(gps[0] - 56.8198) < 0.001
+    assert abs(gps[1] - (-5.1052)) < 0.001
+

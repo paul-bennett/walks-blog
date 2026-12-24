@@ -83,3 +83,29 @@ Behaviour:
 - Prefers Apple Photos edited versions when present (pass `--original-only` to always export unedited originals).
 - Pass `--preserve-crop` to re-apply SIFT-detected crop rectangles on cropped blog images.
 - Pass `--strip-gps` if you want GPS EXIF/XMP stripped immediately (otherwise `prebuild.py` handles GPS privacy at build time).
+
+## Backfilling EXIF on Instagram-Imported Photos (`--missing-exif` + `--exif-only`)
+
+More recent posts imported from Instagram are already `1600×1600` square crops, but Instagram strips EXIF capture dates, camera info, unique IDs, and GPS coordinates. To keep your exact Instagram square crop while losslessly restoring EXIF metadata:
+
+```bash
+# 1. Find matches for post-Feb-2019 images missing EXIF date or GPS
+#    (automatically compares centre-square crops of 4:3/3:2 originals)
+python3 tools/upgrade_photos.py match \
+  --content /path/to/blog-content/content/posts \
+  --after 2019-02 \
+  --missing-exif \
+  --year 2022 \
+  --out ./exif-2022
+
+# 2. Review any uncertain matches and download manifest.json
+open ./exif-2022/review.html
+
+# 3. Losslessly inject EXIF date, GPS, camera info, and Apple Photos UUID
+#    without re-encoding the JPEG pixels or downloading iCloud originals
+python3 tools/upgrade_photos.py apply \
+  --manifest ./exif-2022/manifest.json \
+  --exif-only \
+  --dry-run
+```
+
