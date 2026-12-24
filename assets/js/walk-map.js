@@ -1221,18 +1221,6 @@
       container.innerHTML =
         `<div class="elevation-header">` +
           `<span class="elevation-title">${defaultSummary}</span>` +
-          `<div class="elevation-controls">` +
-            legSelectHtml +
-            `<select class="elevation-select" data-select="yunit" aria-label="Height units" title="Height units">` +
-              `<option value="m"${yUnit === "m" ? " selected" : ""}>m</option>` +
-              `<option value="ft"${yUnit === "ft" ? " selected" : ""}>ft</option>` +
-            `</select>` +
-            tempSelectHtml +
-            `<select class="elevation-select" data-select="xmode" aria-label="Horizontal axis" title="Horizontal axis">` +
-              xOptions.join("") +
-            `</select>` +
-            zoomBtnsHtml +
-          `</div>` +
         `</div>` +
         `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
           legBandSvgParts.join("") +
@@ -1270,6 +1258,22 @@
           legRibbonSvgParts.join("") +
           hillMarkersSvg +
         `</svg>` +
+        `<div class="elevation-controls">` +
+          `<div class="elevation-controls-left">` +
+            legSelectHtml +
+            zoomBtnsHtml +
+          `</div>` +
+          `<div class="elevation-controls-right">` +
+            `<select class="elevation-select" data-select="yunit" aria-label="Height units" title="Height units">` +
+              `<option value="m"${yUnit === "m" ? " selected" : ""}>m</option>` +
+              `<option value="ft"${yUnit === "ft" ? " selected" : ""}>ft</option>` +
+            `</select>` +
+            tempSelectHtml +
+            `<select class="elevation-select" data-select="xmode" aria-label="Horizontal axis" title="Horizontal axis">` +
+              xOptions.join("") +
+            `</select>` +
+          `</div>` +
+        `</div>` +
         (elevHills.length ? `<div class="elev-hill-tooltip" role="tooltip" hidden></div>` : "");
 
       applyHighlightFn = function (styleKey) {
