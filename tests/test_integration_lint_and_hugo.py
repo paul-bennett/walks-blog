@@ -1280,7 +1280,29 @@ Two-day walk.
         encoding="utf-8",
     )
 
-    for run_idx in range(2):  # Run twice to verify cached rebuild preserves ghost markers too
+    # 4. Mid-walk mode switch (walk -> cycle -> walk on same day) -> cycle + boot changeover markers
+    p4 = site / "content" / "posts" / "2026" / "08" / "05" / "walk-cycle-walk"
+    p4.mkdir(parents=True)
+    seg_w1 = [(57.0100 + i * 0.002, -5.2500, 80.0, f"2026-08-05T08:0{i}:00Z") for i in range(4)]
+    seg_cy = [(57.0200 + i * 0.002, -5.2500, 90.0, f"2026-08-05T09:0{i}:00Z") for i in range(4)]
+    seg_w2 = [(57.0300 + i * 0.002, -5.2500, 100.0, f"2026-08-05T10:0{i}:00Z") for i in range(4)]
+    (p4 / "01-walk.gpx").write_text(make_gpx([seg_w1], name="W1"), encoding="utf-8")
+    (p4 / "02-bike.gpx").write_text(make_gpx([seg_cy], name="Bike"), encoding="utf-8")
+    (p4 / "03-walk.gpx").write_text(make_gpx([seg_w2], name="W2"), encoding="utf-8")
+    (p4 / "index.md").write_text(
+        """---
+title: "Walk Cycle Walk"
+slug: "walk-cycle-walk"
+subtitle: "Mid-route bike section"
+date: 2026-08-05T08:00:00Z
+categories: ["Walks"]
+---
+Walk then cycle then walk.
+""",
+        encoding="utf-8",
+    )
+
+    for run_idx in range(2):  # Run twice to verify cached rebuild preserves ghost & changeover markers
         assert run_prebuild(site).returncode == 0
 
         rj1 = json.loads((site / "static" / "generated" / "routes" / "2026-08-01-approach-walk-retreat.json").read_text(encoding="utf-8"))
@@ -1296,6 +1318,8 @@ Two-day walk.
         assert abs(e_m["lat"] - 56.9160) < 1e-4
         assert abs(gs_m["lat"] - 56.9000) < 1e-4
         assert abs(ge_m["lat"] - 56.9260) < 1e-4
+        # Solid S/E take precedence at main walk boundaries
+        assert not rj1["properties"].get("leg_transitions")
 
         rj2 = json.loads((site / "static" / "generated" / "routes" / "2026-08-02-same-carpark-approach.json").read_text(encoding="utf-8"))
         ghost2 = [pl for pl in rj2["properties"]["places"] if pl.get("ghost")]
@@ -1307,6 +1331,14 @@ Two-day walk.
         assert all(not pl.get("ghost") for pl in places3)
         assert abs(next(pl for pl in places3 if pl["role"] == "start")["lat"] - 56.9800) < 1e-4
         assert abs(next(pl for pl in places3 if pl["role"] == "end")["lat"] - 56.9960) < 1e-4
+        # Overnight Day 1 -> Day 2 produces a tent changeover marker
+        tr3 = rj3["properties"].get("leg_transitions") or []
+        assert len(tr3) == 1 and tr3[0]["kind"] == "tent"
+        assert abs(tr3[0]["lat"] - 56.9860) < 1e-4
+
+        rj4 = json.loads((site / "static" / "generated" / "routes" / "2026-08-05-walk-cycle-walk.json").read_text(encoding="utf-8"))
+        tr4 = rj4["properties"].get("leg_transitions") or []
+        assert [t["kind"] for t in tr4] == ["cycle", "boot"]
 
 
 

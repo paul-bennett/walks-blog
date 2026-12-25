@@ -889,6 +889,108 @@
         }
       }
 
+      // Build S/E (and ghost S/E) + blue changeover badges (tent / bicycle / boot) on the top leg ribbon
+      const ribbonBadgeSvgParts = [];
+      if (showLegRibbon && segLayouts.length && Array.isArray(segStyles) && segStyles.length === segLayouts.length) {
+        const badgeCy = ribbonY + ribbonBoxH / 2;
+        const badgeR = 6.2;
+        const mainIdxs = [];
+        for (let si = 0; si < segStyles.length; si++) {
+          if (segStyles[si] && segStyles[si].overview !== false) mainIdxs.push(si);
+        }
+        const firstMain = mainIdxs.length ? mainIdxs[0] : 0;
+        const lastMain = mainIdxs.length ? mainIdxs[mainIdxs.length - 1] : segLayouts.length - 1;
+
+        function pushSeBadge(cx, letter, fillCol, titleTxt, isGhost) {
+          const xClamped = Math.max(padL, Math.min(padL + plotW, cx));
+          const dash = isGhost ? ` stroke-dasharray="2.5 1.8"` : "";
+          const op = isGhost ? ` opacity="0.65"` : "";
+          ribbonBadgeSvgParts.push(
+            `<g class="elev-ribbon-badge${isGhost ? " elev-ribbon-badge-ghost" : ""}"${op}>` +
+              `<title>${escapeHtml(titleTxt)}</title>` +
+              `<circle cx="${xClamped.toFixed(1)}" cy="${badgeCy.toFixed(1)}" r="${badgeR}" fill="${fillCol}" stroke="#fff" stroke-width="1.2"${dash}/>` +
+              `<text x="${xClamped.toFixed(1)}" y="${(badgeCy + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="8" font-weight="700">${letter}</text>` +
+            `</g>`
+          );
+        }
+
+        function pushChangeoverBadge(cx, kind, titleTxt) {
+          const xClamped = Math.max(padL, Math.min(padL + plotW, cx));
+          let glyph = "";
+          if (kind === "tent") {
+            glyph =
+              `<g transform="translate(${(xClamped - 4.4).toFixed(1)},${(badgeCy - 4.4).toFixed(1)}) scale(0.365)" fill="#fff">` +
+                `<path d="M3 19h18L12 5 3 19zm9-6.2L14.9 19H9.1L12 12.8z"/>` +
+              `</g>`;
+          } else if (kind === "cycle") {
+            glyph =
+              `<g transform="translate(${(xClamped - 4.8).toFixed(1)},${(badgeCy - 3.6).toFixed(1)}) scale(0.48)" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+                `<circle cx="4.5" cy="9.5" r="3"/><circle cx="15.5" cy="9.5" r="3"/>` +
+                `<path d="M4.5 9.5 L9.5 9.5 L13.2 4.5 L7.2 4.5 Z M15.5 9.5 L12.8 3.2 L14.8 3.2 M7.2 4.5 L6.8 3.2 M5.6 3.2 L8.2 3.2"/>` +
+              `</g>`;
+          } else if (kind === "boot") {
+            glyph =
+              `<g transform="translate(${(xClamped - 4.3).toFixed(1)},${(badgeCy - 4.4).toFixed(1)}) scale(0.365)" fill="#fff">` +
+                `<path d="M6 4h5v6.5l4.2 2.1c1.1.5 1.8 1.6 1.8 2.8V17H5v-2.2L6 4zm-1 14.5h12V20H5v-1.5z"/>` +
+              `</g>`;
+          }
+          ribbonBadgeSvgParts.push(
+            `<g class="elev-ribbon-badge elev-ribbon-changeover" data-changeover="${kind}">` +
+              `<title>${escapeHtml(titleTxt)}</title>` +
+              `<circle cx="${xClamped.toFixed(1)}" cy="${badgeCy.toFixed(1)}" r="${badgeR}" fill="#0284c7" stroke="#fff" stroke-width="1.2"/>` +
+              glyph +
+            `</g>`
+          );
+        }
+
+        // Ghost S/E at far ends if auxiliary legs precede/follow main walk
+        if (firstMain > 0) {
+          pushSeBadge(segLayouts[0].pxStart, "S", "#2e7d32", `Start (${segStyles[0].label || "approach"})`, true);
+        }
+        if (lastMain < segLayouts.length - 1) {
+          pushSeBadge(
+            segLayouts[segLayouts.length - 1].pxEnd,
+            "E",
+            "#b91c1c",
+            `End (${segStyles[segStyles.length - 1].label || "return"})`,
+            true
+          );
+        }
+
+        // Internal changeover badges (solid S/E take precedence at firstMain / lastMain+1)
+        for (let si = 1; si < segLayouts.length; si++) {
+          if (si === firstMain || si === lastMain + 1) continue;
+          const prevSt = segStyles[si - 1] || {};
+          const curSt = segStyles[si] || {};
+          const dPrev = String(prevSt.day_ymd || "");
+          const dCur = String(curSt.day_ymd || "");
+          const pPrev = String(prevSt.pattern || "");
+          const pCur = String(curSt.pattern || "");
+          let kind = "";
+          let tTitle = "";
+          if (dPrev && dCur && dPrev !== dCur) {
+            kind = "tent";
+            tTitle = `Overnight (${prevSt.label || dPrev} → ${curSt.label || dCur})`;
+          } else if (pPrev !== pCur) {
+            if (pCur === "cycle") {
+              kind = "cycle";
+              tTitle = "Switch to cycling";
+            } else if (pPrev === "cycle" && (pCur === "chevrons" || pCur === "dashed" || pCur === "solid")) {
+              kind = "boot";
+              tTitle = "Switch to walking";
+            }
+          }
+          if (kind) {
+            const bx = (segLayouts[si - 1].pxEnd + segLayouts[si].pxStart) / 2;
+            pushChangeoverBadge(bx, kind, tTitle);
+          }
+        }
+
+        // Solid S/E drawn last so they always sit on top
+        pushSeBadge(segLayouts[firstMain].pxStart, "S", "#2e7d32", "Start", false);
+        pushSeBadge(segLayouts[lastMain].pxEnd, "E", "#b91c1c", "End", false);
+      }
+
       // Build gap band visuals and X-axis baseline segments
       const gapBandsSvg = gapBands
         .map((g) => {
@@ -1260,6 +1362,7 @@
           `</g>` +
           `<rect class="elev-hit" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;"/>` +
           legRibbonSvgParts.join("") +
+          ribbonBadgeSvgParts.join("") +
           hillMarkersSvg +
         `</svg>` +
         `<div class="elevation-controls">` +
@@ -3875,6 +3978,42 @@
                 .bindPopup(popupHtml)
                 .addTo(map);
               allBounds.extend([pl.lat, pl.lon]);
+            });
+          }
+
+          // Plot blue segment changeover markers (tent for overnight, bicycle / boot for mode switch)
+          if (Array.isArray(props.leg_transitions)) {
+            const changeoverSvgs = {
+              tent:
+                '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+                '<path fill="currentColor" d="M3 19h18L12 5 3 19zm9-6.2L14.9 19H9.1L12 12.8z"/>' +
+                "</svg>",
+              cycle:
+                '<svg viewBox="0 0 20 14" aria-hidden="true">' +
+                '<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+                '<circle cx="4.5" cy="9.5" r="3"/><circle cx="15.5" cy="9.5" r="3"/>' +
+                '<path d="M4.5 9.5 L9.5 9.5 L13.2 4.5 L7.2 4.5 Z M15.5 9.5 L12.8 3.2 L14.8 3.2 M7.2 4.5 L6.8 3.2 M5.6 3.2 L8.2 3.2"/>' +
+                "</g></svg>",
+              boot:
+                '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+                '<path fill="currentColor" d="M6 4h5v6.5l4.2 2.1c1.1.5 1.8 1.6 1.8 2.8V17H5v-2.2L6 4zm-1 14.5h12V20H5v-1.5z"/>' +
+                "</svg>",
+            };
+            props.leg_transitions.forEach(function (tr) {
+              if (!tr || tr.lat == null || tr.lon == null) return;
+              const svg = changeoverSvgs[tr.kind];
+              if (!svg) return;
+              const lbl = String(tr.label || "Segment changeover");
+              const icon = L.divIcon({
+                className: `map-changeover-marker map-changeover-${tr.kind}`,
+                html: svg,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+              });
+              L.marker([tr.lat, tr.lon], { icon, title: lbl, zIndexOffset: 25 })
+                .bindPopup(`<strong>${escapeHtml(lbl)}</strong>`)
+                .addTo(map);
+              allBounds.extend([tr.lat, tr.lon]);
             });
           }
 

@@ -2474,6 +2474,23 @@ tr.lint-row-highlight td {
   opacity: 0.6;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
+.leaflet-marker-icon.map-changeover-marker,
+.map-changeover-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  background: #0284c7;
+  color: #fff;
+}
+.map-changeover-marker > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
 .map-photo-popup {
   text-align: center;
 }

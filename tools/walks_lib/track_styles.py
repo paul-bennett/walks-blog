@@ -616,6 +616,8 @@ def build_styled_tracks(
                         "is_default": elev_is_default,
                         "overview": bool(eff_sp.get("overview", True)),
                     }
+                    if day_ymd:
+                        elev_meta["day_ymd"] = day_ymd
                     if eff_sp.get("ghost"):
                         elev_meta["ghost"] = True
                     ft = _first_pt_time(run_pts)
