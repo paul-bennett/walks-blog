@@ -601,5 +601,106 @@ def test_url_fragment_map_and_hill_filters(browser, staging_server_url):
         ctx.close()
 
 
+def test_multicategory_map_filtering_and_dynamic_colors(browser, tmp_path):
+    """Issue #210: multi-category walks appear under any selected category, coloured by the selected category (favouring Coastwalk)."""
+    import json
+    from conftest import create_rich_site, make_gpx, run_hugo, run_prebuild
+
+    site = create_rich_site(tmp_path)
+    (site / "data" / "taxonomy_tree.yaml").write_text(
+        """categories:
+  - name: Walks
+    colour: "#be185d"
+    colour_priority: 10
+    children:
+      - name: Coastwalk
+        colour: "#7c3aed"
+        colour_priority: 100
+      - name: National Trails
+        colour: "#0891b2"
+        colour_priority: 50
+        children:
+          - name: Example Trail
+      - name: Hills
+        colour: "#ea580c"
+        colour_priority: 30
+""",
+        encoding="utf-8",
+    )
+
+    p1 = site / "content" / "posts" / "2026" / "08" / "01" / "coastal-trail"
+    p1.mkdir(parents=True)
+    pts1 = [(57.1000 + i * 0.002, -5.2000, 50.0 + i * 5.0, f"2026-08-01T09:0{i}:00Z") for i in range(4)]
+    (p1 / "route.gpx").write_text(make_gpx([pts1], name="Coastal Trail"), encoding="utf-8")
+    (p1 / "index.md").write_text(
+        """---
+title: "Coastal Trail Stage"
+slug: "coastal-trail"
+date: 2026-08-01T09:00:00Z
+categories: ["Walks", "Coastwalk", "Example Trail"]
+---
+A walk on both Coastwalk and National Trails.
+""",
+        encoding="utf-8",
+    )
+
+    p2 = site / "content" / "posts" / "2026" / "08" / "02" / "hill-day"
+    p2.mkdir(parents=True)
+    pts2 = [(57.2000 + i * 0.002, -5.3000, 400.0 + i * 20.0, f"2026-08-02T09:0{i}:00Z") for i in range(4)]
+    (p2 / "route.gpx").write_text(make_gpx([pts2], name="Hill Day"), encoding="utf-8")
+    (p2 / "index.md").write_text(
+        """---
+title: "Hill Day"
+slug: "hill-day"
+date: 2026-08-02T09:00:00Z
+categories: ["Hills"]
+---
+A hill walk.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site).returncode == 0
+    all_routes = json.loads((site / "static" / "generated" / "all_routes.geojson").read_text(encoding="utf-8"))
+    coastal_feats = [f for f in all_routes["features"] if f["properties"].get("title") == "Coastal Trail Stage"]
+    assert len(coastal_feats) == 1
+    cg = coastal_feats[0]["properties"].get("color_groups") or []
+    assert [g["label"] for g in cg] == ["Coastwalk", "National Trails"]
+
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+
+    handler = functools.partial(_QuietHandler, directory=str(out))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        ctx, page, page_errors, _ = _new_page(browser)
+        try:
+            # 1. National Trails only -> Coastal Trail appears in National Trails teal (#0891b2)
+            page.goto(f"http://127.0.0.1:{port}/map/#cats=national-trails", wait_until="load")
+            page.locator('.leaflet-overlay-pane path.leaflet-interactive[stroke="#0891b2"]').first.wait_for(state="attached", timeout=8000)
+            assert page.locator('.leaflet-overlay-pane path.leaflet-interactive[stroke="#7c3aed"]').count() == 0
+
+            # 2. Coastwalk + National Trails -> Coastwalk colour (#7c3aed) is favoured
+            page.goto(f"http://127.0.0.1:{port}/map/#cats=coastwalk,national-trails", wait_until="load")
+            page.locator('.leaflet-overlay-pane path.leaflet-interactive[stroke="#7c3aed"]').first.wait_for(state="attached", timeout=8000)
+            assert page.locator('.leaflet-overlay-pane path.leaflet-interactive[stroke="#0891b2"]').count() == 0
+
+            # 3. Hills only -> Hill Day appears in Hills orange (#ea580c), Coastal Trail omitted
+            page.goto(f"http://127.0.0.1:{port}/map/#cats=hills", wait_until="load")
+            page.locator('.leaflet-overlay-pane path.leaflet-interactive[stroke="#ea580c"]').first.wait_for(state="attached", timeout=8000)
+            assert page.locator('.leaflet-overlay-pane path.leaflet-interactive[stroke="#7c3aed"]').count() == 0
+            assert page.locator('.leaflet-overlay-pane path.leaflet-interactive[stroke="#0891b2"]').count() == 0
+            assert page_errors == []
+        finally:
+            ctx.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+
 
 
