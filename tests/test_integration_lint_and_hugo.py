@@ -202,6 +202,39 @@ def test_route_caching_and_rebuild_flag(tmp_path: Path):
     assert r2.returncode == 0, r2.stderr
     assert "2 cached, 0 rebuilt" in r2.stdout
 
+    # Issue #196: touching a global config file without changing its content must NOT trigger rebuilds
+    ts_path = site / "data" / "track_styles.yaml"
+    ts_path.write_text("styles: {}\n", encoding="utf-8")
+    assert "0 cached, 2 rebuilt" in run_prebuild(site).stdout  # first time file was added
+    import os, time
+    future_t = time.time() + 3600
+    os.utime(ts_path, (future_t, future_t))
+    r_touch = run_prebuild(site)
+    assert r_touch.returncode == 0, r_touch.stderr
+    assert "2 cached, 0 rebuilt" in r_touch.stdout
+
+    # Issue #196: editing a GPX file even with an OLDER mtime MUST invalidate and rebuild that route
+    post_dir = site / "content" / "posts" / "2025" / "05" / "01" / "harbour-to-summit"
+    gpx_file = next(post_dir.glob("*.gpx"))
+    gpx_file.write_text(gpx_file.read_text(encoding="utf-8") + "\n<!-- revised -->\n", encoding="utf-8")
+    old_t = time.time() - 86400 * 365
+    os.utime(gpx_file, (old_t, old_t))
+    r_old_mtime = run_prebuild(site, "-vv")
+    assert r_old_mtime.returncode == 0, r_old_mtime.stderr
+    assert "1 cached, 1 rebuilt" in r_old_mtime.stdout
+    assert "track/ferry file content changed" in r_old_mtime.stdout
+
+    # Issue #196: editing distance_mi in front matter MUST invalidate that route's elevation scaling cache
+    md_file = post_dir / "index.md"
+    md_file.write_text(
+        re.sub(r"distance_mi:\s*[0-9.]+", "distance_mi: 9.9", md_file.read_text(encoding="utf-8")),
+        encoding="utf-8",
+    )
+    r_fm = run_prebuild(site, "-vv")
+    assert r_fm.returncode == 0, r_fm.stderr
+    assert "1 cached, 1 rebuilt" in r_fm.stdout
+    assert "front-matter track/ferry/distance/hills changed" in r_fm.stdout
+
     r3 = run_prebuild(site, "--rebuild-routes")
     assert r3.returncode == 0, r3.stderr
     assert "0 cached, 2 rebuilt" in r3.stdout
@@ -1167,12 +1200,12 @@ def test_prebuild_verbosity_levels(tmp_path: Path):
     assert "WRITE     data/generated/walks.json" in r2.stdout
     assert "mtime " not in r2.stdout
 
-    # Level 3 (-vvv): mtimes, dependencies, and per-post filenames
+    # Level 3 (-vvv): content hashes, dependencies, and per-post filenames
     r3 = run_prebuild(site, "-vvv")
     assert r3.returncode == 0, r3.stderr
-    assert "dep " in r3.stdout and "mtime=" in r3.stdout
+    assert "dep " in r3.stdout and "sha1=" in r3.stdout
     assert "post      content/posts/" in r3.stdout
-    assert "mtime " in r3.stdout
+    assert "sig   " in r3.stdout
 
     # Forced rebuild at -vv logs REBUILD reason
     r_reb = run_prebuild(site, "-vv", "--rebuild-routes")

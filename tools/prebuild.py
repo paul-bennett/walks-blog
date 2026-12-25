@@ -498,15 +498,22 @@ def main():
                 }
             )
 
-    global_track_input_mtime = 0.0
-    global_newest_dep = ""
+    def _file_sha1(path: Path) -> str:
+        h = hashlib.sha1()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()[:16]
+
+    global_dep_hashes: Dict[str, str] = {}
     for dep in (dobih_csv, exclusions_path, root / "data" / "track_styles.yaml", theme_root / "data" / "track_styles.yaml"):
         if dep.exists():
-            dm = dep.stat().st_mtime
-            vlog(f"  dep {_rel(dep)} mtime={dm:.0f}", level=3)
-            if dm > global_track_input_mtime:
-                global_track_input_mtime = dm
-                global_newest_dep = _rel(dep)
+            dh = _file_sha1(dep)
+            global_dep_hashes[_rel(dep)] = dh
+            vlog(f"  dep {_rel(dep)} sha1={dh}", level=3)
+    global_inputs_sig = hashlib.sha1(
+        json.dumps(global_dep_hashes, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:12]
     track_cache_path = gen_data / "track_cache.json"
     track_cache: Dict[str, Dict] = {}
     if not args.rebuild_routes and track_cache_path.exists():
@@ -679,20 +686,28 @@ def main():
             gpx_rel = tf_names[0] if len(tf_names) == 1 else ", ".join(tf_names)
             route_json_path = gen_static / "routes" / f"{route_key}.json"
             clean_gpx_path = gen_static / "routes" / f"{route_key}.gpx"
-            ferries_sig = hashlib.sha1(
+            fm_sig = hashlib.sha1(
                 json.dumps(
-                    {"fm": ferry_specs, "files": [f.name for f in ferry_files], "tracks": fm_tracks},
+                    {
+                        "ferries": ferry_specs,
+                        "tracks": fm_tracks,
+                        "fm_dist_km": round(float(d_km), 4),
+                        "hills": sorted(set(hills)),
+                        "hill_dates": fm_hill_dates,
+                    },
                     sort_keys=True,
                     default=str,
                 ).encode("utf-8")
             ).hexdigest()[:12]
-            max_input_mtime = global_track_input_mtime
-            newest_input_label = global_newest_dep or "global"
-            for inp_f in list(track_files) + list(ferry_files):
-                im = inp_f.stat().st_mtime
-                if im > max_input_mtime:
-                    max_input_mtime = im
-                    newest_input_label = _rel(inp_f)
+            files_sig = hashlib.sha1(
+                json.dumps(
+                    [
+                        [tf.name, tf.stat().st_size, _file_sha1(tf)]
+                        for tf in list(track_files) + list(ferry_files)
+                    ],
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()[:12]
 
             used_cache = False
             cache_reason = ""
@@ -704,96 +719,87 @@ def main():
                 cached_meta = track_cache.get(route_key)
                 if not isinstance(cached_meta, dict):
                     cache_reason = "no cache entry"
-                elif cached_meta.get("track_files") != tf_names:
-                    cache_reason = "track_files changed"
-                elif cached_meta.get("ferries_sig", "") != ferries_sig:
-                    cache_reason = "ferries/tracks front-matter signature changed"
+                elif cached_meta.get("global_sig") != global_inputs_sig:
+                    cache_reason = "global config changed (dobih/exclusions/track_styles)"
+                elif cached_meta.get("files_sig") != files_sig:
+                    cache_reason = "track/ferry file content changed"
+                elif cached_meta.get("fm_sig") != fm_sig:
+                    cache_reason = "front-matter track/ferry/distance/hills changed"
                 elif cached_meta.get("trimmed_all"):
-                    if track_cache_path.exists() and track_cache_path.stat().st_mtime >= max_input_mtime:
-                        gpx_data = {
-                            "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
-                            "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
-                            "descent_m": int(cached_meta.get("raw_descent_m") or 0),
-                            "moving_min": int(cached_meta.get("raw_moving_min") or 0),
-                            "elapsed_min": int(cached_meta.get("raw_elapsed_min") or 0),
-                        }
-                        pub_gpx_data = {
-                            "coords": [],
-                            "coord_segments": [],
-                            "elevation": [],
-                            "elevation_segments": None,
-                            "elevation_gaps": [],
-                        }
-                        used_cache = True
-                    else:
-                        cache_reason = f"input newer than track_cache.json ({newest_input_label})"
+                    gpx_data = {
+                        "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
+                        "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
+                        "descent_m": int(cached_meta.get("raw_descent_m") or 0),
+                        "moving_min": int(cached_meta.get("raw_moving_min") or 0),
+                        "elapsed_min": int(cached_meta.get("raw_elapsed_min") or 0),
+                    }
+                    pub_gpx_data = {
+                        "coords": [],
+                        "coord_segments": [],
+                        "elevation": [],
+                        "elevation_segments": None,
+                        "elevation_gaps": [],
+                    }
+                    used_cache = True
                 elif not (route_json_path.exists() and clean_gpx_path.exists()):
                     missing_parts = [p.name for p in (route_json_path, clean_gpx_path) if not p.exists()]
                     cache_reason = f"missing output ({', '.join(missing_parts)})"
                 else:
-                    out_mtime = min(route_json_path.stat().st_mtime, clean_gpx_path.stat().st_mtime)
-                    if out_mtime < max_input_mtime:
-                        cache_reason = f"input newer than output ({newest_input_label})"
-                        vlog(
-                            f"    mtime {route_key}: out={out_mtime:.0f} < max_input={max_input_mtime:.0f} ({newest_input_label})",
-                            level=3,
-                        )
-                    else:
-                        try:
-                            cached_rj = json.loads(route_json_path.read_text(encoding="utf-8"))
-                            geom = cached_rj.get("geometry") or {}
-                            gtype = geom.get("type")
-                            gcoords = geom.get("coordinates") or []
-                            if gtype == "LineString" and gcoords:
-                                c_segs = [gcoords]
-                            elif gtype == "MultiLineString" and gcoords:
-                                c_segs = gcoords
-                            else:
-                                c_segs = []
-                            cached_styled = list(cached_meta.get("styled_tracks") or [])
-                            if cached_styled and (
-                                "elevation_segment_styles" not in cached_meta
-                                or not cached_meta.get("gpx_has_styled_legs")
-                            ):
-                                used_cache = False
-                                cache_reason = "styled_tracks cache incomplete"
-                            elif c_segs or cached_styled:
-                                cprops = cached_rj.get("properties") or {}
-                                all_c_segs = list(c_segs)
-                                for st in cached_styled:
-                                    all_c_segs.extend(st.get("coords") or [])
-                                gpx_data = {
-                                    "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
-                                    "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
-                                    "descent_m": int(cached_meta.get("raw_descent_m") or 0),
-                                    "moving_min": int(cached_meta.get("raw_moving_min") or 0),
-                                    "elapsed_min": int(cached_meta.get("raw_elapsed_min") or 0),
-                                }
-                                pub_gpx_data = {
-                                    "coords": all_c_segs[0] if len(all_c_segs) == 1 else [c for cs in all_c_segs for c in cs],
-                                    "coord_segments": all_c_segs,
-                                    "elevation": cprops.get("elevation") or [],
-                                    "elevation_segments": cprops.get("elevation_segments"),
-                                    "elevation_gaps": cprops.get("elevation_gaps") or [],
-                                }
-                                post_styled_tracks = cached_styled
-                                post_walk_segs = list(c_segs) if cached_styled else []
-                                post_track_legend = list(cached_meta.get("track_legend") or [])
-                                post_elev_seg_styles = list(
-                                    cprops.get("elevation_segment_styles")
-                                    or cached_meta.get("elevation_segment_styles")
-                                    or []
-                                )
-                                used_cache = True
-                                vlog(
-                                    f"    mtime {route_key}: out={out_mtime:.0f} >= max_input={max_input_mtime:.0f} ({newest_input_label})",
-                                    level=3,
-                                )
-                            else:
-                                cache_reason = "cached geometry empty"
-                        except Exception as exc:
+                    try:
+                        cached_rj = json.loads(route_json_path.read_text(encoding="utf-8"))
+                        geom = cached_rj.get("geometry") or {}
+                        gtype = geom.get("type")
+                        gcoords = geom.get("coordinates") or []
+                        if gtype == "LineString" and gcoords:
+                            c_segs = [gcoords]
+                        elif gtype == "MultiLineString" and gcoords:
+                            c_segs = gcoords
+                        else:
+                            c_segs = []
+                        cached_styled = list(cached_meta.get("styled_tracks") or [])
+                        if cached_styled and (
+                            "elevation_segment_styles" not in cached_meta
+                            or not cached_meta.get("gpx_has_styled_legs")
+                        ):
                             used_cache = False
-                            cache_reason = f"cache read error ({exc})"
+                            cache_reason = "styled_tracks cache incomplete"
+                        elif c_segs or cached_styled:
+                            cprops = cached_rj.get("properties") or {}
+                            all_c_segs = list(c_segs)
+                            for st in cached_styled:
+                                all_c_segs.extend(st.get("coords") or [])
+                            gpx_data = {
+                                "distance_km": float(cached_meta.get("raw_distance_km") or 0.0),
+                                "ascent_m": int(cached_meta.get("raw_ascent_m") or 0),
+                                "descent_m": int(cached_meta.get("raw_descent_m") or 0),
+                                "moving_min": int(cached_meta.get("raw_moving_min") or 0),
+                                "elapsed_min": int(cached_meta.get("raw_elapsed_min") or 0),
+                            }
+                            pub_gpx_data = {
+                                "coords": all_c_segs[0] if len(all_c_segs) == 1 else [c for cs in all_c_segs for c in cs],
+                                "coord_segments": all_c_segs,
+                                "elevation": cprops.get("elevation") or [],
+                                "elevation_segments": cprops.get("elevation_segments"),
+                                "elevation_gaps": cprops.get("elevation_gaps") or [],
+                            }
+                            post_styled_tracks = cached_styled
+                            post_walk_segs = list(c_segs) if cached_styled else []
+                            post_track_legend = list(cached_meta.get("track_legend") or [])
+                            post_elev_seg_styles = list(
+                                cprops.get("elevation_segment_styles")
+                                or cached_meta.get("elevation_segment_styles")
+                                or []
+                            )
+                            used_cache = True
+                            vlog(
+                                f"    sig   {route_key}: files={files_sig} fm={fm_sig} global={global_inputs_sig}",
+                                level=3,
+                            )
+                        else:
+                            cache_reason = "cached geometry empty"
+                    except Exception as exc:
+                        used_cache = False
+                        cache_reason = f"cache read error ({exc})"
 
             if used_cache:
                 routes_cached += 1
@@ -953,7 +959,9 @@ def main():
                             post_elev_seg_styles = [meta for meta, _ in post_elev_legs]
                     new_track_cache[route_key] = {
                         "track_files": tf_names,
-                        "ferries_sig": ferries_sig,
+                        "global_sig": global_inputs_sig,
+                        "files_sig": files_sig,
+                        "fm_sig": fm_sig,
                         "raw_distance_km": gpx_data["distance_km"],
                         "raw_ascent_m": gpx_data["ascent_m"],
                         "raw_descent_m": gpx_data["descent_m"],
