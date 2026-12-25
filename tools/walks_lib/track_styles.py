@@ -614,6 +614,7 @@ def build_styled_tracks(
                         "opacity": eff_sp["opacity"],
                         "dash_array": eff_sp["dash_array"],
                         "is_default": elev_is_default,
+                        "overview": bool(eff_sp.get("overview", True)),
                     }
                     if eff_sp.get("ghost"):
                         elev_meta["ghost"] = True

@@ -671,6 +671,7 @@ def main():
         post_styled_tracks: List[Dict] = []
         post_track_legend: List[Dict] = []
         post_elev_seg_styles: List[Dict] = []
+        post_leg_endpoints: Optional[Dict] = None
         fm_tracks = fm.get("tracks") if isinstance(fm.get("tracks"), list) else []
         if isinstance(raw_hills, list):
             for _h in raw_hills:
@@ -759,6 +760,7 @@ def main():
                         cached_styled = list(cached_meta.get("styled_tracks") or [])
                         if cached_styled and (
                             "elevation_segment_styles" not in cached_meta
+                            or "leg_endpoints" not in cached_meta
                             or not cached_meta.get("gpx_has_styled_legs")
                         ):
                             used_cache = False
@@ -790,6 +792,7 @@ def main():
                                 or cached_meta.get("elevation_segment_styles")
                                 or []
                             )
+                            post_leg_endpoints = cached_meta.get("leg_endpoints")
                             used_cache = True
                             vlog(
                                 f"    sig   {route_key}: files={files_sig} fm={fm_sig} global={global_inputs_sig}",
@@ -957,6 +960,33 @@ def main():
                                 "elevation_gaps": styled_elev_data["elevation_gaps"],
                             }
                             post_elev_seg_styles = [meta for meta, _ in post_elev_legs]
+                        # Derive main walk start/end (overview: true legs) and optional ghost start/end
+                        # for auxiliary legs (approach/retreat/return) before or after the main walk.
+                        main_leg_idxs = [
+                            i for i, (m, pts) in enumerate(post_elev_legs) if m.get("overview", True) and pts
+                        ]
+                        if main_leg_idxs:
+                            first_m, last_m = main_leg_idxs[0], main_leg_idxs[-1]
+                            ms_pt = post_elev_legs[first_m][1][0]
+                            me_pt = post_elev_legs[last_m][1][-1]
+                            post_leg_endpoints = {
+                                "main_start": [round(float(ms_pt[1]), 6), round(float(ms_pt[0]), 6)],
+                                "main_end": [round(float(me_pt[1]), 6), round(float(me_pt[0]), 6)],
+                            }
+                            if first_m > 0 and post_elev_legs[0][1]:
+                                gs_pt = post_elev_legs[0][1][0]
+                                post_leg_endpoints["ghost_start"] = {
+                                    "lon": round(float(gs_pt[1]), 6),
+                                    "lat": round(float(gs_pt[0]), 6),
+                                    "label": str(post_elev_legs[0][0].get("label") or ""),
+                                }
+                            if last_m < len(post_elev_legs) - 1 and post_elev_legs[-1][1]:
+                                ge_pt = post_elev_legs[-1][1][-1]
+                                post_leg_endpoints["ghost_end"] = {
+                                    "lon": round(float(ge_pt[1]), 6),
+                                    "lat": round(float(ge_pt[0]), 6),
+                                    "label": str(post_elev_legs[-1][0].get("label") or ""),
+                                }
                     new_track_cache[route_key] = {
                         "track_files": tf_names,
                         "global_sig": global_inputs_sig,
@@ -978,6 +1008,7 @@ def main():
                         "styled_tracks": post_styled_tracks,
                         "track_legend": post_track_legend,
                         "elevation_segment_styles": post_elev_seg_styles,
+                        "leg_endpoints": post_leg_endpoints,
                         "gpx_has_styled_legs": bool(post_elev_legs),
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
                     }
@@ -1358,6 +1389,7 @@ def main():
                 "walk_coord_segments": post_walk_segs if not strip_loc else [],
                 "styled_tracks": post_styled_tracks if not strip_loc else [],
                 "track_legend": post_track_legend if not strip_loc else [],
+                "leg_endpoints": post_leg_endpoints if not strip_loc else None,
                 "photos": photo_markers,
             }
         )
@@ -1417,9 +1449,14 @@ def main():
         if not p["strip_location"]:
             has_track_coords = bool(p["coords"] and len(p["coords"]) >= 1)
             if has_track_coords:
-                # Derive start/end coordinates directly from the GPX/FIT track endpoints
-                s_lon, s_lat = p["coords"][0][0], p["coords"][0][1]
-                e_lon, e_lat = p["coords"][-1][0], p["coords"][-1][1]
+                # Derive solid start/end coordinates from the main walk leg(s) (or full track if unstyled)
+                leg_ep = p.get("leg_endpoints") or {}
+                if leg_ep.get("main_start") and leg_ep.get("main_end"):
+                    s_lon, s_lat = leg_ep["main_start"][0], leg_ep["main_start"][1]
+                    e_lon, e_lat = leg_ep["main_end"][0], leg_ep["main_end"][1]
+                else:
+                    s_lon, s_lat = p["coords"][0][0], p["coords"][0][1]
+                    e_lon, e_lat = p["coords"][-1][0], p["coords"][-1][1]
                 s_slug, s_name = canon_place(p["start"]) if p["start"] else (None, "")
                 e_slug, e_name = canon_place(p["end"]) if p["end"] else (None, "")
                 same_point = haversine_m(s_lat, s_lon, e_lat, e_lon) <= CIRCULAR_WALK_SAME_POINT_M
@@ -1457,6 +1494,61 @@ def main():
                             "lon": round(e_lon, 6),
                         }
                     )
+
+                # Optional ghost S/E markers for auxiliary legs before/after the main walk
+                g_start = leg_ep.get("ghost_start")
+                g_end = leg_ep.get("ghost_end")
+                if g_start and (
+                    haversine_m(g_start["lat"], g_start["lon"], s_lat, s_lon) <= CIRCULAR_WALK_SAME_POINT_M
+                    or haversine_m(g_start["lat"], g_start["lon"], e_lat, e_lon) <= CIRCULAR_WALK_SAME_POINT_M
+                ):
+                    g_start = None
+                if g_end and (
+                    haversine_m(g_end["lat"], g_end["lon"], s_lat, s_lon) <= CIRCULAR_WALK_SAME_POINT_M
+                    or haversine_m(g_end["lat"], g_end["lon"], e_lat, e_lon) <= CIRCULAR_WALK_SAME_POINT_M
+                ):
+                    g_end = None
+
+                if g_start and g_end and haversine_m(g_start["lat"], g_start["lon"], g_end["lat"], g_end["lon"]) <= CIRCULAR_WALK_SAME_POINT_M:
+                    place_markers.append(
+                        {
+                            "role": "start_end",
+                            "ghost": True,
+                            "leg_label": g_start.get("label") or g_end.get("label") or "",
+                            "name": "",
+                            "slug": None,
+                            "url": None,
+                            "lat": g_start["lat"],
+                            "lon": g_start["lon"],
+                        }
+                    )
+                else:
+                    if g_start:
+                        place_markers.append(
+                            {
+                                "role": "start",
+                                "ghost": True,
+                                "leg_label": g_start.get("label") or "",
+                                "name": "",
+                                "slug": None,
+                                "url": None,
+                                "lat": g_start["lat"],
+                                "lon": g_start["lon"],
+                            }
+                        )
+                    if g_end:
+                        place_markers.append(
+                            {
+                                "role": "end",
+                                "ghost": True,
+                                "leg_label": g_end.get("label") or "",
+                                "name": "",
+                                "slug": None,
+                                "url": None,
+                                "lat": g_end["lat"],
+                                "lon": g_end["lon"],
+                            }
+                        )
             else:
                 start_entry = None
                 end_entry = None
