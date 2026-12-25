@@ -1143,3 +1143,40 @@ A pre-2001 walk with reconstructed GPX tracks.
     trk_names = [t.findtext("gpx:name", default="", namespaces=ns) for t in gpx_root.findall("gpx:trk", ns)]
     assert any("Reconstructed route" in n for n in trk_names), f"Unexpected track names: {trk_names}"
 
+
+def test_prebuild_verbosity_levels(tmp_path: Path):
+    """Issue #194: progressive verbosity levels (-v/-vv/-vvv and --verbosity N) log files and cache decisions."""
+    site = create_rich_site(tmp_path)
+
+    # Level 0 (default): quiet
+    r0 = run_prebuild(site)
+    assert r0.returncode == 0, r0.stderr
+    assert "WRITE" not in r0.stdout and "CACHED" not in r0.stdout and "REBUILD" not in r0.stdout
+
+    # Level 1 (-v): phase progress without per-file WRITE/CACHED lines
+    r1 = run_prebuild(site, "-v")
+    assert r1.returncode == 0, r1.stderr
+    assert "Starting prebuild" in r1.stdout and "verbosity=1" in r1.stdout
+    assert "WRITE" not in r1.stdout and "CACHED" not in r1.stdout
+
+    # Level 2 (--verbosity 2): per-file WRITE/UNCHANGED and route CACHED decisions
+    r2 = run_prebuild(site, "--verbosity", "2")
+    assert r2.returncode == 0, r2.stderr
+    assert "CACHED    route " in r2.stdout
+    assert "UNCHANGED static/generated/routes/" in r2.stdout
+    assert "WRITE     data/generated/walks.json" in r2.stdout
+    assert "mtime " not in r2.stdout
+
+    # Level 3 (-vvv): mtimes, dependencies, and per-post filenames
+    r3 = run_prebuild(site, "-vvv")
+    assert r3.returncode == 0, r3.stderr
+    assert "dep " in r3.stdout and "mtime=" in r3.stdout
+    assert "post      content/posts/" in r3.stdout
+    assert "mtime " in r3.stdout
+
+    # Forced rebuild at -vv logs REBUILD reason
+    r_reb = run_prebuild(site, "-vv", "--rebuild-routes")
+    assert r_reb.returncode == 0, r_reb.stderr
+    assert "REBUILD   route " in r_reb.stdout and "(--rebuild-routes)" in r_reb.stdout
+
+
