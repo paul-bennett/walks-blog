@@ -352,7 +352,7 @@ def main():
     _collect_walks_subtree((tree_cfg or {}).get("categories"))
     walks_tree_slugs.add("walks")
 
-    def resolve_track_color(fm: Dict, post_cats: List[str]) -> Tuple[str, str]:
+    def resolve_track_color_groups(fm: Dict, post_cats: List[str]) -> Tuple[str, str, List[Dict]]:
         override = (
             fm.get("map_colour")
             or fm.get("track_colour")
@@ -361,22 +361,42 @@ def main():
             or fm.get("track_color")
             or fm.get("color")
         )
-        if override and str(override).strip():
-            return str(override).strip(), "Custom"
-        best_colour = None
-        best_prio = None
-        best_label = None
+        by_label: Dict[str, Tuple[str, int, str]] = {}
         for c in post_cats or []:
-            entry = cat_colours.get(slugify(c))
-            if entry:
-                col, prio, lbl = entry
-                if best_prio is None or prio > best_prio:
-                    best_colour = col
-                    best_prio = prio
-                    best_label = lbl
-        if best_colour:
-            return best_colour, best_label or "Other walks"
-        return DEFAULT_TRACK_COLOR, "Other walks"
+            c_slug = slugify(c)
+            entry = cat_colours.get(c_slug)
+            if not entry:
+                continue
+            col, prio, lbl = entry
+            lbl_clean = lbl or "Other walks"
+            prev = by_label.get(lbl_clean)
+            if prev is None or prio > prev[1]:
+                by_label[lbl_clean] = (col, prio, c_slug)
+
+        # If more-specific coloured categories match, drop the generic "Walks" root so
+        # multi-category posts aren't double-counted under the catch-all "Walks" pill.
+        if len(by_label) > 1:
+            non_root = {lbl: info for lbl, info in by_label.items() if slugify(lbl) != "walks"}
+            if non_root:
+                by_label = non_root
+
+        groups: List[Dict] = [
+            {"label": lbl, "color": col, "priority": prio}
+            for lbl, (col, prio, _) in sorted(by_label.items(), key=lambda kv: (-kv[1][1], kv[0].lower()))
+        ]
+
+        if override and str(override).strip():
+            ov_col = str(override).strip()
+            custom_group = {"label": "Custom", "color": ov_col, "priority": 1000}
+            return ov_col, "Custom", [custom_group] + groups
+
+        if groups:
+            return groups[0]["color"], groups[0]["label"], groups
+        return DEFAULT_TRACK_COLOR, "Other walks", []
+
+    def resolve_track_color(fm: Dict, post_cats: List[str]) -> Tuple[str, str]:
+        col, lbl, _ = resolve_track_color_groups(fm, post_cats)
+        return col, lbl
 
     theme_root = Path(__file__).resolve().parent.parent
     hugo_cfg_path = root / "hugo.toml"
@@ -626,7 +646,7 @@ def main():
         else:
             post_cats = []
         strip_loc = bool(fm.get("strip_location", False))
-        track_color, track_color_label = resolve_track_color(fm, post_cats)
+        track_color, track_color_label, track_color_groups = resolve_track_color_groups(fm, post_cats)
 
         # Check for GPX or Garmin FIT tracks in page bundle (prefer GPX if both formats exist)
         all_gpx = sorted(
@@ -860,6 +880,8 @@ def main():
                         "color": track_color,
                         "color_label": track_color_label,
                     }
+                    if len(track_color_groups) > 1:
+                        route_props["color_groups"] = track_color_groups
                     post_subtitle = str(fm.get("subtitle") or "").strip()
                     if post_subtitle:
                         route_props["subtitle"] = post_subtitle
@@ -1074,6 +1096,8 @@ def main():
                         "color": track_color,
                         "color_label": track_color_label,
                     }
+                    if len(track_color_groups) > 1:
+                        route_props["color_groups"] = track_color_groups
                     post_subtitle = str(fm.get("subtitle") or "").strip()
                     if post_subtitle:
                         route_props["subtitle"] = post_subtitle
@@ -1137,6 +1161,8 @@ def main():
                     "color": track_color,
                     "color_label": track_color_label,
                 }
+                if len(track_color_groups) > 1:
+                    fprops["color_groups"] = track_color_groups
                 if fc.get("from"):
                     fprops["from"] = fc["from"]
                 if fc.get("to"):

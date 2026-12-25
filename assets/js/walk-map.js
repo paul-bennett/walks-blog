@@ -3832,6 +3832,25 @@
             const selectedYears = new Set(); // empty => All
             const selectedCats = new Set();  // empty => All
 
+            function featureColorGroups(fp) {
+              if (Array.isArray(fp.color_groups) && fp.color_groups.length) {
+                return fp.color_groups.map(function (g) {
+                  return {
+                    label: g && g.label ? String(g.label) : "Other walks",
+                    color: g && g.color ? String(g.color) : DEFAULT_TRACK_COLOR,
+                    priority: g && typeof g.priority === "number" ? g.priority : 0,
+                  };
+                });
+              }
+              return [
+                {
+                  label: fp.color_label ? String(fp.color_label) : "Other walks",
+                  color: fp.color ? String(fp.color) : DEFAULT_TRACK_COLOR,
+                  priority: 0,
+                },
+              ];
+            }
+
             const yearCounts = new Map();
             const catInfo = new Map(); // label -> { color, count }
             let walkFeatureCount = 0;
@@ -3842,11 +3861,14 @@
               const d = fp.date ? String(fp.date) : "";
               const y = /^\d{4}/.test(d) ? d.slice(0, 4) : "";
               if (y) yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
-              const lbl = fp.color_label ? String(fp.color_label) : "Other walks";
-              const col = fp.color ? String(fp.color) : DEFAULT_TRACK_COLOR;
-              const prev = catInfo.get(lbl);
-              if (prev) prev.count += 1;
-              else catInfo.set(lbl, { color: col, count: 1 });
+              const seenLabels = new Set();
+              featureColorGroups(fp).forEach(function (g) {
+                if (seenLabels.has(g.label)) return;
+                seenLabels.add(g.label);
+                const prev = catInfo.get(g.label);
+                if (prev) prev.count += 1;
+                else catInfo.set(g.label, { color: g.color, count: 1 });
+              });
             });
 
             const years = Array.from(yearCounts.keys()).sort((a, b) => b.localeCompare(a));
@@ -3859,18 +3881,33 @@
             function applyMapFilters(syncHash) {
               const allYears = selectedYears.size === 0;
               const allCats = selectedCats.size === 0;
-              const filtered = gj.features.filter(function (f) {
+              const filtered = [];
+              gj.features.forEach(function (f) {
                 const fp = (f && f.properties) || {};
                 if (!allYears) {
                   const d = fp.date ? String(fp.date) : "";
-                  if (!selectedYears.has(d.slice(0, 4))) return false;
+                  if (!selectedYears.has(d.slice(0, 4))) return;
                 }
                 if (!allCats) {
-                  if (fp.kind === "ferry" && !fp.color_label) return false;
-                  const lbl = fp.color_label ? String(fp.color_label) : "Other walks";
-                  if (!selectedCats.has(lbl)) return false;
+                  const hasGroups = Array.isArray(fp.color_groups) && fp.color_groups.length > 0;
+                  if (fp.kind === "ferry" && !fp.color_label && !hasGroups) return;
+                  const groups = featureColorGroups(fp);
+                  const matched = groups.filter(function (g) {
+                    return selectedCats.has(g.label);
+                  });
+                  if (!matched.length) return;
+                  // Favour Coastwalk whenever it is among the selected matching categories;
+                  // otherwise use the highest-priority matched category (groups are pre-sorted).
+                  const winner =
+                    matched.find(function (g) {
+                      return g.label.toLowerCase() === "coastwalk";
+                    }) || matched[0];
+                  if (!fp.style && winner && winner.color && winner.color !== fp.color) {
+                    filtered.push(Object.assign({}, f, { properties: Object.assign({}, fp, { color: winner.color }) }));
+                    return;
+                  }
                 }
-                return true;
+                filtered.push(f);
               });
               const filteredFc = { type: "FeatureCollection", features: filtered };
               if (routeLayer) map.removeLayer(routeLayer);
