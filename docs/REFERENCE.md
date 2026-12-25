@@ -236,7 +236,7 @@ Hill data from DoBIH {{< dobih-version >}}.
 
 | Tool | Common Flags | Purpose |
 | --- | --- | --- |
-| `tools/prebuild.py` | `--root DIR`, `--staging`, `--lint`, `--rebuild-routes`, `--lookup-gazetteer`, `--lookup-exclusions` | Parses posts, GPX/FIT tracks, DoBIH hills, and emits `data/generated/` + `static/generated/`. |
+| `tools/prebuild.py` | `--root DIR`, `--staging`, `--lint`, `--rebuild-routes`, `-v`/`-vv`/`-vvv`, `--verbosity N`, `--lookup-gazetteer`, `--lookup-exclusions` | Parses posts, GPX/FIT tracks, DoBIH hills, and emits `data/generated/` + `static/generated/`. |
 | `tools/postbuild.py` | `<public_dir>`, `--root DIR`, `--no-search` | Lossless EXIF/XMP GPS stripping and Pagefind search indexing. |
 | `tools/dobih-upgrade.py` | `--csv FILE`, `--version VER`, `--import-climbed`, `--dry-run` | Upgrades the DoBIH CSV dataset and reports changes to bagged hills. |
 | `tools/find_ferries.py` | `--root DIR`, `--cache FILE`, `--refresh`, `--json FILE`, `--offline` | Detects candidate ferry crossings in existing walk posts. |
