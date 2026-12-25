@@ -903,12 +903,22 @@
 
         function pushSeBadge(cx, letter, fillCol, titleTxt, isGhost) {
           const xClamped = Math.max(padL, Math.min(padL + plotW, cx));
-          const dash = isGhost ? ` stroke-dasharray="2.5 1.8"` : "";
-          const op = isGhost ? ` opacity="0.65"` : "";
+          if (isGhost) {
+            const ghostCol = letter === "E" ? "#f87171" : "#4ade80";
+            const rGhost = 5.2;
+            ribbonBadgeSvgParts.push(
+              `<g class="elev-ribbon-badge elev-ribbon-badge-ghost" opacity="0.82">` +
+                `<title>${escapeHtml(titleTxt)}</title>` +
+                `<circle cx="${xClamped.toFixed(1)}" cy="${badgeCy.toFixed(1)}" r="${rGhost}" fill="rgba(24,24,27,0.78)" stroke="${ghostCol}" stroke-width="1.2" stroke-dasharray="2.2 1.6"/>` +
+                `<text x="${xClamped.toFixed(1)}" y="${(badgeCy + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${ghostCol}" font-size="7" font-weight="700">${letter}</text>` +
+              `</g>`
+            );
+            return;
+          }
           ribbonBadgeSvgParts.push(
-            `<g class="elev-ribbon-badge${isGhost ? " elev-ribbon-badge-ghost" : ""}"${op}>` +
+            `<g class="elev-ribbon-badge">` +
               `<title>${escapeHtml(titleTxt)}</title>` +
-              `<circle cx="${xClamped.toFixed(1)}" cy="${badgeCy.toFixed(1)}" r="${badgeR}" fill="${fillCol}" stroke="#fff" stroke-width="1.2"${dash}/>` +
+              `<circle cx="${xClamped.toFixed(1)}" cy="${badgeCy.toFixed(1)}" r="${badgeR}" fill="${fillCol}" stroke="#fff" stroke-width="1.2"/>` +
               `<text x="${xClamped.toFixed(1)}" y="${(badgeCy + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="8" font-weight="700">${letter}</text>` +
             `</g>`
           );
@@ -3964,11 +3974,12 @@
               const cls =
                 (isBoth ? "map-place-start map-place-both" : isStart ? "map-place-start" : "map-place-end") +
                 (isGhost ? " map-place-ghost" : "");
+              const sz = isGhost ? 20 : 24;
               const icon = L.divIcon({
                 className: `map-place-marker ${cls}`,
                 html: `<span>${label}</span>`,
-                iconSize: [24, 24],
-                iconAnchor: [12, 12],
+                iconSize: [sz, sz],
+                iconAnchor: [sz / 2, sz / 2],
               });
               const href = resolveRootUrl(root, pl.url);
               const nameHtml = href ? `<a href="${href}">${escapeHtml(pl.name)}</a>` : escapeHtml(pl.name);
