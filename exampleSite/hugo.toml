@@ -13,7 +13,7 @@ ignoreFiles = ['data/dobih/', '(?i)content/posts/.*\.(fit|gpx)$']
   pagerSize = 20
 
 [permalinks]
-  posts = "/:year/:month/:day/:slug/"
+  posts = "/:year/:month/:day/:slugorcontentbasename/"
 
 [taxonomies]
   category = "categories"

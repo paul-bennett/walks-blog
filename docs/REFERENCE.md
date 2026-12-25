@@ -63,7 +63,7 @@ Customise Site Lint thresholds and allow-lists (see [`docs/LINTING.md`](LINTING.
 | `title` | string | Required. If formatted as `"Start → End"`, `start` and `end` are auto-parsed when omitted. |
 | `subtitle` | string | Short deck shown beneath the title and in meta description. Walk posts without one trigger `missing-subtitle`. |
 | `date` | date / ISO-8601 | Required. Controls permalink `/YYYY/MM/DD/<slug>/` and archive placement. |
-| `slug` | string | Optional URL slug override (defaults to bundle folder name). |
+| `slug` | string | Optional URL slug override (defaults to the bundle folder name when `[permalinks]` uses `/:year/:month/:day/:slugorcontentbasename/`). |
 | `author` | string | Post author (defaults to `params.defaultAuthor`). Matched against `[params.authorColors]`. |
 | `categories` | list of strings | Must match entries in `data/taxonomy_tree.yaml`. |
 | `tags` | list of strings | Free-form post tags. |
