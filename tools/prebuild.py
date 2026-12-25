@@ -672,6 +672,7 @@ def main():
         post_track_legend: List[Dict] = []
         post_elev_seg_styles: List[Dict] = []
         post_leg_endpoints: Optional[Dict] = None
+        post_leg_transitions: List[Dict] = []
         fm_tracks = fm.get("tracks") if isinstance(fm.get("tracks"), list) else []
         if isinstance(raw_hills, list):
             for _h in raw_hills:
@@ -761,6 +762,7 @@ def main():
                         if cached_styled and (
                             "elevation_segment_styles" not in cached_meta
                             or "leg_endpoints" not in cached_meta
+                            or "leg_transitions" not in cached_meta
                             or not cached_meta.get("gpx_has_styled_legs")
                         ):
                             used_cache = False
@@ -793,6 +795,7 @@ def main():
                                 or []
                             )
                             post_leg_endpoints = cached_meta.get("leg_endpoints")
+                            post_leg_transitions = list(cached_meta.get("leg_transitions") or [])
                             used_cache = True
                             vlog(
                                 f"    sig   {route_key}: files={files_sig} fm={fm_sig} global={global_inputs_sig}",
@@ -987,6 +990,46 @@ def main():
                                     "lat": round(float(ge_pt[0]), 6),
                                     "label": str(post_elev_legs[-1][0].get("label") or ""),
                                 }
+                        # Compute segment changeover transitions (tent for day change, cycle/boot for mode switch),
+                        # letting solid S/E take precedence at main start/end boundaries.
+                        first_m_idx = main_leg_idxs[0] if main_leg_idxs else 0
+                        last_m_idx = main_leg_idxs[-1] if main_leg_idxs else len(post_elev_legs) - 1
+                        for li in range(len(post_elev_legs) - 1):
+                            m_prev, pts_prev = post_elev_legs[li]
+                            m_next, pts_next = post_elev_legs[li + 1]
+                            if not pts_prev or not pts_next:
+                                continue
+                            if main_leg_idxs and (li + 1 == first_m_idx or li + 1 == last_m_idx + 1):
+                                continue
+                            d_prev = str(m_prev.get("day_ymd") or "")
+                            d_next = str(m_next.get("day_ymd") or "")
+                            p_prev = str(m_prev.get("pattern") or "")
+                            p_next = str(m_next.get("pattern") or "")
+                            t_kind = ""
+                            t_label = ""
+                            if d_prev and d_next and d_prev != d_next:
+                                t_kind = "tent"
+                                l_prev = str(m_prev.get("label") or d_prev)
+                                l_next = str(m_next.get("label") or d_next)
+                                t_label = f"Overnight ({l_prev} \u2192 {l_next})"
+                            elif p_prev != p_next:
+                                if p_next == "cycle":
+                                    t_kind = "cycle"
+                                    t_label = "Switch to cycling"
+                                elif p_prev == "cycle" and p_next in ("chevrons", "dashed", "solid"):
+                                    t_kind = "boot"
+                                    t_label = "Switch to walking"
+                            if t_kind:
+                                tr_pt = pts_prev[-1]
+                                post_leg_transitions.append(
+                                    {
+                                        "kind": t_kind,
+                                        "label": t_label,
+                                        "lat": round(float(tr_pt[0]), 6),
+                                        "lon": round(float(tr_pt[1]), 6),
+                                        "seg_idx": li + 1,
+                                    }
+                                )
                     new_track_cache[route_key] = {
                         "track_files": tf_names,
                         "global_sig": global_inputs_sig,
@@ -996,7 +1039,7 @@ def main():
                         "raw_ascent_m": gpx_data["ascent_m"],
                         "raw_descent_m": gpx_data["descent_m"],
                         "raw_moving_min": int(gpx_data.get("moving_min") or 0),
-                        "raw_elapsed_min": int(gpx_data.get("elapsed_min") or 0),
+                        "raw_elapsed_min": int(gpx_data.get("raw_elapsed_min") if "raw_elapsed_min" in gpx_data else (gpx_data.get("elapsed_min") or 0)),
                         "matched_hills": matched_hills,
                         "hill_order": hill_order,
                         "hill_dates": gpx_hill_dates,
@@ -1009,6 +1052,7 @@ def main():
                         "track_legend": post_track_legend,
                         "elevation_segment_styles": post_elev_seg_styles,
                         "leg_endpoints": post_leg_endpoints,
+                        "leg_transitions": post_leg_transitions,
                         "gpx_has_styled_legs": bool(post_elev_legs),
                         "trimmed_all": not bool(pub_gpx_data and pub_gpx_data["coord_segments"]),
                     }
@@ -1390,6 +1434,7 @@ def main():
                 "styled_tracks": post_styled_tracks if not strip_loc else [],
                 "track_legend": post_track_legend if not strip_loc else [],
                 "leg_endpoints": post_leg_endpoints if not strip_loc else None,
+                "leg_transitions": post_leg_transitions if not strip_loc else [],
                 "photos": photo_markers,
             }
         )
@@ -1698,6 +1743,18 @@ def main():
                 props["photos"] = p["photos"]
             if has_places:
                 props["places"] = place_markers
+            if p.get("leg_transitions"):
+                solid_se_pts = [(pm["lat"], pm["lon"]) for pm in place_markers if not pm.get("ghost")]
+                filtered_tr = [
+                    tr
+                    for tr in p["leg_transitions"]
+                    if not any(
+                        haversine_m(tr["lat"], tr["lon"], slat, slon) <= CIRCULAR_WALK_SAME_POINT_M
+                        for slat, slon in solid_se_pts
+                    )
+                ]
+                if filtered_tr:
+                    props["leg_transitions"] = filtered_tr
             if has_hills:
                 props["hills"] = hill_markers
             if has_near_miss_hills:
