@@ -891,12 +891,12 @@
 
       // Build S/E (and ghost S/E) + blue changeover badges (tent / bicycle / boot) on the top leg ribbon
       const ribbonBadgeSvgParts = [];
-      if (showLegRibbon && segLayouts.length && Array.isArray(segStyles) && segStyles.length === segLayouts.length) {
+      if (showLegRibbon && segLayouts.length && Array.isArray(activeSegStyles) && activeSegStyles.length === segLayouts.length) {
         const badgeCy = ribbonY + ribbonBoxH / 2;
         const badgeR = 6.2;
         const mainIdxs = [];
-        for (let si = 0; si < segStyles.length; si++) {
-          if (segStyles[si] && segStyles[si].overview !== false) mainIdxs.push(si);
+        for (let si = 0; si < activeSegStyles.length; si++) {
+          if (activeSegStyles[si] && activeSegStyles[si].overview !== false) mainIdxs.push(si);
         }
         const firstMain = mainIdxs.length ? mainIdxs[0] : 0;
         const lastMain = mainIdxs.length ? mainIdxs[mainIdxs.length - 1] : segLayouts.length - 1;
@@ -937,7 +937,7 @@
           ribbonBadgeSvgParts.push(
             `<g class="elev-ribbon-badge elev-ribbon-changeover" data-changeover="${kind}">` +
               `<title>${escapeHtml(titleTxt)}</title>` +
-              `<circle cx="${xClamped.toFixed(1)}" cy="${badgeCy.toFixed(1)}" r="${badgeR}" fill="#0284c7" stroke="#fff" stroke-width="1.2"/>` +
+              `<circle cx="${xClamped.toFixed(1)}" cy="${badgeCy.toFixed(1)}" r="${badgeR}" fill="#29b6f6" stroke="#fff" stroke-width="1.2"/>` +
               glyph +
             `</g>`
           );
@@ -945,14 +945,14 @@
 
         // Ghost S/E at far ends if auxiliary legs precede/follow main walk
         if (firstMain > 0) {
-          pushSeBadge(segLayouts[0].pxStart, "S", "#2e7d32", `Start (${segStyles[0].label || "approach"})`, true);
+          pushSeBadge(segLayouts[0].pxStart, "S", "#2e7d32", `Start (${activeSegStyles[0].label || "approach"})`, true);
         }
         if (lastMain < segLayouts.length - 1) {
           pushSeBadge(
             segLayouts[segLayouts.length - 1].pxEnd,
             "E",
             "#b91c1c",
-            `End (${segStyles[segStyles.length - 1].label || "return"})`,
+            `End (${activeSegStyles[activeSegStyles.length - 1].label || "return"})`,
             true
           );
         }
@@ -960,8 +960,8 @@
         // Internal changeover badges (solid S/E take precedence at firstMain / lastMain+1)
         for (let si = 1; si < segLayouts.length; si++) {
           if (si === firstMain || si === lastMain + 1) continue;
-          const prevSt = segStyles[si - 1] || {};
-          const curSt = segStyles[si] || {};
+          const prevSt = activeSegStyles[si - 1] || {};
+          const curSt = activeSegStyles[si] || {};
           const dPrev = String(prevSt.day_ymd || "");
           const dCur = String(curSt.day_ymd || "");
           const pPrev = String(prevSt.pattern || "");

@@ -481,3 +481,70 @@ def test_custom_search_page_loads_cleanly(browser, staging_server_url):
         ctx.close()
 
 
+def test_multileg_elevation_ribbon_badges_and_changeover_markers(browser, tmp_path):
+    """Issue #204 / #202: multi-leg posts render elevation chart, ribbon S/E + changeover badges, and map markers with no JS errors."""
+    from conftest import create_rich_site, make_gpx, run_hugo, run_prebuild
+
+    site = create_rich_site(tmp_path)
+    p_dir = site / "content" / "posts" / "2026" / "07" / "10" / "multileg-changeover"
+    p_dir.mkdir(parents=True)
+
+    legs = [
+        ("2026-07-10-1-approach.gpx", 57.0000, 100.0, "2026-07-10T08:0"),
+        ("2026-07-10-2-walk.gpx", 57.0050, 140.0, "2026-07-10T09:0"),
+        ("2026-07-11-1-walk.gpx", 57.0100, 220.0, "2026-07-11T08:0"),
+        ("2026-07-11-2-cycle.gpx", 57.0150, 180.0, "2026-07-11T10:0"),
+        ("2026-07-11-3-walk.gpx", 57.0200, 150.0, "2026-07-11T11:0"),
+        ("2026-07-11-4-retreat.gpx", 57.0250, 110.0, "2026-07-11T12:0"),
+    ]
+    for fname, base_lat, base_ele, ts_prefix in legs:
+        pts = [(base_lat + i * 0.001, -5.1000, base_ele + i * 5.0, f"{ts_prefix}{i}:00Z") for i in range(4)]
+        (p_dir / fname).write_text(make_gpx([pts], name=fname), encoding="utf-8")
+
+    (p_dir / "index.md").write_text(
+        """---
+title: "Multi-leg Changeover Walk"
+slug: "multileg-changeover"
+subtitle: "Approach, overnight, cycle, walk, retreat"
+date: 2026-07-10T09:00:00Z
+categories: ["Walks"]
+---
+A multi-leg, multi-day walk with mode changes.
+""",
+        encoding="utf-8",
+    )
+    assert run_prebuild(site).returncode == 0
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+
+    handler = functools.partial(_QuietHandler, directory=str(out))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        ctx, page, page_errors, _ = _new_page(browser)
+        try:
+            page.goto(f"http://127.0.0.1:{port}/2026/07/10/multileg-changeover/", wait_until="load")
+            page.locator('svg[aria-label="Walk elevation profile"]').wait_for(state="visible", timeout=8000)
+            assert page_errors == [], f"Unexpected JS errors: {page_errors}"
+
+            # Ghost S & E + solid S & E + changeover badges on the elevation ribbon
+            assert page.locator(".elev-ribbon-badge-ghost").count() == 2
+            assert page.locator('.elev-ribbon-changeover[data-changeover="tent"]').count() == 1
+            assert page.locator('.elev-ribbon-changeover[data-changeover="cycle"]').count() == 1
+            assert page.locator('.elev-ribbon-changeover[data-changeover="boot"]').count() == 1
+
+            # Matching changeover markers on the Leaflet map
+            assert page.locator(".map-changeover-marker.map-changeover-tent").count() == 1
+            assert page.locator(".map-changeover-marker.map-changeover-cycle").count() == 1
+            assert page.locator(".map-changeover-marker.map-changeover-boot").count() == 1
+            assert page_errors == []
+        finally:
+            ctx.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+
