@@ -547,4 +547,59 @@ A multi-leg, multi-day walk with mode changes.
         httpd.server_close()
 
 
+def test_url_fragment_map_and_hill_filters(browser, staging_server_url):
+    """Issue #208: URL fragment pre-filters /hills/ and /map/ and stays synced as pills are clicked."""
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        # 1. Pre-filter /hills/marilyns/ to unbagged via fragment
+        page.goto(f"{staging_server_url}/hills/marilyns/#status=unbagged", wait_until="load")
+        unbagged_btn = page.locator('#hill-status-filters .map-filter-pill[data-status="unbagged"]')
+        unbagged_btn.wait_for(state="visible", timeout=8000)
+        assert "is-active" in (unbagged_btn.get_attribute("class") or "")
+        assert page.locator(".map-hill-marker-bagged").count() == 0
+        assert page.locator(".map-hill-marker-unbagged").count() == 1
+
+        # Clicking Bagged updates the URL hash live; clicking All clears it
+        page.locator('#hill-status-filters .map-filter-pill[data-status="bagged"]').click()
+        assert page.evaluate("window.location.hash") == "#status=bagged"
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 0
+
+        page.locator('#hill-status-filters .map-filter-pill[data-status="all"]').click()
+        assert page.evaluate("window.location.hash") == ""
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 1
+
+        # hashchange dynamically applies #years=2025, activates Bagged, and opens year disclosure
+        page.evaluate("window.location.hash = '#years=2025'")
+        page.wait_for_timeout(150)
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 0
+        assert page.locator("#hill-year-disclosure").evaluate("el => el.open") is True
+
+        # 2. Pre-filter /map/ by year via fragment -> auto-opens disclosure and marks pill active
+        page.goto(f"{staging_server_url}/map/#years=2025", wait_until="load")
+        pill_2025 = page.locator('.map-filter-pill[data-year="2025"]').first
+        pill_2025.wait_for(state="visible", timeout=8000)
+        assert page.locator("#map-filters-disclosure").evaluate("el => el.open") is True
+        assert "is-active" in (pill_2025.get_attribute("class") or "")
+
+        # Clicking All years clears the URL hash; clicking 2025 sets #years=2025
+        page.locator('.map-filter-pill[data-year="all"]').first.click()
+        assert page.evaluate("window.location.hash") == ""
+        pill_2025.click()
+        assert page.evaluate("window.location.hash") == "#years=2025"
+
+        # Plain anchor fragments (without "=") are preserved untouched
+        page.goto(f"{staging_server_url}/hills/marilyns/#some-section", wait_until="load")
+        page.locator('#hill-status-filters .map-filter-pill[data-status="all"]').wait_for(state="visible", timeout=8000)
+        assert page.evaluate("window.location.hash") == "#some-section"
+        assert page.locator(".map-hill-marker-bagged").count() == 1
+        assert page.locator(".map-hill-marker-unbagged").count() == 1
+        assert page_errors == []
+    finally:
+        ctx.close()
+
+
+
 

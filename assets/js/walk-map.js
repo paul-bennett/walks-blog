@@ -57,6 +57,77 @@
   const KM_PER_MILE = 1.609344;
   const FT_PER_M = 3.28084;
 
+  // URL fragment (#key=value&...) helpers for map & hill pre-filtering and live address-bar sync
+  function parseFilterHash(hashStr) {
+    const raw = String(hashStr != null ? hashStr : window.location.hash || "").replace(/^#/, "").trim();
+    // Ignore empty fragments and plain in-page anchors (no "=")
+    if (!raw || !raw.includes("=")) return null;
+    try {
+      return new URLSearchParams(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function slugifyFilterToken(str) {
+    return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  }
+
+  function parseYearsFromHash(raw, validYears) {
+    const out = new Set();
+    if (!raw) return out;
+    const validSet = validYears instanceof Set ? validYears : new Set(validYears || []);
+    String(raw)
+      .split(",")
+      .forEach(function (part) {
+        const tok = part.trim();
+        if (!tok) return;
+        const rangeMatch = /^(\d{4})-(\d{4})$/.exec(tok);
+        if (rangeMatch) {
+          let a = parseInt(rangeMatch[1], 10);
+          let b = parseInt(rangeMatch[2], 10);
+          if (a > b) {
+            const tmp = a;
+            a = b;
+            b = tmp;
+          }
+          if (b - a <= 200) {
+            for (let y = a; y <= b; y++) {
+              const ys = String(y);
+              if (validSet.has(ys)) out.add(ys);
+            }
+          }
+        } else if (/^\d{4}$/.test(tok) && validSet.has(tok)) {
+          out.add(tok);
+        }
+      });
+    return out;
+  }
+
+  function writeFilterHash(pairs) {
+    // Keep commas unencoded for readable shareable URLs (#years=2019,2020,2021)
+    const parts = [];
+    pairs.forEach(function (kv) {
+      const k = kv[0];
+      const v = kv[1];
+      if (v != null && String(v) !== "") {
+        parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(String(v)).replace(/%2C/gi, ","));
+      }
+    });
+    const base = window.location.pathname + window.location.search;
+    const target = parts.length ? base + "#" + parts.join("&") : base;
+    if (window.location.pathname + window.location.search + window.location.hash !== target) {
+      try {
+        window.history.replaceState(null, "", target);
+      } catch (e) {}
+    }
+  }
+
   function niceTicks(minVal, maxVal, targetCount) {
     const span = Math.max(1e-6, maxVal - minVal);
     const rawStep = span / Math.max(1, targetCount);
@@ -3785,7 +3856,7 @@
               return b[1].count - a[1].count || a[0].localeCompare(b[0]);
             });
 
-            function applyMapFilters() {
+            function applyMapFilters(syncHash) {
               const allYears = selectedYears.size === 0;
               const allCats = selectedCats.size === 0;
               const filtered = gj.features.filter(function (f) {
@@ -3856,6 +3927,18 @@
                 }
                 filterSummaryEl.textContent = parts.length ? ` · ${parts.join(" · ")}` : "";
               }
+              if (syncHash) {
+                const hashPairs = [];
+                if (!allCats) {
+                  const catSlugs = Array.from(selectedCats).map(slugifyFilterToken).sort();
+                  hashPairs.push(["cats", catSlugs.join(",")]);
+                }
+                if (!allYears) {
+                  const ys = Array.from(selectedYears).sort((a, b) => a.localeCompare(b));
+                  hashPairs.push(["years", ys.join(",")]);
+                }
+                writeFilterHash(hashPairs);
+              }
             }
 
             if (catFilterEl && catEntries.length >= 2) {
@@ -3882,7 +3965,7 @@
                   else selectedCats.add(c);
                   if (selectedCats.size === catEntries.length) selectedCats.clear();
                 }
-                applyMapFilters();
+                applyMapFilters(true);
               });
             }
 
@@ -3942,9 +4025,58 @@
                   else selectedYears.add(y);
                   if (selectedYears.size === years.length) selectedYears.clear();
                 }
-                applyMapFilters();
+                applyMapFilters(true);
               });
             }
+
+            const validYearSet = new Set(years);
+            const catLookup = new Map();
+            catEntries.forEach(function ([lbl]) {
+              catLookup.set(lbl.toLowerCase(), lbl);
+              catLookup.set(slugifyFilterToken(lbl), lbl);
+            });
+
+            function syncMapFiltersFromHash(openIfActive) {
+              const params = parseFilterHash();
+              if (!params) return false;
+              selectedYears.clear();
+              selectedCats.clear();
+              const rawYears = params.get("years") || params.get("year");
+              if (rawYears && years.length) {
+                const parsed = parseYearsFromHash(rawYears, validYearSet);
+                if (parsed.size > 0 && parsed.size < years.length) {
+                  parsed.forEach((y) => selectedYears.add(y));
+                }
+              }
+              const rawCats = params.get("cats") || params.get("cat");
+              if (rawCats && catEntries.length >= 2) {
+                rawCats.split(",").forEach(function (tok) {
+                  const t = tok.trim();
+                  if (!t) return;
+                  const matched = catLookup.get(t.toLowerCase()) || catLookup.get(slugifyFilterToken(t));
+                  if (matched) selectedCats.add(matched);
+                });
+                if (selectedCats.size === catEntries.length) selectedCats.clear();
+              }
+              if (openIfActive && (selectedYears.size > 0 || selectedCats.size > 0)) {
+                const disc = (yearFilterEl || catFilterEl).closest("details");
+                if (disc) disc.open = true;
+              }
+              return true;
+            }
+
+            if (syncMapFiltersFromHash(true)) {
+              applyMapFilters(false);
+            }
+            window.addEventListener("hashchange", function () {
+              if (syncMapFiltersFromHash(true)) {
+                applyMapFilters(false);
+              } else if (!window.location.hash) {
+                selectedYears.clear();
+                selectedCats.clear();
+                applyMapFilters(false);
+              }
+            });
           }
 
           const props = gj.properties || {};
@@ -4305,8 +4437,9 @@
 
         let activeStatus = "all";
         const selectedYears = new Set();
+        const validHillYears = new Set();
 
-        function applyHillFilters() {
+        function applyHillFilters(syncHash) {
           markerGroup.clearLayers();
           const hasYearFilter = selectedYears.size > 0;
           const visibleBounds = [];
@@ -4349,6 +4482,16 @@
               yearSummaryEl.textContent = "";
             }
           }
+          if (syncHash) {
+            const hashPairs = [];
+            if (hasYearFilter) {
+              const ys = Array.from(selectedYears).sort((a, b) => a.localeCompare(b));
+              hashPairs.push(["years", ys.join(",")]);
+            } else if (activeStatus !== "all") {
+              hashPairs.push(["status", activeStatus]);
+            }
+            writeFilterHash(hashPairs);
+          }
         }
 
         if (isHillMap && statusFilterEl && entries.length) {
@@ -4371,7 +4514,7 @@
             if (activeStatus !== "bagged") {
               selectedYears.clear();
             }
-            applyHillFilters();
+            applyHillFilters(true);
           });
         }
 
@@ -4386,6 +4529,7 @@
             });
           });
           const years = Array.from(yearCounts.keys()).sort((a, b) => b.localeCompare(a));
+          years.forEach((y) => validHillYears.add(y));
           if (years.length >= 1) {
             const decades = [];
             const seenDec = new Set();
@@ -4447,12 +4591,50 @@
                 if (selectedYears.size === years.length) selectedYears.clear();
                 activeStatus = "bagged";
               }
-              applyHillFilters();
+              applyHillFilters(true);
             });
           }
         }
 
-        applyHillFilters();
+        if (isHillMap && (statusFilterEl || yearFilterEl)) {
+          function syncHillFiltersFromHash(openIfActive) {
+            const params = parseFilterHash();
+            if (!params) return false;
+            activeStatus = "all";
+            selectedYears.clear();
+            const rawStatus = (params.get("status") || "").trim().toLowerCase();
+            if (rawStatus === "bagged" || rawStatus === "unbagged" || rawStatus === "all") {
+              activeStatus = rawStatus;
+            }
+            const rawYears = params.get("years") || params.get("year");
+            if (rawYears && validHillYears.size > 0 && activeStatus !== "unbagged") {
+              const parsed = parseYearsFromHash(rawYears, validHillYears);
+              if (parsed.size > 0) {
+                activeStatus = "bagged";
+                if (parsed.size < validHillYears.size) {
+                  parsed.forEach((y) => selectedYears.add(y));
+                }
+                if (openIfActive && yearDisclosureEl) {
+                  yearDisclosureEl.open = true;
+                }
+              }
+            }
+            return true;
+          }
+
+          syncHillFiltersFromHash(true);
+          window.addEventListener("hashchange", function () {
+            if (syncHillFiltersFromHash(true)) {
+              applyHillFilters(false);
+            } else if (!window.location.hash) {
+              activeStatus = "all";
+              selectedYears.clear();
+              applyHillFilters(false);
+            }
+          });
+        }
+
+        applyHillFilters(false);
       } catch (e) {}
     });
   });
