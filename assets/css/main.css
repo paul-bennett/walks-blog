@@ -2469,6 +2469,11 @@ tr.lint-row-highlight td {
   font-size: 9px;
   letter-spacing: -0.03em;
 }
+.map-place-ghost {
+  border-style: dashed;
+  opacity: 0.6;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
 .map-photo-popup {
   text-align: center;
 }

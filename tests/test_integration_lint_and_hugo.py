@@ -1213,3 +1213,100 @@ def test_prebuild_verbosity_levels(tmp_path: Path):
     assert "REBUILD   route " in r_reb.stdout and "(--rebuild-routes)" in r_reb.stdout
 
 
+def test_ghost_start_end_markers_for_approach_and_retreat(tmp_path: Path):
+    """Issue #200: solid S/E sit on main walk leg(s); ghost S/E sit on leading/trailing auxiliary legs."""
+    site = create_rich_site(tmp_path)
+
+    # 1. Approach bike -> Main walk -> Retreat cycle (distinct ghost start and ghost end)
+    p1 = site / "content" / "posts" / "2026" / "08" / "01" / "approach-walk-retreat"
+    p1.mkdir(parents=True)
+    seg_in = [(56.9000 + i * 0.002, -5.1000, 50.0, f"2026-08-01T08:0{i}:00Z") for i in range(4)]
+    seg_walk = [(56.9100 + i * 0.002, -5.1000, 150.0, f"2026-08-01T09:0{i}:00Z") for i in range(4)]
+    seg_out = [(56.9200 + i * 0.002, -5.1000, 70.0, f"2026-08-01T11:0{i}:00Z") for i in range(4)]
+    (p1 / "trip-approach-bike.gpx").write_text(make_gpx([seg_in], name="Approach"), encoding="utf-8")
+    (p1 / "trip.gpx").write_text(make_gpx([seg_walk], name="Walk"), encoding="utf-8")
+    (p1 / "trip-retreat-cycle.gpx").write_text(make_gpx([seg_out], name="Retreat"), encoding="utf-8")
+    (p1 / "index.md").write_text(
+        """---
+title: "Approach Walk Retreat"
+slug: "approach-walk-retreat"
+subtitle: "Bike in, walk, bike out"
+date: 2026-08-01T08:00:00Z
+categories: ["Walks"]
+---
+Trip with approach and retreat.
+""",
+        encoding="utf-8",
+    )
+
+    # 2. Same-carpark bike-in / bike-out (ghost start and ghost end collapse to ghost S/E)
+    p2 = site / "content" / "posts" / "2026" / "08" / "02" / "same-carpark-approach"
+    p2.mkdir(parents=True)
+    seg_in2 = [(56.9500 + i * 0.002, -5.1500, 50.0, f"2026-08-02T08:0{i}:00Z") for i in range(4)]
+    seg_walk2 = [(56.9600 + i * 0.002, -5.1500, 200.0, f"2026-08-02T09:0{i}:00Z") for i in range(4)]
+    seg_out2 = [(56.9560 - i * 0.002, -5.1500, 50.0, f"2026-08-02T11:0{i}:00Z") for i in range(4)]
+    (p2 / "loop-approach-bike.gpx").write_text(make_gpx([seg_in2], name="In"), encoding="utf-8")
+    (p2 / "loop.gpx").write_text(make_gpx([seg_walk2], name="Walk"), encoding="utf-8")
+    (p2 / "loop-retreat-bike.gpx").write_text(make_gpx([seg_out2], name="Out"), encoding="utf-8")
+    (p2 / "index.md").write_text(
+        """---
+title: "Same Carpark Approach"
+slug: "same-carpark-approach"
+subtitle: "Return to same carpark"
+date: 2026-08-02T08:00:00Z
+categories: ["Walks"]
+---
+Circular bike approach.
+""",
+        encoding="utf-8",
+    )
+
+    # 3. Multi-day walk with NO approach/retreat -> solid S on Day 1 start, solid E on Day 2 end, 0 ghost markers
+    p3 = site / "content" / "posts" / "2026" / "08" / "03" / "two-day-main-only"
+    p3.mkdir(parents=True)
+    seg_d1 = [(56.9800 + i * 0.002, -5.2000, 100.0, f"2026-08-03T09:0{i}:00Z") for i in range(4)]
+    seg_d2 = [(56.9900 + i * 0.002, -5.2000, 120.0, f"2026-08-04T09:0{i}:00Z") for i in range(4)]
+    (p3 / "two-day.gpx").write_text(make_gpx([seg_d1, seg_d2], name="Two Day"), encoding="utf-8")
+    (p3 / "index.md").write_text(
+        """---
+title: "Two Day Main Only"
+slug: "two-day-main-only"
+subtitle: "Two days on foot"
+date: 2026-08-03T09:00:00Z
+categories: ["Walks"]
+---
+Two-day walk.
+""",
+        encoding="utf-8",
+    )
+
+    for run_idx in range(2):  # Run twice to verify cached rebuild preserves ghost markers too
+        assert run_prebuild(site).returncode == 0
+
+        rj1 = json.loads((site / "static" / "generated" / "routes" / "2026-08-01-approach-walk-retreat.json").read_text(encoding="utf-8"))
+        places1 = rj1["properties"]["places"]
+        solid1 = [pl for pl in places1 if not pl.get("ghost")]
+        ghost1 = [pl for pl in places1 if pl.get("ghost")]
+        assert len(solid1) == 2 and len(ghost1) == 2
+        s_m = next(pl for pl in solid1 if pl["role"] == "start")
+        e_m = next(pl for pl in solid1 if pl["role"] == "end")
+        gs_m = next(pl for pl in ghost1 if pl["role"] == "start")
+        ge_m = next(pl for pl in ghost1 if pl["role"] == "end")
+        assert abs(s_m["lat"] - 56.9100) < 1e-4
+        assert abs(e_m["lat"] - 56.9160) < 1e-4
+        assert abs(gs_m["lat"] - 56.9000) < 1e-4
+        assert abs(ge_m["lat"] - 56.9260) < 1e-4
+
+        rj2 = json.loads((site / "static" / "generated" / "routes" / "2026-08-02-same-carpark-approach.json").read_text(encoding="utf-8"))
+        ghost2 = [pl for pl in rj2["properties"]["places"] if pl.get("ghost")]
+        assert len(ghost2) == 1 and ghost2[0]["role"] == "start_end"
+        assert abs(ghost2[0]["lat"] - 56.9500) < 1e-4
+
+        rj3 = json.loads((site / "static" / "generated" / "routes" / "2026-08-03-two-day-main-only.json").read_text(encoding="utf-8"))
+        places3 = rj3["properties"]["places"]
+        assert all(not pl.get("ghost") for pl in places3)
+        assert abs(next(pl for pl in places3 if pl["role"] == "start")["lat"] - 56.9800) < 1e-4
+        assert abs(next(pl for pl in places3 if pl["role"] == "end")["lat"] - 56.9960) < 1e-4
+
+
+

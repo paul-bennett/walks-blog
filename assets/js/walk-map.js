@@ -3852,9 +3852,15 @@
               if (pl.lat == null || pl.lon == null) return;
               const isStart = pl.role === "start";
               const isBoth = pl.role === "start_end";
+              const isGhost = Boolean(pl.ghost);
               const label = isBoth ? "S/E" : isStart ? "S" : "E";
-              const roleText = isBoth ? "Start / End" : isStart ? "Start" : "End";
-              const cls = isBoth ? "map-place-start map-place-both" : isStart ? "map-place-start" : "map-place-end";
+              const baseRoleText = isBoth ? "Start / End" : isStart ? "Start" : "End";
+              const roleText = isGhost
+                ? (pl.leg_label ? `${baseRoleText} (${pl.leg_label})` : `${baseRoleText} (approach)`)
+                : baseRoleText;
+              const cls =
+                (isBoth ? "map-place-start map-place-both" : isStart ? "map-place-start" : "map-place-end") +
+                (isGhost ? " map-place-ghost" : "");
               const icon = L.divIcon({
                 className: `map-place-marker ${cls}`,
                 html: `<span>${label}</span>`,
@@ -3863,9 +3869,9 @@
               });
               const href = resolveRootUrl(root, pl.url);
               const nameHtml = href ? `<a href="${href}">${escapeHtml(pl.name)}</a>` : escapeHtml(pl.name);
-              const popupHtml = pl.name ? `<strong>${roleText}:</strong> ${nameHtml}` : `<strong>${roleText}</strong>`;
+              const popupHtml = pl.name ? `<strong>${escapeHtml(roleText)}:</strong> ${nameHtml}` : `<strong>${escapeHtml(roleText)}</strong>`;
               const titleText = pl.name ? `${roleText}: ${pl.name}` : roleText;
-              L.marker([pl.lat, pl.lon], { icon, title: titleText })
+              L.marker([pl.lat, pl.lon], { icon, title: titleText, zIndexOffset: isGhost ? -50 : 50 })
                 .bindPopup(popupHtml)
                 .addTo(map);
               allBounds.extend([pl.lat, pl.lon]);
