@@ -701,6 +701,33 @@ A hill walk.
         httpd.server_close()
 
 
+def test_map_loading_indicator_shown_during_fetch(browser, staging_server_url):
+    """Issue #212: GeoJSON maps display a loading indicator while fetching routes and remove it once rendered."""
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        held_routes = []
+
+        def handle_geojson(route):
+            held_routes.append(route)
+
+        page.route("**/generated/all_routes.geojson", handle_geojson)
+        page.goto(f"{staging_server_url}/map/", wait_until="domcontentloaded")
+
+        indicator = page.locator(".map-loading-indicator")
+        indicator.wait_for(state="visible", timeout=8000)
+        assert "Loading routes" in indicator.inner_text()
+        assert len(held_routes) == 1
+
+        for r in held_routes:
+            r.continue_()
+        indicator.wait_for(state="detached", timeout=8000)
+        page.locator(".leaflet-overlay-pane path.leaflet-interactive").first.wait_for(state="attached", timeout=8000)
+        assert page_errors == []
+    finally:
+        ctx.close()
+
+
+
 
 
 
