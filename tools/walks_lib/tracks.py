@@ -195,7 +195,7 @@ def _summarize_track_points(
             prev_ts_s = ts_s
         if i % step == 0 or i == len(pts) - 1:
             if ele is not None:
-                entry = [round((dist_offset_m + dist_m) / 1000.0, 2), round(ele, 1), round(lat, 5), round(lon, 5)]
+                entry = [round((dist_offset_m + dist_m) / 1000.0, 3), round(ele, 1), round(lat, 5), round(lon, 5)]
                 epoch_s = int(ts_s) if ts_s is not None else None
                 if temp_c is not None:
                     entry.append(epoch_s)

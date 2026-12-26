@@ -300,80 +300,28 @@
     let legFilter = "all";
     let highlightedStyle = null;
     let applyHighlightFn = function () {};
-    let zoomWindow = null; // null => full range [0, 1], else { startFrac, endFrac }
-    let isFullscreen = false;
-    let fsPlaceholder = null;
-    const MIN_ZOOM_SPAN = 0.02;
 
-    const elevExpandIconSvg =
-      '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<polyline points="10 2 14 2 14 6"/><line x1="14" y1="2" x2="9.5" y2="6.5"/>' +
-      '<polyline points="6 14 2 14 2 10"/><line x1="2" y1="14" x2="6.5" y2="9.5"/>' +
-      "</svg>";
-    const elevCollapseIconSvg =
-      '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<polyline points="14 6 10 6 10 2"/><line x1="10" y1="6" x2="14.5" y2="1.5"/>' +
-      '<polyline points="2 10 6 10 6 14"/><line x1="6" y1="10" x2="1.5" y2="14.5"/>' +
-      "</svg>";
+    const VALID_Y_METRICS = new Set(["off", "ele_m", "ele_ft", "spd_mph", "spd_kmh", "pace_mi", "pace_km", "temp_c", "temp_f"]);
 
-    function onFsKeyDown(e) {
-      if (e.key === "Escape") setFullscreen(false);
-    }
-
-    function setFullscreen(next) {
-      if (next === isFullscreen) return;
-      isFullscreen = next;
-      if (isFullscreen) {
-        fsPlaceholder = document.createElement("div");
-        fsPlaceholder.className = "elevation-chart-placeholder";
-        fsPlaceholder.style.height = container.offsetHeight + "px";
-        if (container.parentNode) container.parentNode.insertBefore(fsPlaceholder, container);
-        container.classList.add("elevation-chart-fullscreen");
-        document.documentElement.classList.add("has-fullscreen-map");
-        document.addEventListener("keydown", onFsKeyDown);
-      } else {
-        container.classList.remove("elevation-chart-fullscreen");
-        document.documentElement.classList.remove("has-fullscreen-map");
-        if (fsPlaceholder && fsPlaceholder.parentNode) fsPlaceholder.parentNode.removeChild(fsPlaceholder);
-        fsPlaceholder = null;
-        document.removeEventListener("keydown", onFsKeyDown);
-      }
-      draw();
-    }
-
-    function zoomByFactor(factor, centreFrac) {
-      const curStart = zoomWindow ? zoomWindow.startFrac : 0;
-      const curEnd = zoomWindow ? zoomWindow.endFrac : 1;
-      const curSpan = curEnd - curStart;
-      const nextSpan = Math.min(1, Math.max(MIN_ZOOM_SPAN, curSpan * factor));
-      if (nextSpan >= 0.995) {
-        zoomWindow = null;
-      } else {
-        const anchor = centreFrac != null ? centreFrac : 0.5;
-        const focus = curStart + anchor * curSpan;
-        let ns = focus - anchor * nextSpan;
-        let ne = ns + nextSpan;
-        if (ns < 0) {
-          ne -= ns;
-          ns = 0;
-        }
-        if (ne > 1) {
-          ns = Math.max(0, ns - (ne - 1));
-          ne = 1;
-        }
-        zoomWindow = { startFrac: ns, endFrac: ne };
-      }
-      draw();
-    }
-
-    let yUnit = "m";
-    let tUnit = "C";
+    let leftMetric = "ele_m";
+    let rightMetricPref = null; // null => auto ("temp_c" when temp recorded, else "off")
     let xMode = "mi";
     try {
-      const savedY = window.localStorage && window.localStorage.getItem("walks-blog-elev-yunit");
-      if (savedY === "m" || savedY === "ft") yUnit = savedY;
-      const savedT = window.localStorage && window.localStorage.getItem("walks-blog-elev-tunit");
-      if (savedT === "C" || savedT === "F" || savedT === "off") tUnit = savedT;
+      const savedL = window.localStorage && window.localStorage.getItem("walks-blog-elev-left");
+      if (savedL && VALID_Y_METRICS.has(savedL)) {
+        leftMetric = savedL;
+      } else {
+        const legacyY = window.localStorage && window.localStorage.getItem("walks-blog-elev-yunit");
+        if (legacyY === "ft") leftMetric = "ele_ft";
+      }
+      const savedR = window.localStorage && window.localStorage.getItem("walks-blog-elev-right");
+      if (savedR && VALID_Y_METRICS.has(savedR)) {
+        rightMetricPref = savedR;
+      } else {
+        const legacyT = window.localStorage && window.localStorage.getItem("walks-blog-elev-tunit");
+        if (legacyT === "F") rightMetricPref = "temp_f";
+        else if (legacyT === "off") rightMetricPref = "off";
+      }
       const savedX = window.localStorage && window.localStorage.getItem("walks-blog-elev-xmode");
       if (savedX === "mi" || savedX === "km" || savedX === "elapsed" || savedX === "wall") {
         xMode = savedX;
@@ -382,6 +330,232 @@
         if (legacy === "mi" || legacy === "km") xMode = legacy;
       }
     } catch (_) {}
+
+    function formatPace(minVal) {
+      const totalSec = Math.max(0, Math.round(minVal * 60));
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    function isMetricAvailable(m, hasSpeed, hasTemp) {
+      if (m === "off" || m === "ele_m" || m === "ele_ft") return true;
+      if (m === "spd_mph" || m === "spd_kmh" || m === "pace_mi" || m === "pace_km") return hasSpeed;
+      if (m === "temp_c" || m === "temp_f") return hasTemp;
+      return false;
+    }
+
+    function getMetricSpec(m) {
+      switch (m) {
+        case "ele_m":
+          return {
+            key: m,
+            family: "ele",
+            axisLabel: "Height (m)",
+            summaryName: "Elevation",
+            inverted: false,
+            secColour: "#cc9933",
+            secLabelColour: "#e5c158",
+            secSelectClass: " elevation-select-elev-sec",
+            valueOf: (pt) => (typeof pt[1] === "number" && isFinite(pt[1]) ? pt[1] : null),
+            formatTick: (v) => Math.round(v).toLocaleString("en-GB"),
+            formatHover: (v) => `${Math.round(v).toLocaleString("en-GB")} m`,
+            formatReadout: (v) => `${Math.round(v).toLocaleString("en-GB")} m`,
+            formatRange: (lo, hi) => `${Math.round(lo).toLocaleString("en-GB")}–${Math.round(hi).toLocaleString("en-GB")} m`,
+          };
+        case "ele_ft":
+          return {
+            key: m,
+            family: "ele",
+            axisLabel: "Height (ft)",
+            summaryName: "Elevation",
+            inverted: false,
+            secColour: "#cc9933",
+            secLabelColour: "#e5c158",
+            secSelectClass: " elevation-select-elev-sec",
+            valueOf: (pt) => (typeof pt[1] === "number" && isFinite(pt[1]) ? pt[1] * FT_PER_M : null),
+            formatTick: (v) => Math.round(v).toLocaleString("en-GB"),
+            formatHover: (v) => `${Math.round(v).toLocaleString("en-GB")} ft`,
+            formatReadout: (v) => `${Math.round(v).toLocaleString("en-GB")} ft`,
+            formatRange: (lo, hi) => `${Math.round(lo).toLocaleString("en-GB")}–${Math.round(hi).toLocaleString("en-GB")} ft`,
+          };
+        case "spd_mph":
+          return {
+            key: m,
+            family: "spd",
+            axisLabel: "Speed (mph)",
+            summaryName: "Speed",
+            inverted: false,
+            secColour: "#38bdf8",
+            secLabelColour: "#7dd3fc",
+            secSelectClass: " elevation-select-speed",
+            valueOf: (_pt, kmh) => (kmh != null && isFinite(kmh) ? kmh / KM_PER_MILE : null),
+            formatTick: (v, step) => (step < 1 ? v.toFixed(1) : String(Math.round(v))),
+            formatHover: (v) => `${v.toFixed(1)} mph`,
+            formatReadout: (v) => `${v.toFixed(1)} mph`,
+            formatRange: (lo, hi) => `${lo.toFixed(1)}–${hi.toFixed(1)} mph`,
+          };
+        case "spd_kmh":
+          return {
+            key: m,
+            family: "spd",
+            axisLabel: "Speed (km/h)",
+            summaryName: "Speed",
+            inverted: false,
+            secColour: "#38bdf8",
+            secLabelColour: "#7dd3fc",
+            secSelectClass: " elevation-select-speed",
+            valueOf: (_pt, kmh) => (kmh != null && isFinite(kmh) ? kmh : null),
+            formatTick: (v, step) => (step < 1 ? v.toFixed(1) : String(Math.round(v))),
+            formatHover: (v) => `${v.toFixed(1)} km/h`,
+            formatReadout: (v) => `${v.toFixed(1)} km/h`,
+            formatRange: (lo, hi) => `${lo.toFixed(1)}–${hi.toFixed(1)} km/h`,
+          };
+        case "pace_mi":
+          return {
+            key: m,
+            family: "spd",
+            axisLabel: "Pace (min/mi)",
+            summaryName: "Pace",
+            inverted: true,
+            secColour: "#38bdf8",
+            secLabelColour: "#7dd3fc",
+            secSelectClass: " elevation-select-speed",
+            valueOf: (_pt, kmh) => {
+              if (kmh == null || !isFinite(kmh)) return null;
+              const mph = kmh / KM_PER_MILE;
+              if (mph < 0.35) return null;
+              return Math.min(60, 60 / mph);
+            },
+            formatTick: (v) => formatPace(v),
+            formatHover: (v) => `${formatPace(v)}/mi`,
+            formatReadout: (v) => `${formatPace(v)} /mi`,
+            formatRange: (lo, hi) => `${formatPace(lo)}–${formatPace(hi)} /mi`,
+          };
+        case "pace_km":
+          return {
+            key: m,
+            family: "spd",
+            axisLabel: "Pace (min/km)",
+            summaryName: "Pace",
+            inverted: true,
+            secColour: "#38bdf8",
+            secLabelColour: "#7dd3fc",
+            secSelectClass: " elevation-select-speed",
+            valueOf: (_pt, kmh) => {
+              if (kmh == null || !isFinite(kmh) || kmh < 0.55) return null;
+              return Math.min(40, 60 / kmh);
+            },
+            formatTick: (v) => formatPace(v),
+            formatHover: (v) => `${formatPace(v)}/km`,
+            formatReadout: (v) => `${formatPace(v)} /km`,
+            formatRange: (lo, hi) => `${formatPace(lo)}–${formatPace(hi)} /km`,
+          };
+        case "temp_c":
+          return {
+            key: m,
+            family: "temp",
+            axisLabel: "Temp (°C)",
+            summaryName: "Temperature",
+            inverted: false,
+            secColour: "#a78bfa",
+            secLabelColour: "#c4b5fd",
+            secSelectClass: " elevation-select-temp",
+            valueOf: (pt) => (pt.length >= 6 && typeof pt[5] === "number" && isFinite(pt[5]) ? pt[5] : null),
+            formatTick: (v) => String(Math.round(v)),
+            formatHover: (v) => `${v.toFixed(1)}°C`,
+            formatReadout: (v) => `${v.toFixed(1)} °C`,
+            formatRange: (lo, hi) => `${lo.toFixed(1)}–${hi.toFixed(1)} °C`,
+          };
+        case "temp_f":
+          return {
+            key: m,
+            family: "temp",
+            axisLabel: "Temp (°F)",
+            summaryName: "Temperature",
+            inverted: false,
+            secColour: "#a78bfa",
+            secLabelColour: "#c4b5fd",
+            secSelectClass: " elevation-select-temp",
+            valueOf: (pt) => (pt.length >= 6 && typeof pt[5] === "number" && isFinite(pt[5]) ? pt[5] * 1.8 + 32 : null),
+            formatTick: (v) => String(Math.round(v)),
+            formatHover: (v) => `${v.toFixed(1)}°F`,
+            formatReadout: (v) => `${v.toFixed(1)} °F`,
+            formatRange: (lo, hi) => `${lo.toFixed(1)}–${hi.toFixed(1)} °F`,
+          };
+        default:
+          return null;
+      }
+    }
+
+    function computeSegmentSpeedsKmh(segPts) {
+      const n = segPts.length;
+      const out = new Array(n).fill(null);
+      const validTime = (p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4]);
+      for (let i = 0; i < n; i++) {
+        if (!validTime(segPts[i])) continue;
+        let lo = i;
+        let hi = i;
+        while (hi - lo < 16) {
+          const dt = segPts[hi][4] - segPts[lo][4];
+          const dd = Math.max(0, segPts[hi][0] - segPts[lo][0]);
+          if (dt >= 120 || dd >= 0.15) break;
+          let moved = false;
+          if (lo > 0 && validTime(segPts[lo - 1])) {
+            const stepDt = segPts[lo][4] - segPts[lo - 1][4];
+            if (stepDt > 0 && stepDt <= 600) {
+              lo--;
+              moved = true;
+            }
+          }
+          if (hi < n - 1 && validTime(segPts[hi + 1])) {
+            const stepDt = segPts[hi + 1][4] - segPts[hi][4];
+            if (stepDt > 0 && stepDt <= 600) {
+              hi++;
+              moved = true;
+            }
+          }
+          if (!moved) break;
+        }
+        const dt = segPts[hi][4] - segPts[lo][4];
+        if (dt >= 5) {
+          const ddKm = Math.max(0, segPts[hi][0] - segPts[lo][0]);
+          const kmh = ddKm / (dt / 3600);
+          if (isFinite(kmh) && kmh >= 0 && kmh <= 80) {
+            out[i] = kmh;
+          }
+        }
+      }
+      return out;
+    }
+
+    function buildAxisOptionsHtml(selectedVal, otherVal, hasSpeed, hasTemp) {
+      const opt = (val, label, disabled) =>
+        `<option value="${val}"${selectedVal === val ? " selected" : ""}${disabled ? " disabled" : ""}>${label}</option>`;
+      let html = opt("off", "Off", otherVal === "off");
+      html +=
+        `<optgroup label="Elevation">` +
+          opt("ele_m", "Metres (m)", false) +
+          opt("ele_ft", "Feet (ft)", false) +
+        `</optgroup>`;
+      if (hasSpeed) {
+        html +=
+          `<optgroup label="Speed">` +
+            opt("spd_mph", "mph", false) +
+            opt("spd_kmh", "km/h", false) +
+            opt("pace_mi", "min/mi", false) +
+            opt("pace_km", "min/km", false) +
+          `</optgroup>`;
+      }
+      if (hasTemp) {
+        html +=
+          `<optgroup label="Temperature">` +
+            opt("temp_c", "°C", false) +
+            opt("temp_f", "°F", false) +
+          `</optgroup>`;
+      }
+      return html;
+    }
 
     const lineLookup = buildLineDistanceLookup(trackLines);
     let hoverMapMarker = null;
@@ -482,37 +656,12 @@
       if (flatFilteredPts.length < 2) return;
 
       const maxDistKm = flatFilteredPts[flatFilteredPts.length - 1][0] || 0.01;
-      let minE = Infinity, maxE = -Infinity;
-      flatFilteredPts.forEach((p) => { if (p[1] < minE) minE = p[1]; if (p[1] > maxE) maxE = p[1]; });
-
       const timedPts = flatFilteredPts.filter((p) => p.length >= 5 && typeof p[4] === "number" && isFinite(p[4]));
       const hasTime = timedPts.length >= 2 && timedPts[timedPts.length - 1][4] > timedPts[0][4];
       const t0 = hasTime ? timedPts[0][4] : 0;
-      const tEnd = hasTime ? timedPts[timedPts.length - 1][4] : 0;
 
       const tempPtsAll = flatFilteredPts.filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]));
       const hasTemp = tempPtsAll.length >= 2;
-      let minTempC = Infinity, maxTempC = -Infinity;
-      if (hasTemp) {
-        tempPtsAll.forEach((p) => {
-          if (p[5] < minTempC) minTempC = p[5];
-          if (p[5] > maxTempC) maxTempC = p[5];
-        });
-      }
-
-      const showLegRibbon = Boolean(
-        filteredStyles && (filteredStyles.length > 1 || (filteredStyles[0] && !filteredStyles[0].is_default))
-      );
-      const ribbonH = showLegRibbon ? 16 : 0;
-      const W = isFullscreen ? 960 : 640;
-      const H = (isFullscreen ? 360 : (hillList.length ? 220 : 205)) + ribbonH;
-      const padL = 72, padT = (hillList.length ? 30 : 14) + ribbonH, padB = 42;
-      const plotH = H - padT - padB;
-      const baseY = padT + plotH;
-
-      const showTemp = hasTemp && tUnit !== "off";
-      const padR = showTemp ? 68 : 18;
-      const plotW = W - padL - padR;
 
       const activeXMode = !hasTime && (xMode === "elapsed" || xMode === "wall") ? "mi" : xMode;
       const isTimeMode = activeXMode === "elapsed" || activeXMode === "wall";
@@ -533,25 +682,59 @@
       if (!activeSegs.length) return;
       const multiActive = activeSegs.length > 1;
 
-      const yFactor = yUnit === "ft" ? FT_PER_M : 1;
-      const convTemp = (c) => (tUnit === "F" ? c * 1.8 + 32 : c);
+      const segSpeedsKmh = activeSegs.map((s) => computeSegmentSpeedsKmh(s));
+      let validSpeedCount = 0;
+      for (let si = 0; si < segSpeedsKmh.length; si++) {
+        for (let pi = 0; pi < segSpeedsKmh[si].length; pi++) {
+          if (segSpeedsKmh[si][pi] != null) validSpeedCount++;
+        }
+      }
+      const hasSpeed = hasTime && validSpeedCount >= 2;
+
+      let activeLeft = isMetricAvailable(leftMetric, hasSpeed, hasTemp) ? leftMetric : "ele_m";
+      let activeRight;
+      if (rightMetricPref != null && isMetricAvailable(rightMetricPref, hasSpeed, hasTemp)) {
+        activeRight = rightMetricPref;
+      } else {
+        activeRight = hasTemp ? "temp_c" : "off";
+      }
+      if (activeLeft === "off" && activeRight === "off") {
+        activeLeft = "ele_m";
+      }
+
+      const leftSpec = getMetricSpec(activeLeft);
+      const rightSpec = getMetricSpec(activeRight);
+
+      const showHills = Boolean(
+        hillList.length && ((leftSpec && leftSpec.family === "ele") || (rightSpec && rightSpec.family === "ele"))
+      );
+      const showLegRibbon = Boolean(
+        filteredStyles && (filteredStyles.length > 1 || (filteredStyles[0] && !filteredStyles[0].is_default))
+      );
+      const ribbonH = showLegRibbon ? 16 : 0;
+      const W = 640;
+      const H = (showHills ? 220 : 205) + ribbonH;
+      const padL = leftSpec ? 72 : 18;
+      const padR = rightSpec ? 72 : 18;
+      const padT = (showHills ? 30 : 14) + ribbonH;
+      const padB = 42;
+      const plotH = H - padT - padB;
+      const baseY = padT + plotH;
+      const plotW = W - padL - padR;
+      const rightX = padL + plotW;
+
       const distFactor = activeXMode === "mi" ? 1 / KM_PER_MILE : 1;
 
-      // Per-segment elapsed offset (for broken multi-segment Elapsed mode)
-      // and cumulative estimated gap distance (for continuous Distance mode)
       const segElapsedOffsets = [];
       const segDistGapOffsets = [];
       let cumElapsed = 0;
       let cumGapDist = 0;
-      let totalActiveTime = 0;
       for (let si = 0; si < activeSegs.length; si++) {
         segElapsedOffsets.push(cumElapsed);
         segDistGapOffsets.push(cumGapDist);
         if (isTimeMode) {
           const s = activeSegs[si];
-          const dur = Math.max(0, s[s.length - 1][4] - s[0][4]);
-          cumElapsed += dur;
-          totalActiveTime += dur;
+          cumElapsed += Math.max(0, s[s.length - 1][4] - s[0][4]);
         }
         if (si < activeSegs.length - 1 && filteredGapsKm[si] > 0) {
           cumGapDist += filteredGapsKm[si] * distFactor;
@@ -559,8 +742,6 @@
       }
       const totalGapDist = cumGapDist;
 
-      // Decide whether to render a broken X-axis with fixed GAP_PX breaks,
-      // or a continuous axis with a dotted line across each gap.
       let useBrokenAxis = false;
       if (multiActive) {
         if (isTimeMode) {
@@ -572,10 +753,8 @@
             const prevEnd = activeSegs[si - 1][activeSegs[si - 1].length - 1][4];
             if (activeSegs[si][0][4] <= prevEnd) overlapping = true;
           }
-          // Show accurate continuous time gap for same-day walks (<= 24h); use broken axis for multi-day gaps
           useBrokenAxis = overlapping || wallSpan > 86400;
         } else {
-          // Contiguous styled legs (gap == 0) stay on a continuous axis; only break when gaps are missing
           const allGapsKnown = hasLegStyles && filteredGapsKm.length === activeSegs.length - 1;
           useBrokenAxis = !allGapsKnown && totalGapDist <= 0;
         }
@@ -595,8 +774,8 @@
       else if (activeXMode === "wall") xAxisLabel = "Time of day";
       else xAxisLabel = activeXMode === "mi" ? "Distance (mi)" : "Distance (km)";
 
-      let segLayouts = [];
-      let gapBands = [];
+      const segLayouts = [];
+      const gapBands = [];
       let totalXSpan = 1e-6;
       let contGMin = 0;
       let contGMax = 1;
@@ -612,7 +791,7 @@
           const sMin = rawSegXValOf(si, s[0]);
           const sMax = rawSegXValOf(si, s[s.length - 1]);
           const segW = (spans[si] / totalXSpan) * usableW;
-          segLayouts.push({ pts: s, segIdx: si, origSi: si, xMin: sMin, xMax: sMax, pxStart: curPx, pxEnd: curPx + segW });
+          segLayouts.push({ pts: s, speeds: segSpeedsKmh[si], segIdx: si, origSi: si, xMin: sMin, xMax: sMax, pxStart: curPx, pxEnd: curPx + segW });
           if (si < activeSegs.length - 1) {
             const nextS = activeSegs[si + 1];
             const prevT = s[s.length - 1].length >= 5 && typeof s[s.length - 1][4] === "number" ? s[s.length - 1][4] : null;
@@ -621,8 +800,10 @@
             gapBands.push({
               pxStart: curPx + segW,
               pxEnd: curPx + segW + GAP_PX,
-              eleStart: s[s.length - 1][1],
-              eleEnd: nextS[0][1],
+              ptStart: s[s.length - 1],
+              ptEnd: nextS[0],
+              spdStart: segSpeedsKmh[si][s.length - 1],
+              spdEnd: segSpeedsKmh[si + 1][0],
               gapKm: filteredGapsKm[si] != null ? filteredGapsKm[si] : null,
               ferryName: filteredGapLabels[si] || null,
               timeGapSec,
@@ -650,7 +831,7 @@
           const s = activeSegs[si];
           const sMin = rawSegXValOf(si, s[0]);
           const sMax = rawSegXValOf(si, s[s.length - 1]);
-          segLayouts.push({ pts: s, segIdx: si, origSi: si, xMin: sMin, xMax: sMax, pxStart: linX(sMin), pxEnd: linX(sMax) });
+          segLayouts.push({ pts: s, speeds: segSpeedsKmh[si], segIdx: si, origSi: si, xMin: sMin, xMax: sMax, pxStart: linX(sMin), pxEnd: linX(sMax) });
           if (si > 0) {
             const prevS = activeSegs[si - 1];
             const prevT = prevS[prevS.length - 1].length >= 5 && typeof prevS[prevS.length - 1][4] === "number" ? prevS[prevS.length - 1][4] : null;
@@ -659,8 +840,10 @@
             gapBands.push({
               pxStart: segLayouts[si - 1].pxEnd,
               pxEnd: segLayouts[si].pxStart,
-              eleStart: prevS[prevS.length - 1][1],
-              eleEnd: s[0][1],
+              ptStart: prevS[prevS.length - 1],
+              ptEnd: s[0],
+              spdStart: segSpeedsKmh[si - 1][prevS.length - 1],
+              spdEnd: segSpeedsKmh[si][0],
               gapKm: filteredGapsKm[si - 1] != null ? filteredGapsKm[si - 1] : null,
               ferryName: filteredGapLabels[si - 1] || null,
               timeGapSec,
@@ -670,133 +853,57 @@
         }
       }
 
-      // Apply horizontal zoom window (clipping segments & gapBands and rescaling both X and Y axes)
-      let viewContGMin = contGMin;
-      let viewContGMax = contGMax;
-      if (zoomWindow && zoomWindow.endFrac - zoomWindow.startFrac < 0.999) {
-        const zPx0 = padL + zoomWindow.startFrac * plotW;
-        const zPx1 = padL + zoomWindow.endFrac * plotW;
-        const zPxSpan = Math.max(1e-6, zPx1 - zPx0);
-        const remapPx = (px) => padL + ((px - zPx0) / zPxSpan) * plotW;
-        const lerpPt = (a, b, t) => {
-          const out = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-          if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
-            out.push(a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t);
-          } else if (a.length >= 4) {
-            out.push(a[2], a[3]);
-          }
-          if (a.length >= 5 && b.length >= 5 && a[4] != null && b[4] != null) {
-            out.push(a[4] + (b[4] - a[4]) * t);
-          } else if (a.length >= 5) {
-            out.push(a[4]);
-          }
-          if (a.length >= 6 && b.length >= 6 && typeof a[5] === "number" && typeof b[5] === "number") {
-            out.push(a[5] + (b[5] - a[5]) * t);
-          } else if (a.length >= 6) {
-            out.push(a[5]);
-          }
-          return out;
-        };
-
-        const zSegLayouts = [];
-        const zSegStyles = activeSegStyles ? [] : null;
+      function buildYAxis(spec) {
+        if (!spec) return null;
+        let minV = Infinity;
+        let maxV = -Infinity;
+        let count = 0;
         for (let si = 0; si < segLayouts.length; si++) {
           const lay = segLayouts[si];
-          if (lay.pxEnd <= zPx0 || lay.pxStart >= zPx1) continue;
-          const origSpanPx = Math.max(1e-6, lay.pxEnd - lay.pxStart);
-          const origSpanX = lay.xMax - lay.xMin;
-          const cPxStart = Math.max(lay.pxStart, zPx0);
-          const cPxEnd = Math.min(lay.pxEnd, zPx1);
-          const cXMin = lay.xMin + ((cPxStart - lay.pxStart) / origSpanPx) * origSpanX;
-          const cXMax = lay.xMin + ((cPxEnd - lay.pxStart) / origSpanPx) * origSpanX;
-
-          const clipped = [];
-          const sPts = lay.pts;
-          for (let i = 0; i < sPts.length; i++) {
-            const p = sPts[i];
-            const px = rawSegXValOf(lay.origSi, p);
-            if (i > 0) {
-              const prev = sPts[i - 1];
-              const prevX = rawSegXValOf(lay.origSi, prev);
-              if (prevX < cXMin && px >= cXMin) {
-                const t = px > prevX ? (cXMin - prevX) / (px - prevX) : 0;
-                clipped.push(lerpPt(prev, p, Math.max(0, Math.min(1, t))));
-              }
-              if (prevX <= cXMax && px > cXMax) {
-                const t = px > prevX ? (cXMax - prevX) / (px - prevX) : 1;
-                clipped.push(lerpPt(prev, p, Math.max(0, Math.min(1, t))));
-                break;
-              }
+          for (let pi = 0; pi < lay.pts.length; pi++) {
+            const v = spec.valueOf(lay.pts[pi], lay.speeds[pi]);
+            if (v != null && isFinite(v)) {
+              if (v < minV) minV = v;
+              if (v > maxV) maxV = v;
+              count++;
             }
-            if (px >= cXMin && px <= cXMax) clipped.push(p);
           }
-          if (clipped.length < 2) continue;
-          zSegLayouts.push({
-            pts: clipped,
-            segIdx: zSegLayouts.length,
-            origSi: lay.origSi,
-            xMin: rawSegXValOf(lay.origSi, clipped[0]),
-            xMax: rawSegXValOf(lay.origSi, clipped[clipped.length - 1]),
-            pxStart: remapPx(cPxStart),
-            pxEnd: remapPx(cPxEnd),
-          });
-          if (zSegStyles) zSegStyles.push(activeSegStyles[si]);
         }
-
-        if (zSegLayouts.length) {
-          segLayouts = zSegLayouts;
-          activeSegStyles = zSegStyles;
-          gapBands = gapBands
-            .filter((g) => g.pxEnd > zPx0 && g.pxStart < zPx1)
-            .map((g) => ({
-              ...g,
-              pxStart: remapPx(Math.max(g.pxStart, zPx0)),
-              pxEnd: remapPx(Math.min(g.pxEnd, zPx1)),
-            }));
-          if (!useBrokenAxis) {
-            viewContGMin = contGMin + zoomWindow.startFrac * (contGMax - contGMin);
-            viewContGMax = contGMin + zoomWindow.endFrac * (contGMax - contGMin);
-            totalXSpan = Math.max(1e-6, viewContGMax - viewContGMin);
-          }
-          // Recompute vertical bounds over the zoomed visible points
-          minE = Infinity;
-          maxE = -Infinity;
-          if (hasTemp) {
-            minTempC = Infinity;
-            maxTempC = -Infinity;
-          }
-          segLayouts.forEach((lay) => {
-            lay.pts.forEach((p) => {
-              if (p[1] < minE) minE = p[1];
-              if (p[1] > maxE) maxE = p[1];
-              if (hasTemp && p.length >= 6 && typeof p[5] === "number" && isFinite(p[5])) {
-                if (p[5] < minTempC) minTempC = p[5];
-                if (p[5] > maxTempC) maxTempC = p[5];
-              }
-            });
-          });
-        } else {
-          zoomWindow = null;
+        if (count < 2 || !isFinite(minV) || !isFinite(maxV)) return null;
+        let lo = minV;
+        let hi = maxV;
+        if (spec.key === "spd_mph" || spec.key === "spd_kmh") {
+          lo = 0;
+          hi = Math.max(2, maxV);
+        } else if (spec.inverted) {
+          lo = Math.max(1, minV);
+          hi = Math.max(lo + 2, maxV);
+        } else if (spec.family === "ele") {
+          hi = Math.max(lo + (spec.key === "ele_ft" ? 30 : 10), maxV);
+        } else if (spec.family === "temp") {
+          hi = Math.max(lo + (spec.key === "temp_f" ? 5 : 2), maxV);
         }
+        const ticksObj = niceTicks(lo, hi, 4);
+        const span = Math.max(1e-6, ticksObj.max - ticksObj.min);
+        const yForVal = (v) =>
+          spec.inverted
+            ? padT + ((v - ticksObj.min) / span) * plotH
+            : baseY - ((v - ticksObj.min) / span) * plotH;
+        return {
+          spec,
+          minData: minV,
+          maxData: maxV,
+          ticks: ticksObj.ticks,
+          step: ticksObj.step,
+          axisMin: ticksObj.min,
+          axisMax: ticksObj.max,
+          span,
+          yForVal,
+        };
       }
 
-      const yAxis = niceTicks(
-        minE * yFactor,
-        Math.max((minE + 10) * yFactor, maxE * yFactor),
-        isFullscreen ? 6 : 4
-      );
-      const yMin = yAxis.min;
-      const ySpan = Math.max(10, yAxis.max - yMin);
-
-      const tAxis = showTemp && isFinite(minTempC) && isFinite(maxTempC)
-        ? niceTicks(
-            convTemp(minTempC),
-            Math.max(convTemp(minTempC) + (tUnit === "F" ? 5 : 2), convTemp(maxTempC)),
-            isFullscreen ? 6 : 4
-          )
-        : null;
-      const tMin = tAxis ? tAxis.min : 0;
-      const tSpan = tAxis ? Math.max(1, tAxis.max - tMin) : 1;
+      const leftAxis = buildYAxis(leftSpec);
+      const rightAxis = buildYAxis(rightSpec);
 
       function segXValOf(si, p) {
         const origSi = segLayouts[si] ? segLayouts[si].origSi : si;
@@ -810,10 +917,10 @@
         return lay.pxStart + ((xv - lay.xMin) / span) * (lay.pxEnd - lay.pxStart);
       }
 
-      const yForEleM = (eleM) => baseY - ((eleM * yFactor - yMin) / ySpan) * plotH;
-      const yForTempC = (tempC) => baseY - ((convTemp(tempC) - tMin) / tSpan) * plotH;
-
-      function interpolateBetween(si, a, b, t) {
+      function interpolateBetween(si, idxA, idxB, t) {
+        const lay = segLayouts[si];
+        const a = lay.pts[idxA];
+        const b = lay.pts[idxB];
         const xa = segXValOf(si, a), xb = segXValOf(si, b);
         const xVal = xa + (xb - xa) * t;
         const eleM = a[1] + (b[1] - a[1]) * t;
@@ -822,13 +929,23 @@
           ? a[4] + (b[4] - a[4]) * t
           : null;
         let tempC = null;
-        if (showTemp) {
-          const ta = a.length >= 6 && typeof a[5] === "number" ? a[5] : null;
-          const tb = b.length >= 6 && typeof b[5] === "number" ? b[5] : null;
-          if (ta != null && tb != null) tempC = ta + (tb - ta) * t;
-          else if (ta != null) tempC = ta;
-          else if (tb != null) tempC = tb;
-        }
+        const ta = a.length >= 6 && typeof a[5] === "number" ? a[5] : null;
+        const tb = b.length >= 6 && typeof b[5] === "number" ? b[5] : null;
+        if (ta != null && tb != null) tempC = ta + (tb - ta) * t;
+        else if (ta != null) tempC = ta;
+        else if (tb != null) tempC = tb;
+
+        let kmh = null;
+        const sa = lay.speeds[idxA];
+        const sb = lay.speeds[idxB];
+        if (sa != null && sb != null) kmh = sa + (sb - sa) * t;
+        else if (sa != null) kmh = sa;
+        else if (sb != null) kmh = sb;
+
+        const synthPt = [dKm, eleM, null, null, epoch, tempC];
+        const leftVal = leftAxis ? leftAxis.spec.valueOf(synthPt, kmh) : null;
+        const rightVal = rightAxis ? rightAxis.spec.valueOf(synthPt, kmh) : null;
+
         let lat = null, lon = null;
         if (a.length >= 4 && b.length >= 4 && a[2] != null && b[2] != null) {
           lat = a[2] + (b[2] - a[2]) * t;
@@ -837,7 +954,7 @@
           const ll = lookupLatLngByFraction(lineLookup, dKm / maxDistKm);
           if (ll) { lat = ll[0]; lon = ll[1]; }
         }
-        return { segIdx: si, xVal, dKm, eleM, epoch, tempC, lat, lon };
+        return { segIdx: si, xVal, dKm, eleM, epoch, tempC, kmh, leftVal, rightVal, lat, lon };
       }
 
       function sampleInSegment(si, xv) {
@@ -854,34 +971,50 @@
         const xa = segXValOf(si, a), xb = segXValOf(si, b);
         const seg = xb - xa;
         const t = seg > 0 ? (clamped - xa) / seg : 0;
-        return interpolateBetween(si, a, b, t);
+        return interpolateBetween(si, lo, hi, t);
       }
 
-      // Build per-segment area fills, elevation polylines, shaded bands, top leg ribbon, and temperature polylines
+      function extractRuns(si, axisObj) {
+        const lay = segLayouts[si];
+        const runs = [];
+        let cur = [];
+        for (let pi = 0; pi < lay.pts.length; pi++) {
+          const p = lay.pts[pi];
+          const v = axisObj.spec.valueOf(p, lay.speeds[pi]);
+          if (v != null && isFinite(v)) {
+            cur.push({ x: xForSegVal(si, segXValOf(si, p)), y: axisObj.yForVal(v) });
+          } else if (cur.length) {
+            if (cur.length >= 2) runs.push(cur);
+            cur = [];
+          }
+        }
+        if (cur.length >= 2) runs.push(cur);
+        return runs;
+      }
+
+      // Build per-segment area fills, primary polylines, shaded bands, top leg ribbon, and secondary polylines
       const legBandSvgParts = [];
       const legDividerSvgParts = [];
       const legRibbonSvgParts = [];
       const areaSvgParts = [];
       const lineSvgParts = [];
-      const tempSvgParts = [];
+      const secSvgParts = [];
       const ribbonY = padT - 15;
       const ribbonBoxH = 12;
       for (let si = 0; si < segLayouts.length; si++) {
         const lay = segLayouts[si];
-        const sCoords = lay.pts.map((p) => `${xForSegVal(si, segXValOf(si, p)).toFixed(1)},${yForEleM(p[1]).toFixed(1)}`);
-        const area = `${lay.pxStart.toFixed(1)},${baseY} ` + sCoords.join(" ") + ` ${lay.pxEnd.toFixed(1)},${baseY}`;
         const st = activeSegStyles && activeSegStyles[si] ? activeSegStyles[si] : null;
+        const stKey = st ? escapeHtml(st.style || "walk") : "";
+        const col = st ? (st.colour || st.color || "#cc9933") : "#cc9933";
+        const safeCol = escapeHtml(col);
+        const isGhostLeg = Boolean(st && st.ghost);
+        const rawStrokeOp = st && st.opacity != null ? Math.max(0.45, Math.min(1, Number(st.opacity))) : 0.95;
+        const strokeOp = isGhostLeg ? Math.min(rawStrokeOp, 0.74) : rawStrokeOp;
+        const isDayLeg = st ? /^day-\d+$/.test(String(st.style || "")) : false;
+        const fillOp = isGhostLeg ? 0.12 : ((!st || st.is_default || isDayLeg) ? 0.22 : 0.14);
+        const pat = st ? (st.pattern || "chevrons") : "chevrons";
+        let dashAttr = "";
         if (st) {
-          const stKey = escapeHtml(st.style || "walk");
-          const col = st.colour || st.color || "#cc9933";
-          const safeCol = escapeHtml(col);
-          const isGhostLeg = Boolean(st.ghost);
-          const rawStrokeOp = st.opacity != null ? Math.max(0.45, Math.min(1, Number(st.opacity))) : 0.95;
-          const strokeOp = isGhostLeg ? Math.min(rawStrokeOp, 0.74) : rawStrokeOp;
-          const isDayLeg = /^day-\d+$/.test(String(st.style || ""));
-          const fillOp = isGhostLeg ? 0.12 : ((st.is_default || isDayLeg) ? 0.22 : 0.14);
-          const pat = st.pattern || "chevrons";
-          let dashAttr = "";
           if (pat === "dashed") {
             dashAttr = ` stroke-dasharray="${escapeHtml(st.dash_array || "6 4")}"`;
           } else if (pat === "cycle") {
@@ -891,72 +1024,82 @@
           } else if (isGhostLeg) {
             dashAttr = ` stroke-dasharray="5 4" stroke-linecap="round"`;
           }
-          const segW = Math.max(0, lay.pxEnd - lay.pxStart);
-          if (!st.is_default && !isDayLeg && segW >= 1) {
-            legBandSvgParts.push(
-              `<rect class="elev-leg-band" data-leg-style="${stKey}" x="${lay.pxStart.toFixed(1)}" y="${padT}" width="${segW.toFixed(1)}" height="${plotH}" fill="${hexToRgba(col, 0.08)}"/>`
-            );
-          }
-          if (si > 0 && lay.pxStart - segLayouts[si - 1].pxEnd < 2) {
-            const xDiv = lay.pxStart.toFixed(1);
-            legDividerSvgParts.push(
-              `<line class="elev-leg-divider" x1="${xDiv}" y1="${showLegRibbon ? ribbonY : padT}" x2="${xDiv}" y2="${baseY}" stroke="rgba(255,255,255,0.22)" stroke-dasharray="2 3" stroke-width="1"/>`
-            );
-          }
-          if (showLegRibbon && segW >= 2) {
-            const lbl = String(st.label || st.style || "Track");
-            const rx = lay.pxStart;
-            const midX = rx + segW / 2;
-            const hasBike = pat === "cycle" && segW >= 18;
-            const hasFerry = pat === "ferry" && segW >= 14;
-            const hasGlyph = hasBike || hasFerry;
-            const textNeedW = lbl.length * 5.6 + (hasGlyph ? 22 : 10);
-            const showLabel = segW >= textNeedW;
-            let contentSvg = "";
-            if (hasBike) {
-              const gx = showLabel ? midX - (lbl.length * 2.8) - 8 : midX - 7;
-              const gy = ribbonY + 1.5;
-              contentSvg +=
-                `<g transform="translate(${gx.toFixed(1)},${gy.toFixed(1)}) scale(0.65)" fill="none" stroke="${safeCol}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` +
-                  `<circle cx="4.5" cy="9.5" r="3"/><circle cx="15.5" cy="9.5" r="3"/>` +
-                  `<path d="M4.5 9.5 L9.5 9.5 L13.2 4.5 L7.2 4.5 Z M15.5 9.5 L12.8 3.2 L14.8 3.2 M7.2 4.5 L6.8 3.2 M5.6 3.2 L8.2 3.2"/>` +
-                `</g>`;
-            } else if (hasFerry) {
-              const gx = showLabel ? midX - (lbl.length * 2.8) - 6 : midX;
-              contentSvg += `<text x="${gx.toFixed(1)}" y="${(ribbonY + ribbonBoxH / 2 + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${safeCol}" font-size="11" font-weight="700">~</text>`;
-            }
-            if (showLabel) {
-              const tx = hasGlyph ? midX + 7 : midX;
-              contentSvg += `<text x="${tx.toFixed(1)}" y="${(ribbonY + ribbonBoxH / 2 + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#d4d4d8" font-size="9" font-weight="600">${escapeHtml(lbl)}</text>`;
-            }
-            legRibbonSvgParts.push(
-              `<g class="elev-leg-ribbon" data-leg-style="${stKey}" tabindex="0" role="button" aria-label="Filter elevation to ${escapeHtml(lbl)}">` +
-                `<title>${escapeHtml(lbl)} (click to filter)</title>` +
-                `<rect x="${rx.toFixed(1)}" y="${ribbonY}" width="${segW.toFixed(1)}" height="${ribbonBoxH}" rx="2" fill="${hexToRgba(col, st.is_default ? 0.24 : 0.18)}"/>` +
-                `<line x1="${rx.toFixed(1)}" y1="${ribbonY + ribbonBoxH}" x2="${(rx + segW).toFixed(1)}" y2="${ribbonY + ribbonBoxH}" stroke="${safeCol}" stroke-opacity="${strokeOp.toFixed(2)}" stroke-width="1.8"${dashAttr}/>` +
-                contentSvg +
-              `</g>`
-            );
-          }
-          areaSvgParts.push(
-            `<polygon class="elev-leg-area" data-leg-style="${stKey}" points="${area}" fill="${hexToRgba(col, fillOp)}"/>`
-          );
-          lineSvgParts.push(
-            `<polyline class="elev-leg-line" data-leg-style="${stKey}" points="${sCoords.join(" ")}" fill="none" stroke="${safeCol}" stroke-opacity="${strokeOp.toFixed(2)}" stroke-width="2" stroke-linejoin="round"${dashAttr}/>`
-          );
-        } else {
-          areaSvgParts.push(`<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>`);
-          lineSvgParts.push(`<polyline points="${sCoords.join(" ")}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>`);
         }
-        if (showTemp) {
-          const tCoords = lay.pts
-            .filter((p) => p.length >= 6 && typeof p[5] === "number" && isFinite(p[5]))
-            .map((p) => `${xForSegVal(si, segXValOf(si, p)).toFixed(1)},${yForTempC(p[5]).toFixed(1)}`);
-          if (tCoords.length >= 2) {
-            tempSvgParts.push(
-              `<polyline points="${tCoords.join(" ")}" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-opacity="0.85" stroke-linejoin="round"/>`
-            );
+        const segW = Math.max(0, lay.pxEnd - lay.pxStart);
+        if (st && !st.is_default && !isDayLeg && segW >= 1) {
+          legBandSvgParts.push(
+            `<rect class="elev-leg-band" data-leg-style="${stKey}" x="${lay.pxStart.toFixed(1)}" y="${padT}" width="${segW.toFixed(1)}" height="${plotH}" fill="${hexToRgba(col, 0.08)}"/>`
+          );
+        }
+        if (si > 0 && lay.pxStart - segLayouts[si - 1].pxEnd < 2) {
+          const xDiv = lay.pxStart.toFixed(1);
+          legDividerSvgParts.push(
+            `<line class="elev-leg-divider" x1="${xDiv}" y1="${showLegRibbon ? ribbonY : padT}" x2="${xDiv}" y2="${baseY}" stroke="rgba(255,255,255,0.22)" stroke-dasharray="2 3" stroke-width="1"/>`
+          );
+        }
+        if (st && showLegRibbon && segW >= 2) {
+          const lbl = String(st.label || st.style || "Track");
+          const rx = lay.pxStart;
+          const midX = rx + segW / 2;
+          const hasBike = pat === "cycle" && segW >= 18;
+          const hasFerry = pat === "ferry" && segW >= 14;
+          const hasGlyph = hasBike || hasFerry;
+          const textNeedW = lbl.length * 5.6 + (hasGlyph ? 22 : 10);
+          const showLabel = segW >= textNeedW;
+          let contentSvg = "";
+          if (hasBike) {
+            const gx = showLabel ? midX - (lbl.length * 2.8) - 8 : midX - 7;
+            const gy = ribbonY + 1.5;
+            contentSvg +=
+              `<g transform="translate(${gx.toFixed(1)},${gy.toFixed(1)}) scale(0.65)" fill="none" stroke="${safeCol}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` +
+                `<circle cx="4.5" cy="9.5" r="3"/><circle cx="15.5" cy="9.5" r="3"/>` +
+                `<path d="M4.5 9.5 L9.5 9.5 L13.2 4.5 L7.2 4.5 Z M15.5 9.5 L12.8 3.2 L14.8 3.2 M7.2 4.5 L6.8 3.2 M5.6 3.2 L8.2 3.2"/>` +
+              `</g>`;
+          } else if (hasFerry) {
+            const gx = showLabel ? midX - (lbl.length * 2.8) - 6 : midX;
+            contentSvg += `<text x="${gx.toFixed(1)}" y="${(ribbonY + ribbonBoxH / 2 + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${safeCol}" font-size="11" font-weight="700">~</text>`;
           }
+          if (showLabel) {
+            const tx = hasGlyph ? midX + 7 : midX;
+            contentSvg += `<text x="${tx.toFixed(1)}" y="${(ribbonY + ribbonBoxH / 2 + 0.5).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#d4d4d8" font-size="9" font-weight="600">${escapeHtml(lbl)}</text>`;
+          }
+          legRibbonSvgParts.push(
+            `<g class="elev-leg-ribbon" data-leg-style="${stKey}" tabindex="0" role="button" aria-label="Filter telemetry to ${escapeHtml(lbl)}">` +
+              `<title>${escapeHtml(lbl)} (click to filter)</title>` +
+              `<rect x="${rx.toFixed(1)}" y="${ribbonY}" width="${segW.toFixed(1)}" height="${ribbonBoxH}" rx="2" fill="${hexToRgba(col, st.is_default ? 0.24 : 0.18)}"/>` +
+              `<line x1="${rx.toFixed(1)}" y1="${ribbonY + ribbonBoxH}" x2="${(rx + segW).toFixed(1)}" y2="${ribbonY + ribbonBoxH}" stroke="${safeCol}" stroke-opacity="${strokeOp.toFixed(2)}" stroke-width="1.8"${dashAttr}/>` +
+              contentSvg +
+            `</g>`
+          );
+        }
+
+        if (leftAxis) {
+          const runs = extractRuns(si, leftAxis);
+          runs.forEach((run) => {
+            const ptsStr = run.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
+            const area = `${run[0].x.toFixed(1)},${baseY} ${ptsStr} ${run[run.length - 1].x.toFixed(1)},${baseY}`;
+            if (st) {
+              areaSvgParts.push(
+                `<polygon class="elev-leg-area" data-leg-style="${stKey}" points="${area}" fill="${hexToRgba(col, fillOp)}"/>`
+              );
+              lineSvgParts.push(
+                `<polyline class="elev-leg-line" data-leg-style="${stKey}" points="${ptsStr}" fill="none" stroke="${safeCol}" stroke-opacity="${strokeOp.toFixed(2)}" stroke-width="2" stroke-linejoin="round"${dashAttr}/>`
+              );
+            } else {
+              areaSvgParts.push(`<polygon points="${area}" fill="rgba(204,153,51,0.22)"/>`);
+              lineSvgParts.push(`<polyline points="${ptsStr}" fill="none" stroke="#cc9933" stroke-width="2" stroke-linejoin="round"/>`);
+            }
+          });
+        }
+
+        if (rightAxis) {
+          const runs = extractRuns(si, rightAxis);
+          runs.forEach((run) => {
+            const ptsStr = run.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
+            secSvgParts.push(
+              `<polyline points="${ptsStr}" fill="none" stroke="${rightAxis.spec.secColour}" stroke-width="1.6" stroke-opacity="0.88" stroke-linejoin="round"/>`
+            );
+          });
         }
       }
 
@@ -1091,13 +1234,17 @@
           const edgeCol = isFerry ? "rgba(56,189,248,0.45)" : "#555";
           const lineCol = isFerry ? "#38bdf8" : "#cc9933";
           let dottedConn = "";
-          if (g.eleStart != null && g.eleEnd != null) {
-            const y1 = yForEleM(g.eleStart).toFixed(1);
-            const y2 = yForEleM(g.eleEnd).toFixed(1);
-            dottedConn =
-              `<line x1="${g.pxStart.toFixed(1)}" y1="${y1}" x2="${g.pxEnd.toFixed(1)}" y2="${y2}" ` +
-              `stroke="${lineCol}" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.88"/>` +
-              `<circle cx="${g.pxEnd.toFixed(1)}" cy="${y2}" r="2.2" fill="${lineCol}"/>`;
+          if (leftAxis && g.ptStart && g.ptEnd) {
+            const v1 = leftAxis.spec.valueOf(g.ptStart, g.spdStart);
+            const v2 = leftAxis.spec.valueOf(g.ptEnd, g.spdEnd);
+            if (v1 != null && v2 != null) {
+              const y1 = leftAxis.yForVal(v1).toFixed(1);
+              const y2 = leftAxis.yForVal(v2).toFixed(1);
+              dottedConn =
+                `<line x1="${g.pxStart.toFixed(1)}" y1="${y1}" x2="${g.pxEnd.toFixed(1)}" y2="${y2}" ` +
+                `stroke="${lineCol}" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity="0.88"/>` +
+                `<circle cx="${g.pxEnd.toFixed(1)}" cy="${y2}" r="2.2" fill="${lineCol}"/>`;
+            }
           }
           const ferryBadge = isFerry
             ? `<text x="${midX.toFixed(1)}" y="${(padT + 12).toFixed(1)}" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="600" aria-label="${escapeHtml(g.ferryName)}">~</text>`
@@ -1120,49 +1267,54 @@
                 `<line x1="${lay.pxStart.toFixed(1)}" y1="${baseY}" x2="${lay.pxEnd.toFixed(1)}" y2="${baseY}" stroke="#666" stroke-width="1"/>`
             )
             .join("")
-        : `<line x1="${padL}" y1="${baseY}" x2="${padL + plotW}" y2="${baseY}" stroke="#666" stroke-width="1"/>`;
+        : `<line x1="${padL}" y1="${baseY}" x2="${rightX}" y2="${baseY}" stroke="#666" stroke-width="1"/>`;
 
-      const yGridSvg = yAxis.ticks
-        .map((v) => {
-          const y = (baseY - ((v - yMin) / ySpan) * plotH).toFixed(1);
-          const isZero = Math.abs(v) < 1e-6;
-          const gridLine = isZero
-            ? `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#666" stroke-width="1.2"/>`
-            : `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>`;
-          return (
-            gridLine +
-            `<line x1="${padL - 4}" y1="${y}" x2="${padL}" y2="${y}" stroke="#666" stroke-width="1"/>` +
-            `<text x="${padL - 7}" y="${y}" text-anchor="end" dominant-baseline="middle" fill="#a6a6a6" font-size="10.5">${Math.round(v).toLocaleString("en-GB")}</text>`
-          );
-        })
-        .join("");
-
-      const rightX = padL + plotW;
-      const tGridSvg = showTemp
-        ? `<line x1="${rightX}" y1="${padT}" x2="${rightX}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
-          tAxis.ticks
+      const yGridSvg = leftAxis
+        ? `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+          leftAxis.ticks
             .map((v) => {
-              const y = (baseY - ((v - tMin) / tSpan) * plotH).toFixed(1);
-              const isZero = Math.abs(v) < 1e-6 && tMin < 0 && tAxis.max > 0;
-              const zeroLine = isZero
-                ? `<line x1="${padL}" y1="${y}" x2="${rightX}" y2="${y}" stroke="#a78bfa" stroke-opacity="0.55" stroke-width="1.2"/>`
-                : "";
+              const y = leftAxis.yForVal(v).toFixed(1);
+              const isZero = Math.abs(v) < 1e-6;
+              const gridLine = isZero
+                ? `<line x1="${padL}" y1="${y}" x2="${rightX}" y2="${y}" stroke="#666" stroke-width="1.2"/>`
+                : `<line x1="${padL}" y1="${y}" x2="${rightX}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>`;
               return (
-                zeroLine +
-                `<line x1="${rightX}" y1="${y}" x2="${rightX + 4}" y2="${y}" stroke="#a78bfa" stroke-width="1"/>` +
-                `<text x="${rightX + 7}" y="${y}" text-anchor="start" dominant-baseline="middle" fill="#c4b5fd" font-size="10.5">${Math.round(v)}</text>`
+                gridLine +
+                `<line x1="${padL - 4}" y1="${y}" x2="${padL}" y2="${y}" stroke="#666" stroke-width="1"/>` +
+                `<text x="${padL - 7}" y="${y}" text-anchor="end" dominant-baseline="middle" fill="#a6a6a6" font-size="10.5">${leftAxis.spec.formatTick(v, leftAxis.step)}</text>`
               );
             })
             .join("") +
-          `<text x="${W - 12}" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#c4b5fd" font-size="11" transform="rotate(90 ${W - 12} ${(padT + plotH / 2).toFixed(1)})">Temp (°${tUnit})</text>`
+          `<text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#a6a6a6" font-size="11" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">${leftAxis.spec.axisLabel}</text>`
+        : "";
+
+      const rightGridSvg = rightAxis
+        ? `<line x1="${rightX}" y1="${padT}" x2="${rightX}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
+          rightAxis.ticks
+            .map((v) => {
+              const y = rightAxis.yForVal(v).toFixed(1);
+              const isZero = Math.abs(v) < 1e-6 && rightAxis.axisMin < 0 && rightAxis.axisMax > 0;
+              const gridOrZero = !leftAxis
+                ? `<line x1="${padL}" y1="${y}" x2="${rightX}" y2="${y}" stroke="#3a3a3a" stroke-dasharray="3 3" stroke-width="1"/>`
+                : isZero
+                  ? `<line x1="${padL}" y1="${y}" x2="${rightX}" y2="${y}" stroke="${rightAxis.spec.secColour}" stroke-opacity="0.55" stroke-width="1.2"/>`
+                  : "";
+              return (
+                gridOrZero +
+                `<line x1="${rightX}" y1="${y}" x2="${rightX + 4}" y2="${y}" stroke="${rightAxis.spec.secColour}" stroke-width="1"/>` +
+                `<text x="${rightX + 7}" y="${y}" text-anchor="start" dominant-baseline="middle" fill="${rightAxis.spec.secLabelColour}" font-size="10.5">${rightAxis.spec.formatTick(v, rightAxis.step)}</text>`
+              );
+            })
+            .join("") +
+          `<text x="${W - 12}" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="${rightAxis.spec.secLabelColour}" font-size="11" transform="rotate(90 ${W - 12} ${(padT + plotH / 2).toFixed(1)})">${rightAxis.spec.axisLabel}</text>`
         : "";
 
       // Build X-axis tick marks & labels (preventing collisions across broken-axis gaps)
       const xTickItems = [];
-      const xTargetTicks = isFullscreen ? 8 : 5;
+      const xTargetTicks = 5;
       if (!useBrokenAxis) {
-        const gMin = viewContGMin;
-        const gMax = viewContGMax;
+        const gMin = contGMin;
+        const gMax = contGMax;
         const linX = (xv) => padL + ((xv - gMin) / totalXSpan) * plotW;
         if (activeXMode === "elapsed") {
           const tt = niceTimeTicks(gMin, Math.max(gMin + 60, gMax), xTargetTicks, false);
@@ -1177,7 +1329,7 @@
         } else {
           const xa = niceTicks(gMin, gMax, xTargetTicks);
           const ticks = xa.ticks.filter((v) => v >= gMin - 1e-6 && v <= gMax + 1e-6);
-          if (!zoomWindow && (!ticks.length || ticks[0] > 0)) ticks.unshift(0);
+          if (!ticks.length || ticks[0] > 0) ticks.unshift(0);
           ticks.forEach((v) => xTickItems.push({ x: linX(v), label: formatDistTick(v, xa.step) }));
         }
       } else {
@@ -1223,10 +1375,6 @@
         )
         .join("");
 
-      const yAxisLabel = yUnit === "ft" ? "Height (ft)" : "Height (m)";
-      const tempSummary = showTemp
-        ? ` · ${convTemp(minTempC).toFixed(1)}–${convTemp(maxTempC).toFixed(1)} °${tUnit}`
-        : "";
       const allDayLegs = Boolean(
         distinctLegStyles.length > 1 &&
         distinctLegStyles.every((st) => /^day-\d+$/.test(String((st && st.style) || "")))
@@ -1239,15 +1387,17 @@
       const segNote = isMultiSeg && legFilter === "all"
         ? (allDayLegs ? ` · ${distinctLegStyles.length} days` : ` · ${rawSegs.length} tracks`)
         : "";
-      let summaryPrefix = "Elevation";
+      const primaryAxis = leftAxis || rightAxis;
+      let summaryPrefix = primaryAxis ? primaryAxis.spec.summaryName : "Telemetry";
       if (legFilter === "default") {
         summaryPrefix = defLegFilterLabel;
       } else if (legFilter !== "all" && activeSegStyles && activeSegStyles[0]) {
         summaryPrefix = activeSegStyles[0].label || legFilter;
       }
-      const defaultSummary =
-        `${summaryPrefix}: ${Math.round(minE * yFactor).toLocaleString("en-GB")}–` +
-        `${Math.round(maxE * yFactor).toLocaleString("en-GB")} ${yUnit}${tempSummary}${segNote}`;
+      const summaryParts = [];
+      if (leftAxis) summaryParts.push(leftAxis.spec.formatRange(leftAxis.minData, leftAxis.maxData));
+      if (rightAxis) summaryParts.push(rightAxis.spec.formatRange(rightAxis.minData, rightAxis.maxData));
+      const defaultSummary = `${summaryPrefix}: ${summaryParts.join(" · ")}${segNote}`;
 
       let legSelectHtml = "";
       if (canFilterLegs) {
@@ -1279,22 +1429,20 @@
         );
       }
 
-      const tempSelectHtml = hasTemp
-        ? `<select class="elevation-select${showTemp ? " elevation-select-temp" : ""}" data-select="tunit" aria-label="Temperature" title="Temperature">` +
-            `<option value="C"${tUnit === "C" ? " selected" : ""}>C</option>` +
-            `<option value="F"${tUnit === "F" ? " selected" : ""}>F</option>` +
-            `<option value="off"${tUnit === "off" ? " selected" : ""}>Off</option>` +
-          `</select>`
-        : "";
-
       const yBoxX = 21;
-      const yBoxW = padL - 23;
+      const yBoxW = Math.max(44, padL - 23);
       const tBoxX = rightX + 3;
-      const tBoxW = padR - 23;
+      const tBoxW = Math.max(44, padR - 23);
 
       // Locate visited hills on the plotted elevation profile (using first summit pass)
       const elevHills = [];
-      if (hillList.length) {
+      const hillElevAxis =
+        leftAxis && leftAxis.spec.family === "ele"
+          ? leftAxis
+          : rightAxis && rightAxis.spec.family === "ele"
+            ? rightAxis
+            : null;
+      if (hillElevAxis && hillList.length) {
         const toRad = Math.PI / 180;
         const distMeters = function (lat1, lon1, lat2, lon2) {
           const dLat = (lat2 - lat1) * toRad;
@@ -1323,7 +1471,6 @@
             }
           }
           if (!bestRec || bestD > 500) return;
-          // Prefer the first pass over the summit (important for out-and-back walks)
           const passThresh = Math.max(bestD + 35, 90);
           let chosen = bestRec;
           for (let i = 0; i < seq.length; i++) {
@@ -1335,7 +1482,9 @@
             }
           }
           const hx = xForSegVal(chosen.si, segXValOf(chosen.si, chosen.pt));
-          const hy = yForEleM(chosen.pt[1]);
+          const hv = hillElevAxis.spec.valueOf(chosen.pt, null);
+          if (hv == null) return;
+          const hy = hillElevAxis.yForVal(hv);
           elevHills.push({ hill: h, x: hx, y: hy, href: resolveRootUrl(rootPrefix, h.url) });
         });
       }
@@ -1394,50 +1543,42 @@
           `</g>`;
       }
 
-      const isZoomed = Boolean(zoomWindow);
-      const zoomBtnsHtml =
-        `<span class="elevation-btn-group" role="group" aria-label="Zoom elevation plot">` +
-          `<button type="button" class="elevation-btn" data-action="zoom-in" aria-label="Zoom in" title="Zoom in (or drag across plot)">+</button>` +
-          `<button type="button" class="elevation-btn" data-action="zoom-out" aria-label="Zoom out" title="Zoom out"${isZoomed ? "" : " disabled"}>&minus;</button>` +
-          (isZoomed
-            ? `<button type="button" class="elevation-btn elevation-btn-reset" data-action="zoom-reset" aria-label="Reset zoom" title="Reset zoom (or double-click plot)">Reset</button>`
-            : "") +
-        `</span>` +
-        `<button type="button" class="elevation-btn elevation-btn-fs" data-action="fullscreen" aria-label="${isFullscreen ? "Exit full-window elevation plot" : "Expand elevation plot to full window"}" aria-pressed="${isFullscreen ? "true" : "false"}" title="${isFullscreen ? "Exit full screen (Esc)" : "Expand elevation plot"}">${isFullscreen ? elevCollapseIconSvg : elevExpandIconSvg}</button>`;
+      const rightSelectClass = rightSpec ? rightSpec.secSelectClass : "";
+      const secCol = rightAxis ? rightAxis.spec.secColour : "#a78bfa";
 
       container.innerHTML =
         `<div class="elevation-header">` +
           `<span class="elevation-title">${defaultSummary}</span>` +
+          legSelectHtml +
         `</div>` +
-        `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk elevation profile">` +
+        `<svg viewBox="0 0 ${W} ${H}" aria-label="Walk telemetry profile">` +
           legBandSvgParts.join("") +
           yGridSvg +
-          tGridSvg +
+          rightGridSvg +
           gapBandsSvg +
           legDividerSvgParts.join("") +
           xGridSvg +
-          `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="#666" stroke-width="1"/>` +
           xAxisBaseSvg +
-          `<text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#a6a6a6" font-size="11" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">${yAxisLabel}</text>` +
           `<text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#a6a6a6" font-size="11">${xAxisLabel}</text>` +
           areaSvgParts.join("") +
-          tempSvgParts.join("") +
+          secSvgParts.join("") +
           lineSvgParts.join("") +
           hillDropsSvg +
-          `<rect class="elev-zoom-brush" x="0" y="${padT}" width="0" height="${plotH}" style="display:none;pointer-events:none;"/>` +
           `<g class="elev-hover-extra" style="pointer-events:none;"></g>` +
           `<g class="elev-hover" style="display:none;pointer-events:none;">` +
-            `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
             `<line class="elev-vline" x1="0" y1="0" x2="0" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
-            `<circle class="elev-dot" cx="0" cy="0" r="4.5" fill="#cc9933" stroke="#ffffff" stroke-width="1.8"/>` +
-            `<rect class="elev-ybox" x="${yBoxX}" y="0" width="${yBoxW}" height="17" rx="3" fill="#cc9933"/>` +
-            `<text class="elev-ylabel" x="${yBoxX + yBoxW / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>` +
+            (leftAxis
+              ? `<line class="elev-hline" x1="${padL}" y1="0" x2="0" y2="0" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>` +
+                `<circle class="elev-dot" cx="0" cy="0" r="4.5" fill="#cc9933" stroke="#ffffff" stroke-width="1.8"/>` +
+                `<rect class="elev-ybox" x="${yBoxX}" y="0" width="${yBoxW}" height="17" rx="3" fill="#cc9933"/>` +
+                `<text class="elev-ylabel" x="${yBoxX + yBoxW / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>`
+              : "") +
             `<rect class="elev-xbox" x="0" y="${baseY + 2}" width="54" height="17" rx="3" fill="#cc9933"/>` +
             `<text class="elev-xlabel" x="0" y="${baseY + 10.5}" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="10" font-weight="700"></text>` +
-            (showTemp
-              ? `<line class="elev-thline" x1="0" y1="0" x2="${rightX}" y2="0" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4 3"/>` +
-                `<circle class="elev-tdot" cx="0" cy="0" r="3.8" fill="#a78bfa" stroke="#ffffff" stroke-width="1.5"/>` +
-                `<rect class="elev-tbox" x="${tBoxX}" y="0" width="${tBoxW}" height="17" rx="3" fill="#a78bfa"/>` +
+            (rightAxis
+              ? `<line class="elev-thline" x1="0" y1="0" x2="${rightX}" y2="0" stroke="${secCol}" stroke-width="1.2" stroke-dasharray="4 3"/>` +
+                `<circle class="elev-tdot" cx="0" cy="0" r="3.8" fill="${secCol}" stroke="#ffffff" stroke-width="1.5"/>` +
+                `<rect class="elev-tbox" x="${tBoxX}" y="0" width="${tBoxW}" height="17" rx="3" fill="${secCol}"/>` +
                 `<text class="elev-tlabel" x="${tBoxX + tBoxW / 2}" y="0" text-anchor="middle" dominant-baseline="middle" fill="#1a1a1a" font-size="9.5" font-weight="700"></text>`
               : "") +
           `</g>` +
@@ -1447,20 +1588,15 @@
           hillMarkersSvg +
         `</svg>` +
         `<div class="elevation-controls">` +
-          `<div class="elevation-controls-left">` +
-            legSelectHtml +
-            zoomBtnsHtml +
-          `</div>` +
-          `<div class="elevation-controls-right">` +
-            `<select class="elevation-select" data-select="yunit" aria-label="Height units" title="Height units">` +
-              `<option value="m"${yUnit === "m" ? " selected" : ""}>m</option>` +
-              `<option value="ft"${yUnit === "ft" ? " selected" : ""}>ft</option>` +
-            `</select>` +
-            tempSelectHtml +
-            `<select class="elevation-select" data-select="xmode" aria-label="Horizontal axis" title="Horizontal axis">` +
-              xOptions.join("") +
-            `</select>` +
-          `</div>` +
+          `<select class="elevation-select elevation-control-left" data-select="yaxis-left" aria-label="Primary vertical axis" title="Primary vertical axis">` +
+            buildAxisOptionsHtml(activeLeft, activeRight, hasSpeed, hasTemp) +
+          `</select>` +
+          `<select class="elevation-select elevation-control-center" data-select="xmode" aria-label="Horizontal axis" title="Horizontal axis">` +
+            xOptions.join("") +
+          `</select>` +
+          `<select class="elevation-select elevation-control-right${rightSelectClass}" data-select="yaxis-right" aria-label="Secondary vertical axis" title="Secondary vertical axis">` +
+            buildAxisOptionsHtml(activeRight, activeLeft, hasSpeed, hasTemp) +
+          `</select>` +
         `</div>` +
         (elevHills.length ? `<div class="elev-hill-tooltip" role="tooltip" hidden></div>` : "");
 
@@ -1476,25 +1612,10 @@
       };
       if (highlightedStyle) applyHighlightFn(highlightedStyle);
 
-      const zoomInBtn = container.querySelector('button[data-action="zoom-in"]');
-      if (zoomInBtn) zoomInBtn.addEventListener("click", () => zoomByFactor(0.5, 0.5));
-      const zoomOutBtn = container.querySelector('button[data-action="zoom-out"]');
-      if (zoomOutBtn) zoomOutBtn.addEventListener("click", () => zoomByFactor(2.0, 0.5));
-      const zoomResetBtn = container.querySelector('button[data-action="zoom-reset"]');
-      if (zoomResetBtn) {
-        zoomResetBtn.addEventListener("click", () => {
-          zoomWindow = null;
-          draw();
-        });
-      }
-      const fsBtn = container.querySelector('button[data-action="fullscreen"]');
-      if (fsBtn) fsBtn.addEventListener("click", () => setFullscreen(!isFullscreen));
-
       const legSel = container.querySelector('select[data-select="legfilter"]');
       if (legSel) {
         legSel.addEventListener("change", () => {
           legFilter = legSel.value;
-          zoomWindow = null;
           if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
             legCallbacks.onFilterChange(legFilter);
           }
@@ -1518,7 +1639,6 @@
             const stObj = distinctLegStyles.find((d) => String(d.style) === stKey);
             const target = stObj && stObj.is_default && hasDefaultLeg && hasNonDefaultLeg ? "default" : stKey;
             legFilter = legFilter === target ? "all" : target;
-            zoomWindow = null;
             if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
               legCallbacks.onFilterChange(legFilter);
             }
@@ -1538,23 +1658,39 @@
         });
       }
 
-      const ySel = container.querySelector('select[data-select="yunit"]');
-      if (ySel) {
-        ySel.addEventListener("change", () => {
-          yUnit = ySel.value;
+      const yLeftSel = container.querySelector('select[data-select="yaxis-left"]');
+      if (yLeftSel) {
+        yLeftSel.addEventListener("change", () => {
+          const next = yLeftSel.value;
+          if (next === "off" && activeRight === "off") return;
+          if (next !== "off" && next === activeRight) {
+            rightMetricPref = activeLeft;
+          }
+          leftMetric = next;
           try {
-            if (window.localStorage) window.localStorage.setItem("walks-blog-elev-yunit", yUnit);
+            if (window.localStorage) {
+              window.localStorage.setItem("walks-blog-elev-left", leftMetric);
+              if (rightMetricPref != null) window.localStorage.setItem("walks-blog-elev-right", rightMetricPref);
+            }
           } catch (_) {}
           draw();
         });
       }
 
-      const tSel = container.querySelector('select[data-select="tunit"]');
-      if (tSel) {
-        tSel.addEventListener("change", () => {
-          tUnit = tSel.value;
+      const yRightSel = container.querySelector('select[data-select="yaxis-right"]');
+      if (yRightSel) {
+        yRightSel.addEventListener("change", () => {
+          const next = yRightSel.value;
+          if (next === "off" && activeLeft === "off") return;
+          if (next !== "off" && next === activeLeft) {
+            leftMetric = activeRight;
+          }
+          rightMetricPref = next;
           try {
-            if (window.localStorage) window.localStorage.setItem("walks-blog-elev-tunit", tUnit);
+            if (window.localStorage) {
+              window.localStorage.setItem("walks-blog-elev-right", rightMetricPref);
+              window.localStorage.setItem("walks-blog-elev-left", leftMetric);
+            }
           } catch (_) {}
           draw();
         });
@@ -1564,7 +1700,6 @@
       if (xSel) {
         xSel.addEventListener("change", () => {
           xMode = xSel.value;
-          zoomWindow = null;
           try {
             if (window.localStorage) window.localStorage.setItem("walks-blog-elev-xmode", xMode);
           } catch (_) {}
@@ -1644,9 +1779,6 @@
           return;
         }
         const primary = samples[0];
-        const py = yForEleM(primary.eleM);
-        const eleStr = `${Math.round(primary.eleM * yFactor).toLocaleString("en-GB")} ${yUnit}`;
-
         const hasSpanFor = (s) =>
           s.xStart != null &&
           s.xEnd != null &&
@@ -1672,38 +1804,79 @@
         const px = targets[0];
 
         hoverG.style.display = "";
+
+        const hasLeftPt = Boolean(leftAxis && primary.leftVal != null);
+        const hasRightPt = Boolean(rightAxis && primary.rightVal != null);
+        const pyLeft = hasLeftPt ? leftAxis.yForVal(primary.leftVal) : null;
+        const pyRight = hasRightPt ? rightAxis.yForVal(primary.rightVal) : null;
+        const vlineTop =
+          pyLeft != null && pyRight != null
+            ? Math.min(pyLeft, pyRight)
+            : pyLeft != null
+              ? pyLeft
+              : pyRight != null
+                ? pyRight
+                : padT;
+
         if (primarySpan) {
           const sx1 = xForSegVal(primary.segIdx, primary.xStart);
           const sx2 = xForSegVal(primary.segIdx, primary.xEnd);
-          hline.setAttribute("y1", py.toFixed(1));
-          hline.setAttribute("x2", sx1.toFixed(1));
-          hline.setAttribute("y2", py.toFixed(1));
           vline.style.display = "none";
-          dot.style.display = "none";
+          if (dot) dot.style.display = "none";
+          if (hline) {
+            if (pyLeft != null) {
+              hline.style.display = "";
+              hline.setAttribute("y1", pyLeft.toFixed(1));
+              hline.setAttribute("x2", sx1.toFixed(1));
+              hline.setAttribute("y2", pyLeft.toFixed(1));
+            } else {
+              hline.style.display = "none";
+            }
+          }
+          const spanY = pyLeft != null ? pyLeft : pyRight != null ? pyRight : padT;
           extraSvg.push(
-            `<rect x="${sx1.toFixed(1)}" y="${py.toFixed(1)}" width="${(sx2 - sx1).toFixed(1)}" height="${Math.max(0, baseY - py).toFixed(1)}" fill="rgba(204,153,51,0.26)"/>`,
-            `<line x1="${sx1.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx1.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
-            `<line x1="${sx2.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
-            `<line x1="${sx1.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>`,
-            `<line x1="${sx1.toFixed(1)}" y1="${py.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#cc9933" stroke-width="1.5" stroke-linecap="round"/>`
+            `<rect x="${sx1.toFixed(1)}" y="${spanY.toFixed(1)}" width="${(sx2 - sx1).toFixed(1)}" height="${Math.max(0, baseY - spanY).toFixed(1)}" fill="rgba(204,153,51,0.26)"/>`,
+            `<line x1="${sx1.toFixed(1)}" y1="${spanY.toFixed(1)}" x2="${sx1.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+            `<line x1="${sx2.toFixed(1)}" y1="${spanY.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${baseY}" stroke="#e5c158" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+            `<line x1="${sx1.toFixed(1)}" y1="${spanY.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${spanY.toFixed(1)}" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>`,
+            `<line x1="${sx1.toFixed(1)}" y1="${spanY.toFixed(1)}" x2="${sx2.toFixed(1)}" y2="${spanY.toFixed(1)}" stroke="#cc9933" stroke-width="1.5" stroke-linecap="round"/>`
           );
         } else {
           vline.style.display = "";
-          dot.style.display = "";
-          hline.setAttribute("y1", py.toFixed(1));
-          hline.setAttribute("x2", px.toFixed(1));
-          hline.setAttribute("y2", py.toFixed(1));
           vline.setAttribute("x1", px.toFixed(1));
-          vline.setAttribute("y1", py.toFixed(1));
+          vline.setAttribute("y1", vlineTop.toFixed(1));
           vline.setAttribute("x2", px.toFixed(1));
-          dot.setAttribute("cx", px.toFixed(1));
-          dot.setAttribute("cy", py.toFixed(1));
+          if (hline && dot) {
+            if (pyLeft != null) {
+              hline.style.display = "";
+              dot.style.display = "";
+              hline.setAttribute("y1", pyLeft.toFixed(1));
+              hline.setAttribute("x2", px.toFixed(1));
+              hline.setAttribute("y2", pyLeft.toFixed(1));
+              dot.setAttribute("cx", px.toFixed(1));
+              dot.setAttribute("cy", pyLeft.toFixed(1));
+            } else {
+              hline.style.display = "none";
+              dot.style.display = "none";
+            }
+          }
         }
 
-        const yBoxTop = Math.max(2, Math.min(baseY - 17, py - 8.5));
-        ybox.setAttribute("y", yBoxTop.toFixed(1));
-        ylabel.setAttribute("y", (yBoxTop + 8.5).toFixed(1));
-        ylabel.textContent = eleStr;
+        let leftReadout = "";
+        if (leftAxis && ybox && ylabel) {
+          if (pyLeft != null) {
+            ybox.style.display = "";
+            ylabel.style.display = "";
+            const yBoxTop = Math.max(2, Math.min(baseY - 17, pyLeft - 8.5));
+            ybox.setAttribute("y", yBoxTop.toFixed(1));
+            ylabel.setAttribute("y", (yBoxTop + 8.5).toFixed(1));
+            ylabel.textContent = leftAxis.spec.formatHover(primary.leftVal);
+            leftReadout = ` &middot; ${leftAxis.spec.formatReadout(primary.leftVal)}`;
+          } else {
+            ybox.style.display = "none";
+            ylabel.style.display = "none";
+          }
+        }
 
         const xBoxLeft = boxCenters[0] - xBoxW / 2;
         xbox.setAttribute("width", String(xBoxW));
@@ -1711,27 +1884,24 @@
         xlabel.setAttribute("x", boxCenters[0].toFixed(1));
         xlabel.textContent = xLabels[0];
 
-        let tempReadout = "";
-        if (showTemp && thline && tdot && tbox && tlabel) {
-          if (primary.tempC != null) {
-            const ty = yForTempC(primary.tempC);
-            const tVal = convTemp(primary.tempC);
-            const tStr = `${tVal.toFixed(1)}°${tUnit}`;
+        let rightReadout = "";
+        if (rightAxis && thline && tdot && tbox && tlabel) {
+          if (pyRight != null) {
             const tStartX = primarySpan ? xForSegVal(primary.segIdx, primary.xEnd) : px;
             thline.style.display = "";
             tdot.style.display = primarySpan ? "none" : "";
             tbox.style.display = "";
             tlabel.style.display = "";
             thline.setAttribute("x1", tStartX.toFixed(1));
-            thline.setAttribute("y1", ty.toFixed(1));
-            thline.setAttribute("y2", ty.toFixed(1));
+            thline.setAttribute("y1", pyRight.toFixed(1));
+            thline.setAttribute("y2", pyRight.toFixed(1));
             tdot.setAttribute("cx", px.toFixed(1));
-            tdot.setAttribute("cy", ty.toFixed(1));
-            const tBoxTop = Math.max(2, Math.min(baseY - 17, ty - 8.5));
+            tdot.setAttribute("cy", pyRight.toFixed(1));
+            const tBoxTop = Math.max(2, Math.min(baseY - 17, pyRight - 8.5));
             tbox.setAttribute("y", tBoxTop.toFixed(1));
             tlabel.setAttribute("y", (tBoxTop + 8.5).toFixed(1));
-            tlabel.textContent = tStr;
-            tempReadout = ` &middot; ${tVal.toFixed(1)} °${tUnit}`;
+            tlabel.textContent = rightAxis.spec.formatHover(primary.rightVal);
+            rightReadout = ` &middot; ${rightAxis.spec.formatReadout(primary.rightVal)}`;
           } else {
             thline.style.display = "none";
             tdot.style.display = "none";
@@ -1743,7 +1913,12 @@
         for (let i = 1; i < samples.length; i++) {
           const s = samples[i];
           const sx = targets[i];
-          const sy = yForEleM(s.eleM);
+          const sy =
+            leftAxis && s.leftVal != null
+              ? leftAxis.yForVal(s.leftVal)
+              : rightAxis && s.rightVal != null
+                ? rightAxis.yForVal(s.rightVal)
+                : padT;
           const sXStr = xLabels[i];
           const sCenter = boxCenters[i];
           const sBoxLeft = sCenter - xBoxW / 2;
@@ -1784,13 +1959,13 @@
           const legCol = escapeHtml(activeLegSt.colour || activeLegSt.color || "#cc9933");
           const legLbl = escapeHtml(activeLegSt.label || activeLegSt.style || "Track");
           legReadout = `<span class="elev-readout-leg"><span class="elev-readout-dot" style="background:${legCol};"></span>${legLbl}</span> &middot; `;
-          dot.setAttribute("fill", activeLegSt.colour || activeLegSt.color || "#cc9933");
+          if (dot) dot.setAttribute("fill", activeLegSt.colour || activeLegSt.color || "#cc9933");
           applyHighlightFn(activeLegSt.style || null);
           if (legCallbacks && typeof legCallbacks.onHighlight === "function") {
             legCallbacks.onHighlight(activeLegSt.style || null);
           }
         }
-        titleEl.innerHTML = `<span class="elevation-readout">${legReadout}${headerXStr} &middot; ${eleStr}${tempReadout}</span>`;
+        titleEl.innerHTML = `<span class="elevation-readout">${legReadout}${headerXStr}${leftReadout}${rightReadout}</span>`;
         const mp = mapPointSample || primary;
         updateMapMarker(mp.lat, mp.lon);
       }
@@ -1964,18 +2139,18 @@
 
               if (curMin === null) {
                 if (distPx <= ENTER_PX) {
-                  curMin = { distPx, segIdx: si, idx: prevIdx, a: sPts[prevIdx], b: p, t };
+                  curMin = { distPx, segIdx: si, idx: prevIdx, idxB: i, t };
                   peakSinceMin = distPx;
                 }
               } else {
                 if (distPx > peakSinceMin) peakSinceMin = distPx;
                 const rise = peakSinceMin - curMin.distPx;
                 if (distPx < curMin.distPx && rise < PROMINENCE_PX) {
-                  curMin = { distPx, segIdx: si, idx: prevIdx, a: sPts[prevIdx], b: p, t };
+                  curMin = { distPx, segIdx: si, idx: prevIdx, idxB: i, t };
                   peakSinceMin = distPx;
                 } else if (rise >= PROMINENCE_PX && distPx <= ENTER_PX && distPx < peakSinceMin) {
                   passes.push(curMin);
-                  curMin = { distPx, segIdx: si, idx: prevIdx, a: sPts[prevIdx], b: p, t };
+                  curMin = { distPx, segIdx: si, idx: prevIdx, idxB: i, t };
                   peakSinceMin = distPx;
                 } else if (distPx > ENTER_PX + PROMINENCE_PX) {
                   passes.push(curMin);
@@ -1998,7 +2173,7 @@
         // Convert to samples and expand stationary dwells in time mode into stable shaded spans
         const rawSamples = passes.map((ps) => {
           const sPts = segLayouts[ps.segIdx].pts;
-          const sample = interpolateBetween(ps.segIdx, ps.a, ps.b, ps.t);
+          const sample = interpolateBetween(ps.segIdx, ps.idx, ps.idxB, ps.t);
           if (isTimeMode && sample.lat != null && sample.lon != null) {
             const DWELL_M = 35;
             const anchor = L.latLng(sample.lat, sample.lon);
@@ -2009,7 +2184,7 @@
               if (anchor.distanceTo(L.latLng(q[2], q[3])) <= DWELL_M) lo--;
               else break;
             }
-            let hi = Math.min(sPts.length - 1, ps.idx + 1);
+            let hi = Math.min(sPts.length - 1, ps.idxB);
             while (hi < sPts.length - 1) {
               const q = sPts[hi + 1];
               if (q.length < 4 || q[2] == null || q[3] == null) break;
@@ -2058,98 +2233,10 @@
       };
       onMapLeave = hideHover;
 
-      const zoomBrush = container.querySelector(".elev-zoom-brush");
-      let dragStartSvgX = null;
-      let dragActive = false;
-
-      function clientXToPlotSvgX(clientX) {
-        const rect = svg.getBoundingClientRect();
-        if (!rect.width) return padL;
-        const raw = ((clientX - rect.left) / rect.width) * W;
-        return Math.max(padL, Math.min(padL + plotW, raw));
-      }
-
-      function clearDragBrush() {
-        dragStartSvgX = null;
-        dragActive = false;
-        if (zoomBrush) zoomBrush.style.display = "none";
-      }
-
-      hit.addEventListener("pointerdown", (e) => {
-        if (e.button != null && e.button !== 0) return;
-        dragStartSvgX = clientXToPlotSvgX(e.clientX);
-        dragActive = false;
-        if (typeof hit.setPointerCapture === "function") {
-          try { hit.setPointerCapture(e.pointerId); } catch (_) {}
-        }
-        showAtClientX(e.clientX);
-      });
-
-      hit.addEventListener("pointermove", (e) => {
-        if (dragStartSvgX != null) {
-          const curX = clientXToPlotSvgX(e.clientX);
-          if (!dragActive && Math.abs(curX - dragStartSvgX) >= 6) {
-            dragActive = true;
-            hideHover();
-          }
-          if (dragActive && zoomBrush) {
-            const x1 = Math.min(dragStartSvgX, curX);
-            const x2 = Math.max(dragStartSvgX, curX);
-            zoomBrush.setAttribute("x", x1.toFixed(1));
-            zoomBrush.setAttribute("width", Math.max(1, x2 - x1).toFixed(1));
-            zoomBrush.style.display = "";
-          }
-          return;
-        }
-        showAtClientX(e.clientX);
-      });
-
-      hit.addEventListener("pointerup", (e) => {
-        if (dragStartSvgX != null && dragActive) {
-          const endX = clientXToPlotSvgX(e.clientX);
-          const x1 = Math.min(dragStartSvgX, endX);
-          const x2 = Math.max(dragStartSvgX, endX);
-          clearDragBrush();
-          if (x2 - x1 >= 8) {
-            const f1 = Math.max(0, Math.min(1, (x1 - padL) / plotW));
-            const f2 = Math.max(0, Math.min(1, (x2 - padL) / plotW));
-            const curStart = zoomWindow ? zoomWindow.startFrac : 0;
-            const curEnd = zoomWindow ? zoomWindow.endFrac : 1;
-            const curSpan = curEnd - curStart;
-            let ns = curStart + f1 * curSpan;
-            let ne = curStart + f2 * curSpan;
-            if (ne - ns < MIN_ZOOM_SPAN) {
-              const mid = (ns + ne) / 2;
-              ns = Math.max(0, mid - MIN_ZOOM_SPAN / 2);
-              ne = Math.min(1, ns + MIN_ZOOM_SPAN);
-            }
-            zoomWindow = { startFrac: ns, endFrac: ne };
-            draw();
-          }
-          return;
-        }
-        clearDragBrush();
-      });
-
-      hit.addEventListener("pointerleave", () => {
-        if (!dragActive) hideHover();
-      });
-      hit.addEventListener("pointercancel", () => {
-        clearDragBrush();
-        hideHover();
-      });
-      hit.addEventListener("dblclick", () => {
-        if (zoomWindow) {
-          zoomWindow = null;
-          draw();
-        }
-      });
-      hit.addEventListener("wheel", (e) => {
-        if (!isFullscreen) return;
-        e.preventDefault();
-        const fx = Math.max(0, Math.min(1, (clientXToPlotSvgX(e.clientX) - padL) / plotW));
-        zoomByFactor(e.deltaY > 0 ? 1.4 : 0.7, fx);
-      }, { passive: false });
+      hit.addEventListener("pointerdown", (e) => showAtClientX(e.clientX));
+      hit.addEventListener("pointermove", (e) => showAtClientX(e.clientX));
+      hit.addEventListener("pointerleave", hideHover);
+      hit.addEventListener("pointercancel", hideHover);
     }
 
     draw();
@@ -2168,7 +2255,6 @@
             ? "default"
             : String(styleKey);
         legFilter = legFilter === target && target !== "all" ? "all" : target;
-        zoomWindow = null;
         if (legCallbacks && typeof legCallbacks.onFilterChange === "function") {
           legCallbacks.onFilterChange(legFilter);
         }

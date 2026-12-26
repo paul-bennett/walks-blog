@@ -116,11 +116,14 @@ def test_walk_post_map_expand_and_elevation(browser, staging_server_url):
         assert float(ferry_tildes.evaluate("el => el.style.opacity || getComputedStyle(el).opacity")) < 0.5
         assert page.locator('.map-ferry-dotted path[stroke="#7b2cbf"]').count() >= 1
 
-        # Elevation profile SVG rendered + height-unit dropdown works
-        elev_svg = page.locator('svg[aria-label="Walk elevation profile"]').first
+        # Telemetry profile SVG rendered + dual-axis dropdowns work (elevation, speed, pace)
+        elev_svg = page.locator('svg[aria-label="Walk telemetry profile"]').first
         elev_svg.wait_for(state="visible", timeout=8000)
-        yunit = page.locator('select[data-select="yunit"]').first
-        yunit.select_option("ft")
+        yleft = page.locator('select[data-select="yaxis-left"]').first
+        yleft.select_option("ele_ft")
+        yright = page.locator('select[data-select="yaxis-right"]').first
+        yright.select_option("spd_mph")
+        yright.select_option("pace_mi")
         # Issue #176: near-miss hill marker (Meall Near) renders distinctly alongside visited hill
         assert page.locator(".map-hill-marker-near-miss").count() == 1
         assert page_errors == []
