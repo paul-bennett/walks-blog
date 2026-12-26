@@ -123,18 +123,52 @@
         });
       }
 
+      const metricAliases = { distance: "distance_mi", distance_mi: "distance_mi", ascent: "ascent_m", ascent_m: "ascent_m", walks: "walks" };
+
+      function readMetricFromHash() {
+        const raw = String(window.location.hash || "").replace(/^#/, "").trim();
+        if (!raw || raw.indexOf("=") === -1) return null;
+        try {
+          const p = new URLSearchParams(raw);
+          const m = (p.get("metric") || "").trim().toLowerCase();
+          return metricAliases[m] || null;
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      function setMetric(next, syncHash) {
+        if (!meta[next]) return;
+        metric = next;
+        box.querySelectorAll(".stats-chart-tabs button").forEach((b) => {
+          const on = b.dataset.metric === metric;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        render();
+        if (syncHash) {
+          const base = window.location.pathname + window.location.search;
+          const target = metric === "distance_mi" ? base : base + "#metric=" + encodeURIComponent(metric);
+          if (window.location.pathname + window.location.search + window.location.hash !== target) {
+            try { window.history.replaceState(null, "", target); } catch (_e) {}
+          }
+        }
+      }
+
       box.querySelectorAll(".stats-chart-tabs button").forEach((btn) => {
         btn.addEventListener("click", () => {
-          metric = btn.dataset.metric;
-          box.querySelectorAll(".stats-chart-tabs button").forEach((b) => {
-            const on = b === btn;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-pressed", on ? "true" : "false");
-          });
-          render();
+          setMetric(btn.dataset.metric, true);
         });
       });
-      render();
+
+      window.addEventListener("hashchange", () => {
+        const hm = readMetricFromHash();
+        if (hm) setMetric(hm, false);
+        else if (!window.location.hash) setMetric("distance_mi", false);
+      });
+
+      const initMetric = readMetricFromHash();
+      setMetric(initMetric || "distance_mi", false);
     })();
     </script>
     {{ end }}

@@ -86,10 +86,20 @@
           const tbody = table.querySelector("tbody");
           const cumTh = document.getElementById("stages-cum-col");
           const numTh = document.getElementById("stages-num-col");
-          toggle.addEventListener("click", function (ev) {
-            const btn = ev.target.closest("button[data-order]");
-            if (!btn) return;
-            const byDate = btn.dataset.order === "date";
+          function readOrderFromHash() {
+            const raw = String(window.location.hash || "").replace(/^#/, "").trim();
+            if (!raw || raw.indexOf("=") === -1) return null;
+            try {
+              const p = new URLSearchParams(raw);
+              const o = (p.get("order") || "").trim().toLowerCase();
+              return (o === "date" || o === "route") ? o : null;
+            } catch (_e) {
+              return null;
+            }
+          }
+
+          function applyOrder(order, syncHash) {
+            const byDate = order === "date";
             table.dataset.order = byDate ? "date" : "route";
             const stageRows = Array.from(tbody.querySelectorAll("tr:not([data-ferry-row])"));
             const ferryRows = Array.from(tbody.querySelectorAll("tr[data-ferry-row]"));
@@ -123,11 +133,33 @@
             if (cumTh) cumTh.textContent = byDate ? "Walked to date" : "Along route";
             if (numTh) numTh.title = byDate ? "Geographic stage number" : "Stage number along route";
             toggle.querySelectorAll("button[data-order]").forEach(function (b) {
-              const on = b === btn;
+              const on = b.dataset.order === (byDate ? "date" : "route");
               b.classList.toggle("is-active", on);
               b.setAttribute("aria-pressed", on ? "true" : "false");
             });
+            if (syncHash) {
+              const base = window.location.pathname + window.location.search;
+              const target = byDate ? base + "#order=date" : base;
+              if (window.location.pathname + window.location.search + window.location.hash !== target) {
+                try { window.history.replaceState(null, "", target); } catch (_e) {}
+              }
+            }
+          }
+
+          toggle.addEventListener("click", function (ev) {
+            const btn = ev.target.closest("button[data-order]");
+            if (!btn) return;
+            applyOrder(btn.dataset.order, true);
           });
+
+          window.addEventListener("hashchange", function () {
+            const ho = readOrderFromHash();
+            if (ho) applyOrder(ho, false);
+            else if (!window.location.hash) applyOrder("route", false);
+          });
+
+          const initOrder = readOrderFromHash();
+          if (initOrder) applyOrder(initOrder, false);
         })();
         </script>
         {{ end }}
