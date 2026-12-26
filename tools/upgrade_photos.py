@@ -422,10 +422,16 @@ def _normalise_vec(values: Sequence[float]) -> list[float]:
     return [v * inv for v in centered]
 
 
+def _image_pixels(img: Image.Image) -> list[Any]:
+    """Return flattened pixel values, using get_flattened_data() on Pillow 12+ to avoid DeprecationWarning."""
+    fn = getattr(img, "get_flattened_data", None)
+    return list(fn()) if fn is not None else list(img.getdata())
+
+
 def compute_dhash(img: Image.Image) -> int:
     """64-bit difference hash (horizontal gradient on 9x8 grayscale)."""
     small = img.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
-    px = list(small.getdata())
+    px = _image_pixels(small)
     bits = 0
     for row in range(8):
         off = row * 9
@@ -444,7 +450,7 @@ def compute_phash(img: Image.Image) -> int:
         dct_low = (cos_m @ arr) @ cos_m.T  # (8, 8)
         vals = dct_low.flatten().tolist()
     else:
-        px = list(small.getdata())
+        px = _image_pixels(small)
         rows = [px[r * _DCT_SIZE : (r + 1) * _DCT_SIZE] for r in range(_DCT_SIZE)]
         # Horizontal pass: 32 rows x 8 cols
         tmp = [
@@ -479,8 +485,8 @@ def _extract_img_features(img: Image.Image) -> tuple[int, int, list[float], list
     phash = compute_phash(img)
     gray64_im = img.convert("L").resize((64, 64), Image.Resampling.LANCZOS)
     rgb32_im = img.convert("RGB").resize((32, 32), Image.Resampling.LANCZOS)
-    gray64 = _normalise_vec(list(gray64_im.getdata()))
-    rgb_flat = [c for px in rgb32_im.getdata() for c in px]
+    gray64 = _normalise_vec(_image_pixels(gray64_im))
+    rgb_flat = [c for px in _image_pixels(rgb32_im) for c in px]
     rgb32 = _normalise_vec(rgb_flat)
     return dhash, phash, gray64, rgb32
 
