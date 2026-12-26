@@ -3300,6 +3300,19 @@
       addFullscreenControl(map, el);
       const root = el.dataset.root || "";
 
+      const loadingEl = document.createElement("div");
+      loadingEl.className = "map-loading-indicator";
+      loadingEl.setAttribute("role", "status");
+      loadingEl.setAttribute("aria-live", "polite");
+      const spinEl = document.createElement("span");
+      spinEl.className = "map-loading-spinner";
+      spinEl.setAttribute("aria-hidden", "true");
+      const textEl = document.createElement("span");
+      textEl.textContent = "Loading routes\u2026";
+      loadingEl.appendChild(spinEl);
+      loadingEl.appendChild(textEl);
+      el.appendChild(loadingEl);
+
       fetch(el.dataset.geojson)
         .then((r) => (r.ok ? r.json() : null))
         .then((gj) => {
@@ -4302,7 +4315,10 @@
             );
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          loadingEl.remove();
+        });
     });
 
     const photoMapCameraSvg =
