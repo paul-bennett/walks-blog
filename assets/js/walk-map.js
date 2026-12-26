@@ -543,6 +543,8 @@
           `<optgroup label="Speed">` +
             opt("spd_mph", "mph", false) +
             opt("spd_kmh", "km/h", false) +
+          `</optgroup>` +
+          `<optgroup label="Pace">` +
             opt("pace_mi", "min/mi", false) +
             opt("pace_km", "min/km", false) +
           `</optgroup>`;
