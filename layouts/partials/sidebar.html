@@ -3,7 +3,6 @@
   {{ $allPosts := where site.RegularPages "Section" "posts" }}
   {{ $drafts := where $allPosts ".Draft" true }}
   {{ $future := where $allPosts ".Date" "gt" now }}
-  {{ $unpub := $m.unpublished_posts | default slice }}
   {{ $lintPosts := $m.lint_posts | default slice }}
   {{ $lintSummary := $m.lint_summary | default dict }}
   {{ $lintErrors := $lintSummary.errors | default 0 }}
@@ -48,10 +47,6 @@
         <li>
           <a href="{{ "/maintenance/future/" | relURL }}">Scheduled (future)</a>
           <span class="tree-count">({{ partial "num.html" (len $future) }})</span>
-        </li>
-        <li>
-          <a href="{{ "/maintenance/unpublished/" | relURL }}">Unpublished walks</a>
-          <span class="tree-count">({{ partial "num.html" (len $unpub) }})</span>
         </li>
       </ul>
     </div>

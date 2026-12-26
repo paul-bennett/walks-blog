@@ -65,7 +65,7 @@ def run_staging_maintenance(
     unknown_category_posts: List,
 ) -> Optional[Dict]:
     """Run staging maintenance audit and Site Lint checks; write or remove maintenance.json."""
-    # 6. Staging maintenance audit (software updates, data updates, unpublished walks)
+    # 6. Staging maintenance audit (software updates, data updates)
     lint_summary: Optional[Dict] = None
     if args.staging:
         def _http_get_text(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[str]:
@@ -201,17 +201,6 @@ def run_staging_maintenance(
         ]
         data_updates = sum(1 for d in data_items if d["update_available"])
 
-        unpublished_posts = [
-            {
-                "title": p["title"],
-                "date": p["date_ymd"],
-                "rel_path": p["rel_path"],
-                "categories": p["categories"],
-                "distance_mi": p["distance_mi"],
-            }
-            for p in reversed(posts)
-            if p["unpublished"]
-        ]
         missing_subtitle_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         missing_track_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
         missing_walk_data_posts.sort(key=lambda x: (x["date"], x["url"]), reverse=True)
@@ -250,7 +239,7 @@ def run_staging_maintenance(
             "/posts/", "/walks/", "/hills/", "/places/", "/map/", "/stats/",
             "/search/", "/archives/", "/categories/", "/tags/",
             "/maintenance/software/", "/maintenance/data/", "/maintenance/drafts/",
-            "/maintenance/future/", "/maintenance/unpublished/", "/maintenance/uncategorised/",
+            "/maintenance/future/", "/maintenance/uncategorised/",
             "/maintenance/missing-subtitles/", "/maintenance/missing-tracks/",
             "/maintenance/missing-walk-data/", "/maintenance/distance-discrepancies/",
             "/maintenance/near-misses/", "/maintenance/photo-map/", "/maintenance/broken-links/",
@@ -636,15 +625,6 @@ def run_staging_maintenance(
                 item["rel_path"],
                 frontmatter_keys=["hills", "title"],
                 hint=f"Near miss: {item['hill_name']} (DoBIH #{item['hill_id']}, {item['dist_m']} m)",
-            )
-            if src:
-                item["source"] = src
-
-        for item in unpublished_posts:
-            src = _build_source_context(
-                item["rel_path"],
-                frontmatter_keys=["unpublished", "build", "title"],
-                hint="Unpublished walk entry",
             )
             if src:
                 item["source"] = src
@@ -1540,7 +1520,6 @@ def run_staging_maintenance(
                     "software": software_items,
                     "data_updates": data_updates,
                     "data": data_items,
-                    "unpublished_posts": unpublished_posts,
                     "missing_subtitle_posts": missing_subtitle_posts,
                     "missing_track_posts": missing_track_posts,
                     "missing_walk_data_posts": missing_walk_data_posts,
