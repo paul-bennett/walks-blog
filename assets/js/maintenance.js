@@ -238,15 +238,91 @@
     const selectedRules = new Set();
     let query = "";
 
-    // Support deep-link query params like /maintenance/lint/?rule=broken-links or ?sev=error
-    const params = new URLSearchParams(window.location.search);
-    const initRule = params.get("rule");
-    if (initRule) {
-      initRule.split(",").forEach(function (r) { if (r.trim()) selectedRules.add(r.trim()); });
+    const validSevs = new Set(
+      sevEl
+        ? Array.from(sevEl.querySelectorAll(".map-filter-pill[data-sev]"))
+            .map(function (b) { return b.dataset.sev; })
+            .filter(function (s) { return s && s !== "all"; })
+        : []
+    );
+    const validRules = new Set(
+      ruleEl
+        ? Array.from(ruleEl.querySelectorAll(".map-filter-pill[data-rule]"))
+            .map(function (b) { return b.dataset.rule; })
+            .filter(function (r) { return r && r !== "all"; })
+        : []
+    );
+
+    function parseLintHash() {
+      const raw = String(window.location.hash || "").replace(/^#/, "").trim();
+      if (!raw || raw.indexOf("=") === -1) return null;
+      try {
+        return new URLSearchParams(raw);
+      } catch (_e) {
+        return null;
+      }
     }
-    const initSev = params.get("sev");
-    if (initSev) {
-      initSev.split(",").forEach(function (s) { if (s.trim()) selectedSevs.add(s.trim()); });
+
+    function writeLintHash() {
+      const pairs = [];
+      if (selectedSevs.size > 0) {
+        pairs.push(["sev", Array.from(selectedSevs).sort().join(",")]);
+      }
+      if (selectedRules.size > 0) {
+        pairs.push(["rule", Array.from(selectedRules).sort().join(",")]);
+      }
+      const qTrim = query.trim();
+      if (qTrim) {
+        pairs.push(["q", qTrim]);
+      }
+      const parts = pairs.map(function (kv) {
+        return encodeURIComponent(kv[0]) + "=" + encodeURIComponent(kv[1]).replace(/%2C/gi, ",");
+      });
+      const base = window.location.pathname + window.location.search;
+      const target = parts.length ? base + "#" + parts.join("&") : base;
+      if (window.location.pathname + window.location.search + window.location.hash !== target) {
+        try {
+          window.history.replaceState(null, "", target);
+        } catch (_e) {}
+      }
+    }
+
+    function applyParamsToState(params) {
+      selectedSevs.clear();
+      selectedRules.clear();
+      query = "";
+      const rawSev = params.get("sev") || params.get("severity") || "";
+      if (rawSev) {
+        rawSev.split(",").forEach(function (s) {
+          const v = s.trim().toLowerCase();
+          if (v && (!validSevs.size || validSevs.has(v))) selectedSevs.add(v);
+        });
+      }
+      const rawRule = params.get("rule") || params.get("rules") || "";
+      if (rawRule) {
+        rawRule.split(",").forEach(function (r) {
+          const v = r.trim();
+          if (v && (!validRules.size || validRules.has(v))) selectedRules.add(v);
+        });
+      }
+      const rawQ = params.get("q");
+      if (rawQ != null) {
+        query = String(rawQ);
+      }
+      if (searchEl && searchEl.value !== query) {
+        searchEl.value = query;
+      }
+    }
+
+    // Support URL fragment (#sev=error&rule=broken-links&q=...) and legacy query params (?rule=...&sev=...)
+    const initHashParams = parseLintHash();
+    if (initHashParams) {
+      applyParamsToState(initHashParams);
+    } else if (window.location.search) {
+      const qParams = new URLSearchParams(window.location.search);
+      if (qParams.has("rule") || qParams.has("rules") || qParams.has("sev") || qParams.has("severity") || qParams.has("q")) {
+        applyParamsToState(qParams);
+      }
     }
 
     function getVisibleRowIndices() {
@@ -259,7 +335,7 @@
       return out;
     }
 
-    function applyFilters() {
+    function applyFilters(syncHash) {
       const allSevs = selectedSevs.size === 0;
       const allRules = selectedRules.size === 0;
       const q = query.trim().toLowerCase();
@@ -296,6 +372,9 @@
           btn.setAttribute("aria-pressed", on ? "true" : "false");
         });
       }
+      if (syncHash) {
+        writeLintHash();
+      }
     }
 
     if (sevEl) {
@@ -306,7 +385,7 @@
         if (s === "all") selectedSevs.clear();
         else if (selectedSevs.has(s)) selectedSevs.delete(s);
         else selectedSevs.add(s);
-        applyFilters();
+        applyFilters(true);
       });
     }
     if (ruleEl) {
@@ -317,15 +396,29 @@
         if (r === "all") selectedRules.clear();
         else if (selectedRules.has(r)) selectedRules.delete(r);
         else selectedRules.add(r);
-        applyFilters();
+        applyFilters(true);
       });
     }
     if (searchEl) {
       searchEl.addEventListener("input", function () {
         query = searchEl.value || "";
-        applyFilters();
+        applyFilters(true);
       });
     }
+
+    window.addEventListener("hashchange", function () {
+      const hp = parseLintHash();
+      if (hp) {
+        applyParamsToState(hp);
+        applyFilters(false);
+      } else if (!window.location.hash) {
+        selectedSevs.clear();
+        selectedRules.clear();
+        query = "";
+        if (searchEl) searchEl.value = "";
+        applyFilters(false);
+      }
+    });
 
     // Compiler-style modal inspector
     let modalBackdrop = null;
@@ -465,7 +558,7 @@
           selectedRules.clear();
           selectedRules.add(r);
         }
-        applyFilters();
+        applyFilters(true);
       }
     });
 
@@ -484,10 +577,10 @@
       }
     });
 
-    applyFilters();
+    applyFilters(false);
     window.WalksMaintenance.openLintInspector = openLintInspector;
 
-    const initPost = params.get("post");
+    const initPost = (initHashParams && initHashParams.get("post")) || new URLSearchParams(window.location.search).get("post");
     if (initPost) {
       const targetIdx = lintPosts.findIndex(function (p) {
         return p.file === initPost || p.url === initPost;

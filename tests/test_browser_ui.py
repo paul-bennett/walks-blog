@@ -727,6 +727,54 @@ def test_map_loading_indicator_shown_during_fetch(browser, staging_server_url):
         ctx.close()
 
 
+def test_url_fragment_filters_on_lint_and_stats(browser, staging_server_url):
+    """Issue #214: /maintenance/lint/ and /stats/ support URL fragment pre-filtering, live hash sync, and hashchange."""
+    ctx, page, page_errors, _ = _new_page(browser)
+    try:
+        # 1. /maintenance/lint/ pre-filtered by #sev=warning
+        page.goto(f"{staging_server_url}/maintenance/lint/#sev=warning", wait_until="load")
+        warn_pill = page.locator('#lint-sev-filters .map-filter-pill[data-sev="warning"]')
+        warn_pill.wait_for(state="visible", timeout=8000)
+        assert "is-active" in (warn_pill.get_attribute("class") or "")
+
+        # Clicking a rule pill appends &rule=... to the hash; typing in search appends &q=...
+        first_rule = page.locator('#lint-rule-filters .map-filter-pill:not([data-rule="all"])').first
+        rule_name = first_rule.get_attribute("data-rule")
+        first_rule.click()
+        assert page.evaluate("window.location.hash") == f"#sev=warning&rule={rule_name}"
+
+        page.locator("#lint-search").fill("cove")
+        assert page.evaluate("window.location.hash") == f"#sev=warning&rule={rule_name}&q=cove"
+
+        # Clearing filters resets hash to ""
+        page.locator('#lint-sev-filters .map-filter-pill[data-sev="all"]').click()
+        page.locator('#lint-rule-filters .map-filter-pill[data-rule="all"]').click()
+        page.locator("#lint-search").fill("")
+        assert page.evaluate("window.location.hash") == ""
+
+        # hashchange applies #rule=... dynamically
+        page.evaluate(f"window.location.hash = '#rule={rule_name}'")
+        page.wait_for_timeout(120)
+        assert "is-active" in (first_rule.get_attribute("class") or "")
+
+        # 2. /stats/ pre-selected via #metric=ascent_m
+        page.goto(f"{staging_server_url}/stats/#metric=ascent_m", wait_until="load")
+        ascent_btn = page.locator('.stats-chart-tabs button[data-metric="ascent_m"]')
+        ascent_btn.wait_for(state="visible", timeout=8000)
+        assert "is-active" in (ascent_btn.get_attribute("class") or "")
+        assert "Ascent by year" in page.locator("#stats-chart-readout").inner_text()
+
+        # Clicking Walks updates hash; clicking Distance (default) clears hash
+        page.locator('.stats-chart-tabs button[data-metric="walks"]').click()
+        assert page.evaluate("window.location.hash") == "#metric=walks"
+        page.locator('.stats-chart-tabs button[data-metric="distance_mi"]').click()
+        assert page.evaluate("window.location.hash") == ""
+        assert page_errors == []
+    finally:
+        ctx.close()
+
+
+
 
 
 
