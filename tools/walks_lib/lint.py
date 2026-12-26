@@ -238,7 +238,7 @@ def run_staging_maintenance(
             "/", "/index.xml", "/sitemap.xml", "/robots.txt", "/sidebar.html",
             "/posts/", "/walks/", "/hills/", "/places/", "/map/", "/stats/",
             "/search/", "/archives/", "/categories/", "/tags/",
-            "/maintenance/software/", "/maintenance/data/", "/maintenance/drafts/",
+            "/maintenance/software/", "/maintenance/data/", "/maintenance/exports/", "/maintenance/drafts/",
             "/maintenance/future/", "/maintenance/uncategorised/",
             "/maintenance/missing-subtitles/", "/maintenance/missing-tracks/",
             "/maintenance/missing-walk-data/", "/maintenance/distance-discrepancies/",

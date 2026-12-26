@@ -358,7 +358,7 @@ def build_hills_data(
     hill_lists_cfg: Dict,
     extra_ascents_cfg: Dict,
     root: Path,
-    exports_dir: Path,
+    exports_dir: Optional[Path],
 ) -> Tuple[Dict[int, List[Dict]], Dict[str, List[Dict]], Dict[str, List[Dict]], List[Dict], Dict[str, Dict]]:
     """Aggregate DoBIH ascents, chronological bag numbers, list totals, and hill-bagging CSV."""
     # 4. DoBIH hill-bagging summaries & export CSV
@@ -520,11 +520,13 @@ def build_hills_data(
         h = dobih_hills.get(hid, {"id": hid, "name": f"DoBIH #{hid}", "slug": f"hill-{hid}", "metres": 0, "feet": 0, "classes": [], "lat": None, "lon": None, "grid_ref": "", "area": ""})
         bagged_hills_detail[h["slug"]] = {**h, "ascents": ascs, "bag_numbers": hill_bag_numbers.get(hid, [])}
 
-    # Write hill-bagging.co.uk import CSV
-    with (exports_dir / "hill-bagging.csv").open("w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f)
-        for hid, ascs in sorted(ascents_by_hill.items()):
-            for a in ascs:
-                w.writerow([hid, a["date"], a["title"]])
+    # Write hill-bagging.co.uk import CSV (staging-only)
+    if exports_dir is not None:
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        with (exports_dir / "hill-bagging.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            for hid, ascs in sorted(ascents_by_hill.items()):
+                for a in ascs:
+                    w.writerow([hid, a["date"], a["title"]])
 
     return ascents_by_hill, post_hills_out, post_counts_out, lists_out, bagged_hills_detail

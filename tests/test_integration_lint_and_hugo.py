@@ -239,11 +239,13 @@ def test_route_caching_and_rebuild_flag(tmp_path: Path):
     assert r3.returncode == 0, r3.stderr
     assert "0 cached, 2 rebuilt" in r3.stdout
 
-    # Running staging then live must clean up stale maintenance.json on live
+    # Running staging then live must clean up stale maintenance.json and staging-only exports on live
     assert run_prebuild(site, "--staging").returncode == 0
     assert (site / "data" / "generated" / "maintenance.json").is_file()
+    assert (site / "static" / "maintenance" / "exports" / "hill-bagging.csv").is_file()
     assert run_prebuild(site).returncode == 0
     assert not (site / "data" / "generated" / "maintenance.json").exists()
+    assert not (site / "static" / "maintenance" / "exports" / "hill-bagging.csv").exists()
 
 
 def test_live_vs_staging_isolation_and_privacy(built_sites):
@@ -251,10 +253,16 @@ def test_live_vs_staging_isolation_and_privacy(built_sites):
     staging_out: Path = built_sites["staging_out"]
     live_site: Path = built_sites["live_site"]
 
-    # Live build must NEVER emit maintenance pages, all_photos.json, or draft posts
+    # Live build must NEVER emit maintenance pages, export files, all_photos.json, or draft posts
     assert not (live_out / "maintenance").exists()
+    assert not (live_out / "exports").exists()
     assert not (live_out / "generated" / "all_photos.json").exists()
     assert not (live_out / "2026" / "07" / "01" / "draft-walk").exists()
+
+    # /hills/ page should not show DoBIH intro text or hill-bagging.csv download link
+    hills_html = (live_out / "hills" / "index.html").read_text(encoding="utf-8")
+    assert "hill-bagging.csv" not in hills_html
+    assert "hills-database.co.uk" not in hills_html
 
     # Live build must emit core pages + fingerprinted CSS/JS
     assert (live_out / "index.html").is_file()
@@ -272,8 +280,11 @@ def test_live_vs_staging_isolation_and_privacy(built_sites):
     assert exif_gps.extract_jpeg_gps(src_home) is not None, "Source photo in content/posts/ was mutated!"
     assert exif_gps.extract_jpeg_gps(pub_safe) is not None, "Safe photo outside exclusion zone lost GPS!"
 
-    # Staging build MUST emit maintenance/lint, maintenance/photo-map, draft posts, and post lint badges
+    # Staging build MUST emit maintenance/lint, maintenance/exports, maintenance/photo-map, draft posts, and post lint badges
     assert (staging_out / "maintenance" / "lint" / "index.html").is_file()
+    assert (staging_out / "maintenance" / "exports" / "index.html").is_file()
+    assert (staging_out / "maintenance" / "exports" / "hill-bagging.csv").is_file()
+    assert "hill-bagging.csv" in (staging_out / "maintenance" / "exports" / "index.html").read_text(encoding="utf-8")
     assert (staging_out / "maintenance" / "photo-map" / "index.html").is_file()
     assert (staging_out / "2026" / "07" / "01" / "draft-walk" / "index.html").is_file()
     assert "post-lint-badge" in (staging_out / "index.html").read_text(encoding="utf-8")
@@ -1007,7 +1018,7 @@ Three days out camping.
     assert detail["cruach-ardrain-test-2003"]["ascents"][0]["date"] == "2023-06-04"
     assert detail["manual-override-hill-2004"]["ascents"][0]["date"] == "2023-06-03"
 
-    csv_lines = (site / "static" / "exports" / "hill-bagging.csv").read_text(encoding="utf-8").splitlines()
+    csv_lines = (site / "static" / "maintenance" / "exports" / "hill-bagging.csv").read_text(encoding="utf-8").splitlines()
     assert "2001,2023-06-02,Wild Camp Test" in csv_lines
     assert "2002,2023-06-03,Wild Camp Test" in csv_lines
     assert "2003,2023-06-04,Wild Camp Test" in csv_lines

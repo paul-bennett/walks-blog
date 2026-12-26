@@ -1,0 +1,27 @@
+{{ define "main" }}
+  {{ $h := hugo.Data.generated.hills }}
+  <div class="panel">
+    <h1 class="post-title">{{ .Title }}</h1>
+    <p style="color:var(--text-muted);font-size:0.9rem;">
+      Staging-only data exports (not served on the live site).
+    </p>
+    <table class="data-table">
+      <thead>
+        <tr><th>Export</th><th>Details</th><th>Download</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>DoBIH / hill-bagging.co.uk ascents</strong></td>
+          <td>
+            CSV of all recorded hill ascents matched against the
+            <a href="https://www.hills-database.co.uk/" rel="noopener">Database of British and Irish Hills</a>{{ with $h.dobih_version }} v{{ . }}{{ end }}
+            (CC&nbsp;BY&nbsp;4.0){{ with $h.total_bagged_unique }} &mdash; {{ partial "num.html" . }} unique hills{{ end }}.
+          </td>
+          <td>
+            <a href="{{ "/maintenance/exports/hill-bagging.csv" | relURL }}" download="hill-bagging.csv">hill-bagging.csv</a>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+{{ end }}

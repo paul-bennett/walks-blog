@@ -10,7 +10,7 @@ Runs before `hugo` (locally and in GitHub Actions) to generate:
   - static/generated/routes/*.json   (simplified GeoJSON + elevation + photo EXIF per post)
   - static/generated/walks/*.geojson (combined GeoJSON per walk)
   - static/generated/all_routes.geojson
-  - static/exports/hill-bagging.csv  (hill-bagging.co.uk import CSV)
+  - static/maintenance/exports/hill-bagging.csv (staging-only hill-bagging.co.uk import CSV)
 """
 
 import argparse
@@ -270,9 +270,32 @@ def main():
     posts_dir = root / "content" / "posts"
     gen_data = root / "data" / "generated"
     gen_static = root / "static" / "generated"
-    exports_dir = root / "static" / "exports"
-    for d in (gen_data, gen_static / "routes", gen_static / "walks", gen_static / "categories", exports_dir):
+    exports_dir = root / "static" / "maintenance" / "exports"
+    for d in (gen_data, gen_static / "routes", gen_static / "walks", gen_static / "categories"):
         d.mkdir(parents=True, exist_ok=True)
+    if args.staging:
+        exports_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        if exports_dir.exists():
+            for child in list(exports_dir.iterdir()):
+                if child.is_file() or child.is_symlink():
+                    child.unlink()
+            try:
+                exports_dir.rmdir()
+            except OSError:
+                pass
+            try:
+                exports_dir.parent.rmdir()
+            except OSError:
+                pass
+    legacy_exports_dir = root / "static" / "exports"
+    legacy_hb_csv = legacy_exports_dir / "hill-bagging.csv"
+    if legacy_hb_csv.exists():
+        legacy_hb_csv.unlink()
+        try:
+            legacy_exports_dir.rmdir()
+        except OSError:
+            pass
 
     # Load gazetteer cache
     gaz_path = root / "data" / "gazetteer.yaml"
@@ -2194,7 +2217,7 @@ def main():
         hill_lists_cfg=hill_lists_cfg,
         extra_ascents_cfg=extra_ascents_cfg,
         root=root,
-        exports_dir=exports_dir,
+        exports_dir=exports_dir if args.staging else None,
     )
 
     # 5. Multi-level taxonomy tree (data/taxonomy_tree.yaml -> data/generated/taxonomy_tree.json)

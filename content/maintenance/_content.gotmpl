@@ -2,6 +2,7 @@
 {{ if site.Params.staging }}
   {{ $.AddPage (dict "kind" "page" "path" "software" "title" "Software Updates" "layout" "software") }}
   {{ $.AddPage (dict "kind" "page" "path" "data" "title" "Data Updates" "layout" "data") }}
+  {{ $.AddPage (dict "kind" "page" "path" "exports" "title" "Data Exports" "layout" "exports") }}
   {{ $.AddPage (dict "kind" "page" "path" "drafts" "title" "Draft Entries" "layout" "drafts") }}
   {{ $.AddPage (dict "kind" "page" "path" "future" "title" "Scheduled (Future) Entries" "layout" "future") }}
   {{ $.AddPage (dict "kind" "page" "path" "uncategorised" "title" "Uncategorised & Unknown Categories" "layout" "uncategorised") }}
