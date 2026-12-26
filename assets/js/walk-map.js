@@ -535,8 +535,8 @@
       let html = opt("off", "Off", otherVal === "off");
       html +=
         `<optgroup label="Elevation">` +
-          opt("ele_m", "Metres (m)", false) +
-          opt("ele_ft", "Feet (ft)", false) +
+          opt("ele_m", "m", false) +
+          opt("ele_ft", "ft", false) +
         `</optgroup>`;
       if (hasSpeed) {
         html +=
@@ -549,7 +549,7 @@
       }
       if (hasTemp) {
         html +=
-          `<optgroup label="Temperature">` +
+          `<optgroup label="Temp">` +
             opt("temp_c", "°C", false) +
             opt("temp_f", "°F", false) +
           `</optgroup>`;

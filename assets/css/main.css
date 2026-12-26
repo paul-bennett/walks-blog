@@ -667,6 +667,8 @@ html.has-fullscreen-map {
   font-weight: 600;
   line-height: 1.35;
   cursor: pointer;
+  field-sizing: content;
+  min-width: 0;
   max-width: 100%;
 }
 .elevation-select:hover,
