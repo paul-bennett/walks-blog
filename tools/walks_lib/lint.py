@@ -301,7 +301,7 @@ def run_staging_maintenance(
             if h.get("slug"):
                 _add_valid(f"/hills/{h['slug']}/")
         for lslug in lists_out:
-            _add_valid(f"/hills/{lslug}/")
+            _add_valid(f"/hills/{lslug['slug']}/")
 
         # Register standalone content pages & aliases (including posts' aliases)
         content_root = root / "content"
