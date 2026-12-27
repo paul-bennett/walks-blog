@@ -1227,11 +1227,14 @@ def generate_review_html(manifest: dict[str, Any], out_html: Path) -> None:
   .b-unmatched {{ background: #fdecea; color: var(--bad); }}
   .b-no_upgrade {{ background: #eceff4; color: var(--muted); }}
   .b-focus {{ background: #e6effd; color: var(--accent); margin-left: 6px; }}
+  .b-largest {{ background: #fef3c7; color: #92400e; margin-left: 6px; }}
+  .size-largest {{ background: #fef3c7; color: #92400e; padding: 1px 5px; border-radius: 4px; font-weight: 700; }}
   .grid {{ display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }}
   @media (max-width: 900px) {{ .grid {{ grid-template-columns: 1fr; }} }}
   .cands {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }}
   .pane {{ border: 2px solid var(--border); border-radius: 8px; padding: 10px; background: #fafbfc; transition: border-color 0.1s, box-shadow 0.1s; }}
   .pane.cand-pane {{ cursor: pointer; }}
+  .pane.largest {{ border-color: #eab308; background: #fffdf4; }}
   .pane.focused {{ border-color: var(--accent); box-shadow: 0 0 0 3px rgba(29, 99, 220, 0.22); }}
   .pane.selected {{ border-color: var(--ok); background: #eefaf2; }}
   .pane.selected.focused {{ border-color: var(--ok); box-shadow: 0 0 0 3px rgba(29, 99, 220, 0.32); }}
@@ -1304,6 +1307,23 @@ function esc(s) {{
   return String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
 }}
 
+function candPixels(c) {{
+  return (c && c.width > 0 && c.height > 0) ? (c.width * c.height) : 0;
+}}
+
+function formatMp(px) {{
+  return px > 0 ? ` (${{(px / 1e6).toFixed(1)}} MP)` : '';
+}}
+
+function maxCandPixels(cands) {{
+  let best = 0;
+  for (const c of cands || []) {{
+    const px = candPixels(c);
+    if (px > best) best = px;
+  }}
+  return best;
+}}
+
 function filteredRecords() {{
   return manifest.records.filter(r => currentFilter === 'all' || r.status === currentFilter);
 }}
@@ -1347,11 +1367,13 @@ function renderQuickLook() {{
     overlay.classList.remove('open');
     return;
   }}
+  const px = candPixels(cand);
+  const isLargest = cands.length > 1 && px > 0 && px === maxCandPixels(cands);
   const img = document.getElementById('qlImg');
   img.src = src;
   img.alt = cand.filename || '';
   document.getElementById('qlMeta').innerHTML =
-    `<strong>#${{focusedCandIdx + 1}} ${{esc(cand.filename)}}</strong> &nbsp;·&nbsp; ${{cand.width}}×${{cand.height}} &nbsp;·&nbsp; Score ${{cand.score}} (NCC ${{cand.ncc}}) &nbsp;·&nbsp; ${{esc(cand.date || 'unknown')}}`;
+    `<strong>#${{focusedCandIdx + 1}} ${{esc(cand.filename)}}</strong> &nbsp;·&nbsp; ${{cand.width}}×${{cand.height}}${{formatMp(px)}}${{isLargest ? '<span class="badge b-largest">★ Most pixels</span>' : ''}} &nbsp;·&nbsp; Score ${{cand.score}} (NCC ${{cand.ncc}}) &nbsp;·&nbsp; ${{esc(cand.date || 'unknown')}}`;
   overlay.classList.add('open');
 }}
 
@@ -1410,17 +1432,21 @@ function render() {{
   nextBtn.disabled = currentRowIdx >= recs.length - 1;
 
   const bThumb = thumbs[r.blog_path] || '';
+  const maxPx = maxCandPixels(cands);
   const candsHtml = cands.map((c, idx) => {{
     const isSel = r.decision === 'approve' && r.selected_uuid === c.uuid;
     const isFoc = idx === focusedCandIdx;
+    const px = candPixels(c);
+    const isLargest = cands.length > 1 && maxPx > 0 && px === maxPx;
     const cThumb = thumbs[c.match_path] || '';
-    const classes = ['pane', 'cand-pane', isSel ? 'selected' : '', isFoc ? 'focused' : ''].filter(Boolean).join(' ');
+    const classes = ['pane', 'cand-pane', isLargest ? 'largest' : '', isSel ? 'selected' : '', isFoc ? 'focused' : ''].filter(Boolean).join(' ');
+    const sizeText = `${{c.width}}×${{c.height}}${{formatMp(px)}}`;
     return `
       <div class="${{classes}}" data-cand-idx="${{idx}}" data-uuid="${{esc(c.uuid)}}">
         ${{cThumb ? `<img src="${{cThumb}}" alt="${{esc(c.filename)}}" />` : '<div style="height:300px;display:flex;align-items:center;justify-content:center;color:#888">No local preview</div>'}}
         <div class="meta">
-          <div><strong>#${{idx + 1}} ${{esc(c.filename)}}</strong>${{isFoc ? '<span class="badge b-focus">Focused</span>' : ''}}</div>
-          <div>Size: <strong>${{c.width}}×${{c.height}}</strong>${{c.has_edits ? ' · Edited' : ''}}${{c.in_cloud_only ? ' · iCloud' : ''}}</div>
+          <div><strong>#${{idx + 1}} ${{esc(c.filename)}}</strong>${{isFoc ? '<span class="badge b-focus">Focused</span>' : ''}}${{isLargest ? '<span class="badge b-largest">★ Most pixels</span>' : ''}}</div>
+          <div>Size: <strong class="${{isLargest ? 'size-largest' : ''}}">${{sizeText}}</strong>${{c.has_edits ? ' · Edited' : ''}}${{c.in_cloud_only ? ' · iCloud' : ''}}</div>
           <div>Score: ${{c.score}} | NCC: ${{c.ncc}} | pHash: ${{c.phash_dist}} | dHash: ${{c.dhash_dist}}${{c.sift_inliers != null ? ` | SIFT: ${{c.sift_inliers}}` : ''}}</div>
           <div>Method: ${{esc(c.match_method || '')}} | Date: ${{esc(c.date || 'unknown')}}${{c.date_delta_hours != null ? ` (Δ${{c.date_delta_hours}}h)` : ''}}</div>
           ${{c.gps_distance_km != null ? `<div>GPS Δ: ${{c.gps_distance_km}} km</div>` : ''}}
