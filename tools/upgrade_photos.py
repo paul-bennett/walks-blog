@@ -670,7 +670,7 @@ class _IndexedPhotoLibrary:
 class FolderPhotoBackend(_IndexedPhotoLibrary):
     """Plain directory photo backend (great for testing and non-Photos folders)."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, *, uuid_prefix: Optional[str] = None) -> None:
         self.folder = folder
         photos: list[LibraryPhoto] = []
         for path in sorted(folder.rglob("*")):
@@ -686,9 +686,10 @@ class FolderPhotoBackend(_IndexedPhotoLibrary):
                 ).replace(tzinfo=None)
             rel = path.relative_to(folder).as_posix()
             cam_make, cam_model = extract_camera_info(path)
+            uid = f"folder:{uuid_prefix}:{rel}" if uuid_prefix else f"folder:{rel}"
             photos.append(
                 LibraryPhoto(
-                    uuid=f"folder:{rel}",
+                    uuid=uid,
                     filename=path.name,
                     date=exif_date,
                     gps=gps,
@@ -812,6 +813,40 @@ class ApplePhotosBackend(_IndexedPhotoLibrary):
                 overwrite=True,
             )
         return Path(exported[0]) if exported else None
+
+
+class CompositePhotoLibrary:
+    """Combines multiple PhotoLibrary backends (e.g. Apple Photos + extra folders)."""
+
+    def __init__(self, backends: Sequence[PhotoLibrary]) -> None:
+        self._backends = list(backends)
+
+    @property
+    def total_count(self) -> int:
+        return sum(b.total_count for b in self._backends)
+
+    def query_date_range(
+        self, start: datetime.datetime, end: datetime.datetime
+    ) -> list[LibraryPhoto]:
+        results: list[LibraryPhoto] = []
+        for b in self._backends:
+            results.extend(b.query_date_range(start, end))
+        return results
+
+    def get_by_uuid(self, uuid: str) -> Optional[LibraryPhoto]:
+        for b in self._backends:
+            found = b.get_by_uuid(uuid)
+            if found is not None:
+                return found
+        return None
+
+    def export_photo(
+        self, uuid: str, dest_dir: Path, *, prefer_edited: bool = True
+    ) -> Optional[Path]:
+        for b in self._backends:
+            if b.get_by_uuid(uuid) is not None:
+                return b.export_photo(uuid, dest_dir, prefer_edited=prefer_edited)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -1125,8 +1160,8 @@ def match_blog_image(
 # Self-contained HTML review report generator
 # ---------------------------------------------------------------------------
 
-def _make_data_uri(path: Optional[str], max_dim: int = 360) -> str:
-    """Create a small JPEG data URI for offline embedding in review.html."""
+def _make_data_uri(path: Optional[str], max_dim: int = 900) -> str:
+    """Create a JPEG data URI for offline embedding in review.html (sized for QuickLook popover)."""
     if not path or not Path(path).is_file():
         return ""
     try:
@@ -1134,7 +1169,7 @@ def _make_data_uri(path: Optional[str], max_dim: int = 360) -> str:
             im = ImageOps.exif_transpose(raw).convert("RGB")
             im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
             buf = io.BytesIO()
-            im.save(buf, format="JPEG", quality=75, optimize=True)
+            im.save(buf, format="JPEG", quality=78, optimize=True)
             b64 = base64.b64encode(buf.getvalue()).decode("ascii")
             return f"data:image/jpeg;base64,{b64}"
     except Exception:
@@ -1205,6 +1240,13 @@ def generate_review_html(manifest: dict[str, Any], out_html: Path) -> None:
   .meta strong {{ color: var(--text); }}
   .actions {{ margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
   .reason {{ font-size: 12px; color: var(--muted); margin-bottom: 12px; }}
+  .ql-backdrop {{ position: fixed; inset: 0; z-index: 100; background: rgba(15, 20, 28, 0.86); display: none; align-items: center; justify-content: center; padding: 20px; }}
+  .ql-backdrop.open {{ display: flex; }}
+  .ql-box {{ background: #141922; color: #f0f3f8; border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 14px; max-width: 94vw; max-height: 92vh; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); }}
+  .ql-box img {{ max-width: 90vw; max-height: 78vh; object-fit: contain; background: #000; border-radius: 6px; display: block; margin: 0 auto; }}
+  .ql-caption {{ display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; font-size: 13px; color: #c5cedb; }}
+  .ql-caption strong {{ color: #fff; }}
+  .ql-caption kbd {{ background: #263042; border-color: #3d4b63; color: #fff; }}
 </style>
 </head>
 <body>
@@ -1231,17 +1273,32 @@ def generate_review_html(manifest: dict[str, Any], out_html: Path) -> None:
   <div>
     <kbd>↑</kbd><kbd>↓</kbd> change row &nbsp;·&nbsp;
     <kbd>←</kbd><kbd>→</kbd> switch photo &nbsp;·&nbsp;
-    <kbd>Space</kbd> select pick &nbsp;·&nbsp;
-    <kbd>S</kbd> skip row
+    <kbd>Space</kbd> QuickLook &nbsp;·&nbsp;
+    <kbd>Enter</kbd> pick &amp; next &nbsp;·&nbsp;
+    <kbd>S</kbd> skip &amp; next
   </div>
 </div>
 <main id="list"></main>
+<div class="ql-backdrop" id="quicklook" role="dialog" aria-modal="true" aria-label="QuickLook preview">
+  <div class="ql-box" id="qlBox">
+    <img id="qlImg" src="" alt="" />
+    <div class="ql-caption">
+      <div id="qlMeta"></div>
+      <div>
+        <kbd>←</kbd><kbd>→</kbd> switch &nbsp;·&nbsp;
+        <kbd>Enter</kbd> pick &amp; next &nbsp;·&nbsp;
+        <kbd>Space</kbd>/<kbd>Esc</kbd> close
+      </div>
+    </div>
+  </div>
+</div>
 <script>
 const manifest = {payload_json};
 const thumbs = {thumbs_json};
 let currentFilter = 'review';
 let currentRowIdx = 0;
 let focusedCandIdx = 0;
+let quickLookOpen = false;
 
 function esc(s) {{
   return String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
@@ -1274,6 +1331,52 @@ function updateStats() {{
     `Total: ${{recs.length}} | Auto: ${{counts.auto}} | Review: ${{counts.review}} | Unmatched: ${{counts.unmatched}} | No upgrade: ${{counts.no_upgrade}} — Approved: ${{counts.approved}}, Pending: ${{counts.pending}}, Skipped: ${{counts.skipped}}`;
 }}
 
+function renderQuickLook() {{
+  const overlay = document.getElementById('quicklook');
+  if (!quickLookOpen) {{
+    overlay.classList.remove('open');
+    return;
+  }}
+  const recs = filteredRecords();
+  const r = recs[currentRowIdx];
+  const cands = (r && r.candidates) || [];
+  const cand = cands[focusedCandIdx];
+  const src = cand ? thumbs[cand.match_path] : '';
+  if (!cand || !src) {{
+    quickLookOpen = false;
+    overlay.classList.remove('open');
+    return;
+  }}
+  const img = document.getElementById('qlImg');
+  img.src = src;
+  img.alt = cand.filename || '';
+  document.getElementById('qlMeta').innerHTML =
+    `<strong>#${{focusedCandIdx + 1}} ${{esc(cand.filename)}}</strong> &nbsp;·&nbsp; ${{cand.width}}×${{cand.height}} &nbsp;·&nbsp; Score ${{cand.score}} (NCC ${{cand.ncc}}) &nbsp;·&nbsp; ${{esc(cand.date || 'unknown')}}`;
+  overlay.classList.add('open');
+}}
+
+function closeQuickLook() {{
+  if (quickLookOpen) {{
+    quickLookOpen = false;
+    renderQuickLook();
+  }}
+}}
+
+function toggleQuickLook() {{
+  if (quickLookOpen) {{
+    closeQuickLook();
+    return;
+  }}
+  const recs = filteredRecords();
+  const r = recs[currentRowIdx];
+  const cands = (r && r.candidates) || [];
+  const cand = cands[focusedCandIdx];
+  if (cand && thumbs[cand.match_path]) {{
+    quickLookOpen = true;
+    renderQuickLook();
+  }}
+}}
+
 function render() {{
   updateStats();
   const list = document.getElementById('list');
@@ -1285,6 +1388,8 @@ function render() {{
   if (!recs.length) {{
     currentRowIdx = 0;
     focusedCandIdx = 0;
+    quickLookOpen = false;
+    renderQuickLook();
     rowPos.textContent = '0 / 0';
     prevBtn.disabled = true;
     nextBtn.disabled = true;
@@ -1321,7 +1426,7 @@ function render() {{
           ${{c.gps_distance_km != null ? `<div>GPS Δ: ${{c.gps_distance_km}} km</div>` : ''}}
         </div>
         <div class="actions">
-          <button data-act="pick" data-cand-idx="${{idx}}" data-rel="${{esc(r.rel_path)}}" data-uuid="${{esc(c.uuid)}}" class="${{isSel ? 'primary' : ''}}">${{isSel ? '✓ Approved' : 'Use this photo (Space)'}}</button>
+          <button data-act="pick" data-cand-idx="${{idx}}" data-rel="${{esc(r.rel_path)}}" data-uuid="${{esc(c.uuid)}}" class="${{isSel ? 'primary' : ''}}">${{isSel ? '✓ Approved' : 'Use this photo (Enter)'}}</button>
         </div>
       </div>`;
   }}).join('');
@@ -1349,6 +1454,7 @@ function render() {{
         <div class="cands">${{candsHtml || '<div class="meta">No candidates.</div>'}}</div>
       </div>
     </div>`;
+  renderQuickLook();
 }}
 
 function moveRow(delta) {{
@@ -1356,6 +1462,7 @@ function moveRow(delta) {{
   if (!recs.length) return;
   const next = Math.max(0, Math.min(recs.length - 1, currentRowIdx + delta));
   if (next !== currentRowIdx) {{
+    quickLookOpen = false;
     currentRowIdx = next;
     syncFocusedCandidate(recs[currentRowIdx]);
     render();
@@ -1374,7 +1481,7 @@ function moveCandidate(delta) {{
   }}
 }}
 
-function pickFocusedCandidate() {{
+function pickFocusedCandidate(advance = false) {{
   const recs = filteredRecords();
   const r = recs[currentRowIdx];
   const cands = (r && r.candidates) || [];
@@ -1383,14 +1490,24 @@ function pickFocusedCandidate() {{
   if (!cand) return;
   r.selected_uuid = cand.uuid;
   r.decision = 'approve';
+  quickLookOpen = false;
+  if (advance && currentRowIdx < recs.length - 1) {{
+    currentRowIdx += 1;
+    syncFocusedCandidate(recs[currentRowIdx]);
+  }}
   render();
 }}
 
-function skipCurrentRow() {{
+function skipCurrentRow(advance = false) {{
   const recs = filteredRecords();
   const r = recs[currentRowIdx];
   if (!r) return;
   r.decision = 'skip';
+  quickLookOpen = false;
+  if (advance && currentRowIdx < recs.length - 1) {{
+    currentRowIdx += 1;
+    syncFocusedCandidate(recs[currentRowIdx]);
+  }}
   render();
 }}
 
@@ -1400,6 +1517,7 @@ document.querySelectorAll('button[data-filter]').forEach(btn => {{
     btn.classList.add('active');
     currentFilter = btn.dataset.filter;
     currentRowIdx = 0;
+    quickLookOpen = false;
     const recs = filteredRecords();
     syncFocusedCandidate(recs[0]);
     btn.blur();
@@ -1417,6 +1535,10 @@ document.getElementById('nextRowBtn').addEventListener('click', e => {{
   moveRow(1);
 }});
 
+document.getElementById('quicklook').addEventListener('click', e => {{
+  if (e.target.id === 'quicklook') closeQuickLook();
+}});
+
 document.getElementById('list').addEventListener('click', e => {{
   const btn = e.target.closest('button[data-act]');
   if (btn) {{
@@ -1425,18 +1547,16 @@ document.getElementById('list').addEventListener('click', e => {{
     if (!rec) return;
     if (btn.dataset.act === 'pick') {{
       if (btn.dataset.candIdx != null) focusedCandIdx = Number(btn.dataset.candIdx);
-      rec.selected_uuid = btn.dataset.uuid;
-      rec.decision = 'approve';
+      pickFocusedCandidate(false);
     }} else if (btn.dataset.act === 'skip') {{
-      rec.decision = 'skip';
+      skipCurrentRow(false);
     }}
-    render();
     return;
   }}
   const pane = e.target.closest('.cand-pane');
   if (pane && pane.dataset.candIdx != null) {{
     focusedCandIdx = Number(pane.dataset.candIdx);
-    pickFocusedCandidate();
+    render();
   }}
 }});
 
@@ -1445,7 +1565,21 @@ window.addEventListener('keydown', e => {{
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-  if (e.key === 'ArrowDown') {{
+  if (e.key === 'Escape') {{
+    if (quickLookOpen) {{
+      e.preventDefault();
+      closeQuickLook();
+    }}
+  }} else if (e.code === 'Space' || e.key === ' ') {{
+    e.preventDefault();
+    toggleQuickLook();
+  }} else if (e.key === 'Enter') {{
+    e.preventDefault();
+    pickFocusedCandidate(true);
+  }} else if (e.key === 's' || e.key === 'S') {{
+    e.preventDefault();
+    skipCurrentRow(true);
+  }} else if (e.key === 'ArrowDown') {{
     e.preventDefault();
     moveRow(1);
   }} else if (e.key === 'ArrowUp') {{
@@ -1457,12 +1591,6 @@ window.addEventListener('keydown', e => {{
   }} else if (e.key === 'ArrowLeft') {{
     e.preventDefault();
     moveCandidate(-1);
-  }} else if (e.code === 'Space' || e.key === ' ') {{
-    e.preventDefault();
-    pickFocusedCandidate();
-  }} else if (e.key === 's' || e.key === 'S') {{
-    e.preventDefault();
-    skipCurrentRow();
   }}
 }});
 
@@ -1837,11 +1965,52 @@ def apply_manifest(
 # CLI
 # ---------------------------------------------------------------------------
 
+def _resolve_sources(args: argparse.Namespace) -> list[str]:
+    """Build the ordered list of source descriptors from CLI flags."""
+    folders: list[str] = list(getattr(args, "folder", None) or [])
+    extra_folders: list[str] = list(getattr(args, "extra_folder", None) or [])
+    photos_lib = getattr(args, "photos_library", None)
+    with_photos = bool(getattr(args, "with_photos", False))
+
+    include_photos = (
+        with_photos
+        or photos_lib is not None
+        or bool(extra_folders)
+        or not folders
+    )
+
+    sources: list[str] = []
+    if include_photos:
+        sources.append(f"apple_photos:{photos_lib or 'default'}")
+    for f in folders + extra_folders:
+        sources.append(f"folder:{Path(f).expanduser().resolve()}")
+    return sources
+
+
+def _open_library_from_sources(sources: Sequence[str]) -> PhotoLibrary:
+    backends: list[PhotoLibrary] = []
+    folder_sources = [s for s in sources if s.startswith("folder:")]
+    multi_folder = len(folder_sources) > 1
+    folder_idx = 0
+
+    for src in sources:
+        if src.startswith("folder:"):
+            folder_path = Path(src[len("folder:") :]).expanduser().resolve()
+            prefix = f"{folder_idx}" if multi_folder else None
+            folder_idx += 1
+            backends.append(FolderPhotoBackend(folder_path, uuid_prefix=prefix))
+        elif src.startswith("apple_photos:"):
+            raw = src[len("apple_photos:") :]
+            lib_path = None if raw == "default" else Path(raw).expanduser().resolve()
+            backends.append(ApplePhotosBackend(lib_path))
+
+    if len(backends) == 1:
+        return backends[0]
+    return CompositePhotoLibrary(backends)
+
+
 def _open_library(args: argparse.Namespace) -> PhotoLibrary:
-    if getattr(args, "folder", None):
-        return FolderPhotoBackend(Path(args.folder).expanduser().resolve())
-    lib_path = Path(args.photos_library).expanduser().resolve() if getattr(args, "photos_library", None) else None
-    return ApplePhotosBackend(lib_path)
+    return _open_library_from_sources(_resolve_sources(args))
 
 
 def cmd_match(args: argparse.Namespace) -> int:
@@ -1872,8 +2041,9 @@ def cmd_match(args: argparse.Namespace) -> int:
     if not blog_images:
         return 0
 
-    print("Indexing photo library ...")
-    library = _open_library(args)
+    sources = _resolve_sources(args)
+    print(f"Indexing photo source(s): {', '.join(sources)} ...")
+    library = _open_library_from_sources(sources)
     print(f"Indexed {library.total_count} library photo(s).")
 
     fp_cache: dict[str, Optional[ImageFingerprint]] = {}
@@ -1906,7 +2076,8 @@ def cmd_match(args: argparse.Namespace) -> int:
         "version": 1,
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "content_root": str(content_root),
-        "source": f"folder:{args.folder}" if args.folder else f"apple_photos:{args.photos_library or 'default'}",
+        "source": sources[0],
+        "sources": sources,
         "target_min_dim": args.min_dim,
         "missing_exif": args.missing_exif,
         "summary": counts,
@@ -1929,19 +2100,23 @@ def cmd_apply(args: argparse.Namespace) -> int:
     manifest_path = Path(args.manifest).expanduser().resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    # Allow overriding library source via CLI, else infer from manifest
-    if not args.folder and not args.photos_library:
-        src = manifest.get("source", "")
-        if src.startswith("folder:"):
-            args.folder = src[len("folder:") :]
-        elif src.startswith("apple_photos:") and src != "apple_photos:default":
-            args.photos_library = src[len("apple_photos:") :]
+    # Allow overriding library source(s) via CLI, else infer from manifest
+    cli_overridden = bool(
+        args.folder or args.extra_folder or args.photos_library or args.with_photos
+    )
+    if cli_overridden:
+        sources = _resolve_sources(args)
+    else:
+        sources = list(manifest.get("sources") or [])
+        if not sources:
+            src = manifest.get("source", "")
+            sources = [src] if src else ["apple_photos:default"]
 
     # For --exif-only, opening the library is optional (used only to copy extra EXIF if local)
     library: Optional[PhotoLibrary] = None
-    if not args.exif_only or args.folder or args.photos_library:
+    if not args.exif_only or cli_overridden or any(s.startswith("folder:") for s in sources):
         try:
-            library = _open_library(args)
+            library = _open_library_from_sources(sources)
         except RuntimeError:
             if not args.exif_only:
                 raise
@@ -1975,7 +2150,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_match.add_argument("--content", required=True, help="Path to blog-content/content/posts")
     p_match.add_argument("--out", default="./upgrade-run", help="Output directory for manifest.json & review.html")
     p_match.add_argument("--photos-library", default=None, help="Path to .photoslibrary (default: system library)")
-    p_match.add_argument("--folder", default=None, help="Use a plain folder of photos instead of Apple Photos")
+    p_match.add_argument("--folder", action="append", default=None, help="Scan a folder (and subdirectories) of photos; repeatable. Replaces Apple Photos unless --with-photos or --photos-library is also given")
+    p_match.add_argument("--with-photos", action="store_true", help="Also scan the Apple Photos library when --folder is specified")
+    p_match.add_argument("--extra-folder", action="append", default=None, help="Scan an extra folder (and subdirectories) in addition to the Apple Photos library; repeatable")
     p_match.add_argument("--before", default=None, help="Only scan posts before YYYY-MM (default: 2019-02 unless --after/--year/--missing-exif set)")
     p_match.add_argument("--after", default=None, help="Only scan posts from YYYY-MM onwards (inclusive)")
     p_match.add_argument("--year", type=int, default=None, help="Only scan posts from a single year (e.g. 2018)")
@@ -1995,7 +2172,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply = sub.add_parser("apply", help="Export approved matches and replace or backfill blog images in-place")
     p_apply.add_argument("--manifest", required=True, help="Path to manifest.json (from match or review.html)")
     p_apply.add_argument("--photos-library", default=None, help="Override .photoslibrary path")
-    p_apply.add_argument("--folder", default=None, help="Override plain photo folder path")
+    p_apply.add_argument("--folder", action="append", default=None, help="Override plain photo folder path; repeatable")
+    p_apply.add_argument("--with-photos", action="store_true", help="Also include Apple Photos library when --folder is specified")
+    p_apply.add_argument("--extra-folder", action="append", default=None, help="Include an extra folder in addition to Apple Photos; repeatable")
     p_apply.add_argument("--min-dim", type=int, default=1600, help="Target minimum dimension in px (default: 1600, no upscaling)")
     p_apply.add_argument("--quality", type=int, default=85, help="JPEG quality (default: 85)")
     p_apply.add_argument("--original-only", action="store_true", help="Always export unedited original instead of Apple Photos edits")

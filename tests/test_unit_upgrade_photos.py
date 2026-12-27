@@ -282,3 +282,64 @@ def test_instagram_square_crop_match_and_lossless_exif_backfill(tmp_path: Path):
     assert abs(gps[0] - 56.8198) < 0.001
     assert abs(gps[1] - (-5.1052)) < 0.001
 
+
+def test_composite_multi_folder_with_subdirectories_and_source_resolution(tmp_path: Path):
+    """Multiple folders (with nested subdirectories) combine cleanly and resolve source flags."""
+    parser = upgrade_photos.build_parser()
+
+    # --folder alone -> folder only
+    a1 = parser.parse_args(["match", "--content", str(tmp_path), "--folder", str(tmp_path / "a")])
+    assert upgrade_photos._resolve_sources(a1) == [f"folder:{(tmp_path / 'a').resolve()}"]
+
+    # --folder + --with-photos -> Apple Photos AND folder
+    a2 = parser.parse_args(["match", "--content", str(tmp_path), "--folder", str(tmp_path / "a"), "--with-photos"])
+    assert upgrade_photos._resolve_sources(a2) == [
+        "apple_photos:default",
+        f"folder:{(tmp_path / 'a').resolve()}",
+    ]
+
+    # --extra-folder -> Apple Photos AND folder
+    a3 = parser.parse_args(["match", "--content", str(tmp_path), "--extra-folder", str(tmp_path / "b")])
+    assert upgrade_photos._resolve_sources(a3) == [
+        "apple_photos:default",
+        f"folder:{(tmp_path / 'b').resolve()}",
+    ]
+
+    # End-to-end match + apply across two folders (one photo in a nested subdirectory)
+    posts = tmp_path / "posts"
+    dir_a = tmp_path / "archive_a"
+    dir_b = tmp_path / "archive_b" / "nested" / "sub"
+    out_dir = tmp_path / "run"
+
+    hd_a = _make_textured_image((2400, 1800), variant="scene_a")
+    hd_b = _make_textured_image((2400, 1800), variant="scene_b")
+    _save_jpeg_with_exif(hd_a, dir_a / "photo.jpg", exif_dt="2017:06:01 10:00:00")
+    _save_jpeg_with_exif(hd_b, dir_b / "photo.jpg", exif_dt="2017:06:01 11:00:00")
+
+    post_dir = posts / "2017" / "06" / "01" / "two-folders"
+    post_dir.mkdir(parents=True)
+    blog_pic = post_dir / "sea.jpg"
+    _save_jpeg_with_exif(hd_b.resize((640, 480), Image.Resampling.LANCZOS), blog_pic)
+
+    rc = upgrade_photos.main([
+        "match",
+        "--content", str(posts),
+        "--folder", str(dir_a),
+        "--folder", str(tmp_path / "archive_b"),
+        "--before", "2019-02",
+        "--out", str(out_dir),
+    ])
+    assert rc == 0
+
+    manifest_path = out_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert len(manifest["sources"]) == 2
+    assert manifest["summary"]["auto"] == 1
+    assert manifest["records"][0]["selected_uuid"] == "folder:1:nested/sub/photo.jpg"
+
+    rc = upgrade_photos.main(["apply", "--manifest", str(manifest_path), "--min-dim", "1600"])
+    assert rc == 0
+    with Image.open(blog_pic) as im:
+        assert min(im.size) == 1600
+
+
