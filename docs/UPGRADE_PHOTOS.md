@@ -55,7 +55,12 @@ open ./upgrade-2018/review.html
 ```
 
 - **Auto-matched** images are pre-approved (tight EXIF timestamp + high visual similarity, or strong SIFT geometric match).
-- **Needs review** images show the current blog image alongside the top 1–3 candidates with resolution, date delta, GPS distance, and visual scores. Click **Use this photo** or **Skip** on each card.
+- **Needs review** shows one blog image at a time alongside its top 1–3 candidates with resolution, date delta, GPS distance, and visual scores.
+- Navigate rapidly with the keyboard:
+  - **↑ / ↓** — move to previous / next row
+  - **← / →** — switch between alternative candidate photos
+  - **Space** — approve/select the focused candidate
+  - **S** — mark the current row as skipped
 - Click **Download manifest.json** to save your reviewed decisions.
 
 ## Step 3: Apply Upgrades (`apply`)

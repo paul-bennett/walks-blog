@@ -422,10 +422,16 @@ def _normalise_vec(values: Sequence[float]) -> list[float]:
     return [v * inv for v in centered]
 
 
+def _image_pixels(img: Image.Image) -> list[Any]:
+    """Return flattened pixel values, using get_flattened_data() on Pillow 12+ to avoid DeprecationWarning."""
+    fn = getattr(img, "get_flattened_data", None)
+    return list(fn()) if fn is not None else list(img.getdata())
+
+
 def compute_dhash(img: Image.Image) -> int:
     """64-bit difference hash (horizontal gradient on 9x8 grayscale)."""
     small = img.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
-    px = list(small.getdata())
+    px = _image_pixels(small)
     bits = 0
     for row in range(8):
         off = row * 9
@@ -444,7 +450,7 @@ def compute_phash(img: Image.Image) -> int:
         dct_low = (cos_m @ arr) @ cos_m.T  # (8, 8)
         vals = dct_low.flatten().tolist()
     else:
-        px = list(small.getdata())
+        px = _image_pixels(small)
         rows = [px[r * _DCT_SIZE : (r + 1) * _DCT_SIZE] for r in range(_DCT_SIZE)]
         # Horizontal pass: 32 rows x 8 cols
         tmp = [
@@ -479,8 +485,8 @@ def _extract_img_features(img: Image.Image) -> tuple[int, int, list[float], list
     phash = compute_phash(img)
     gray64_im = img.convert("L").resize((64, 64), Image.Resampling.LANCZOS)
     rgb32_im = img.convert("RGB").resize((32, 32), Image.Resampling.LANCZOS)
-    gray64 = _normalise_vec(list(gray64_im.getdata()))
-    rgb_flat = [c for px in rgb32_im.getdata() for c in px]
+    gray64 = _normalise_vec(_image_pixels(gray64_im))
+    rgb_flat = [c for px in _image_pixels(rgb32_im) for c in px]
     rgb32 = _normalise_vec(rgb_flat)
     return dhash, phash, gray64, rgb32
 
@@ -1168,27 +1174,37 @@ def generate_review_html(manifest: dict[str, Any], out_html: Path) -> None:
   header h1 {{ margin: 0; font-size: 16px; }}
   .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   button {{ cursor: pointer; border: 1px solid var(--border); background: #fff; color: var(--text); border-radius: 6px; padding: 6px 11px; font-size: 13px; }}
+  button:disabled {{ opacity: 0.45; cursor: default; }}
   button.active {{ background: var(--accent); color: #fff; border-color: var(--accent); }}
   button.primary {{ background: var(--ok); color: #fff; border-color: var(--ok); font-weight: 600; }}
   .stats {{ font-size: 13px; color: var(--muted); }}
-  main {{ max-width: 1380px; margin: 16px auto; padding: 0 16px 60px; display: grid; gap: 14px; }}
-  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }}
-  .card-head {{ display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 10px; }}
-  .path {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 600; }}
+  .kbd-bar {{ max-width: 1440px; margin: 12px auto 0; padding: 0 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; }}
+  .nav-group {{ display: flex; gap: 8px; align-items: center; }}
+  .row-pos {{ font-weight: 600; color: var(--text); min-width: 90px; text-align: center; }}
+  kbd {{ display: inline-block; padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: #fff; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; color: var(--text); }}
+  main {{ max-width: 1440px; margin: 12px auto; padding: 0 16px 40px; }}
+  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }}
+  .card-head {{ display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
+  .path {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; font-weight: 600; }}
   .badge {{ display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; text-transform: uppercase; }}
   .b-auto {{ background: #e3f6eb; color: var(--ok); }}
   .b-review {{ background: #fff3db; color: var(--warn); }}
   .b-unmatched {{ background: #fdecea; color: var(--bad); }}
   .b-no_upgrade {{ background: #eceff4; color: var(--muted); }}
-  .grid {{ display: grid; grid-template-columns: 260px 1fr; gap: 14px; align-items: start; }}
-  .cands {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }}
-  .pane {{ border: 2px solid var(--border); border-radius: 8px; padding: 8px; background: #fafbfc; }}
-  .pane.selected {{ border-color: var(--ok); background: #f2fbf5; }}
-  .pane img {{ width: 100%; height: 180px; object-fit: contain; background: #111; border-radius: 4px; display: block; }}
-  .meta {{ margin-top: 6px; font-size: 12px; color: var(--muted); }}
+  .b-focus {{ background: #e6effd; color: var(--accent); margin-left: 6px; }}
+  .grid {{ display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }}
+  @media (max-width: 900px) {{ .grid {{ grid-template-columns: 1fr; }} }}
+  .cands {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }}
+  .pane {{ border: 2px solid var(--border); border-radius: 8px; padding: 10px; background: #fafbfc; transition: border-color 0.1s, box-shadow 0.1s; }}
+  .pane.cand-pane {{ cursor: pointer; }}
+  .pane.focused {{ border-color: var(--accent); box-shadow: 0 0 0 3px rgba(29, 99, 220, 0.22); }}
+  .pane.selected {{ border-color: var(--ok); background: #eefaf2; }}
+  .pane.selected.focused {{ border-color: var(--ok); box-shadow: 0 0 0 3px rgba(29, 99, 220, 0.32); }}
+  .pane img {{ width: 100%; height: 300px; object-fit: contain; background: #111; border-radius: 4px; display: block; }}
+  .meta {{ margin-top: 8px; font-size: 12px; color: var(--muted); }}
   .meta strong {{ color: var(--text); }}
-  .actions {{ margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }}
-  .reason {{ font-size: 12px; color: var(--muted); margin-bottom: 8px; }}
+  .actions {{ margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
+  .reason {{ font-size: 12px; color: var(--muted); margin-bottom: 12px; }}
 </style>
 </head>
 <body>
@@ -1206,14 +1222,43 @@ def generate_review_html(manifest: dict[str, Any], out_html: Path) -> None:
     <button class="primary" id="downloadBtn">Download manifest.json</button>
   </div>
 </header>
+<div class="kbd-bar">
+  <div class="nav-group">
+    <button id="prevRowBtn">↑ Prev</button>
+    <span class="row-pos" id="rowPos">0 / 0</span>
+    <button id="nextRowBtn">↓ Next</button>
+  </div>
+  <div>
+    <kbd>↑</kbd><kbd>↓</kbd> change row &nbsp;·&nbsp;
+    <kbd>←</kbd><kbd>→</kbd> switch photo &nbsp;·&nbsp;
+    <kbd>Space</kbd> select pick &nbsp;·&nbsp;
+    <kbd>S</kbd> skip row
+  </div>
+</div>
 <main id="list"></main>
 <script>
 const manifest = {payload_json};
 const thumbs = {thumbs_json};
 let currentFilter = 'review';
+let currentRowIdx = 0;
+let focusedCandIdx = 0;
 
 function esc(s) {{
   return String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+}}
+
+function filteredRecords() {{
+  return manifest.records.filter(r => currentFilter === 'all' || r.status === currentFilter);
+}}
+
+function syncFocusedCandidate(rec) {{
+  const cands = (rec && rec.candidates) || [];
+  if (!cands.length) {{
+    focusedCandIdx = 0;
+    return;
+  }}
+  const selIdx = cands.findIndex(c => c.uuid === rec.selected_uuid);
+  focusedCandIdx = selIdx >= 0 ? selIdx : 0;
 }}
 
 function updateStats() {{
@@ -1232,41 +1277,62 @@ function updateStats() {{
 function render() {{
   updateStats();
   const list = document.getElementById('list');
-  list.innerHTML = '';
-  const recs = manifest.records.filter(r => currentFilter === 'all' || r.status === currentFilter);
+  const recs = filteredRecords();
+  const prevBtn = document.getElementById('prevRowBtn');
+  const nextBtn = document.getElementById('nextRowBtn');
+  const rowPos = document.getElementById('rowPos');
+
   if (!recs.length) {{
+    currentRowIdx = 0;
+    focusedCandIdx = 0;
+    rowPos.textContent = '0 / 0';
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
     list.innerHTML = '<div class="card">No images in this category.</div>';
     return;
   }}
-  for (const r of recs) {{
-    const card = document.createElement('div');
-    card.className = 'card';
-    const bThumb = thumbs[r.blog_path] || '';
-    const candsHtml = (r.candidates || []).map((c, idx) => {{
-      const isSel = r.decision === 'approve' && r.selected_uuid === c.uuid;
-      const cThumb = thumbs[c.match_path] || '';
-      return `
-        <div class="pane ${{isSel ? 'selected' : ''}}">
-          ${{cThumb ? `<img src="${{cThumb}}" alt="${{esc(c.filename)}}" />` : '<div style="height:180px;display:flex;align-items:center;justify-content:center;color:#888">No local preview</div>'}}
-          <div class="meta">
-            <div><strong>#${{idx + 1}} ${{esc(c.filename)}}</strong></div>
-            <div>Size: <strong>${{c.width}}×${{c.height}}</strong>${{c.has_edits ? ' · Edited' : ''}}${{c.in_cloud_only ? ' · iCloud' : ''}}</div>
-            <div>Score: ${{c.score}} | NCC: ${{c.ncc}} | pHash: ${{c.phash_dist}} | dHash: ${{c.dhash_dist}}${{c.sift_inliers != null ? ` | SIFT: ${{c.sift_inliers}}` : ''}}</div>
-            <div>Date: ${{esc(c.date || 'unknown')}}${{c.date_delta_hours != null ? ` (Δ${{c.date_delta_hours}}h)` : ''}}</div>
-            ${{c.gps_distance_km != null ? `<div>GPS Δ: ${{c.gps_distance_km}} km</div>` : ''}}
-          </div>
-          <div class="actions">
-            <button data-act="pick" data-rel="${{esc(r.rel_path)}}" data-uuid="${{esc(c.uuid)}}" class="${{isSel ? 'primary' : ''}}">${{isSel ? '✓ Approved' : 'Use this photo'}}</button>
-          </div>
-        </div>`;
-    }}).join('');
 
-    card.innerHTML = `
+  if (currentRowIdx < 0) currentRowIdx = 0;
+  if (currentRowIdx >= recs.length) currentRowIdx = recs.length - 1;
+
+  const r = recs[currentRowIdx];
+  const cands = r.candidates || [];
+  if (focusedCandIdx < 0) focusedCandIdx = 0;
+  if (cands.length && focusedCandIdx >= cands.length) focusedCandIdx = cands.length - 1;
+
+  rowPos.textContent = `${{currentRowIdx + 1}} / ${{recs.length}}`;
+  prevBtn.disabled = currentRowIdx === 0;
+  nextBtn.disabled = currentRowIdx >= recs.length - 1;
+
+  const bThumb = thumbs[r.blog_path] || '';
+  const candsHtml = cands.map((c, idx) => {{
+    const isSel = r.decision === 'approve' && r.selected_uuid === c.uuid;
+    const isFoc = idx === focusedCandIdx;
+    const cThumb = thumbs[c.match_path] || '';
+    const classes = ['pane', 'cand-pane', isSel ? 'selected' : '', isFoc ? 'focused' : ''].filter(Boolean).join(' ');
+    return `
+      <div class="${{classes}}" data-cand-idx="${{idx}}" data-uuid="${{esc(c.uuid)}}">
+        ${{cThumb ? `<img src="${{cThumb}}" alt="${{esc(c.filename)}}" />` : '<div style="height:300px;display:flex;align-items:center;justify-content:center;color:#888">No local preview</div>'}}
+        <div class="meta">
+          <div><strong>#${{idx + 1}} ${{esc(c.filename)}}</strong>${{isFoc ? '<span class="badge b-focus">Focused</span>' : ''}}</div>
+          <div>Size: <strong>${{c.width}}×${{c.height}}</strong>${{c.has_edits ? ' · Edited' : ''}}${{c.in_cloud_only ? ' · iCloud' : ''}}</div>
+          <div>Score: ${{c.score}} | NCC: ${{c.ncc}} | pHash: ${{c.phash_dist}} | dHash: ${{c.dhash_dist}}${{c.sift_inliers != null ? ` | SIFT: ${{c.sift_inliers}}` : ''}}</div>
+          <div>Method: ${{esc(c.match_method || '')}} | Date: ${{esc(c.date || 'unknown')}}${{c.date_delta_hours != null ? ` (Δ${{c.date_delta_hours}}h)` : ''}}</div>
+          ${{c.gps_distance_km != null ? `<div>GPS Δ: ${{c.gps_distance_km}} km</div>` : ''}}
+        </div>
+        <div class="actions">
+          <button data-act="pick" data-cand-idx="${{idx}}" data-rel="${{esc(r.rel_path)}}" data-uuid="${{esc(c.uuid)}}" class="${{isSel ? 'primary' : ''}}">${{isSel ? '✓ Approved' : 'Use this photo (Space)'}}</button>
+        </div>
+      </div>`;
+  }}).join('');
+
+  list.innerHTML = `
+    <div class="card">
       <div class="card-head">
         <span class="path">${{esc(r.rel_path)}}</span>
         <div>
           <span class="badge b-${{esc(r.status)}}">${{esc(r.status)}}</span>
-          <button data-act="skip" data-rel="${{esc(r.rel_path)}}" class="${{r.decision === 'skip' ? 'active' : ''}}">${{r.decision === 'skip' ? 'Skipped' : 'Skip'}}</button>
+          <button data-act="skip" data-rel="${{esc(r.rel_path)}}" class="${{r.decision === 'skip' ? 'active' : ''}}">${{r.decision === 'skip' ? 'Skipped' : 'Skip (S)'}}</button>
         </div>
       </div>
       <div class="reason">${{esc(r.reason)}} (checked ${{r.candidates_checked}} candidates)</div>
@@ -1281,9 +1347,51 @@ function render() {{
           </div>
         </div>
         <div class="cands">${{candsHtml || '<div class="meta">No candidates.</div>'}}</div>
-      </div>`;
-    list.appendChild(card);
+      </div>
+    </div>`;
+}}
+
+function moveRow(delta) {{
+  const recs = filteredRecords();
+  if (!recs.length) return;
+  const next = Math.max(0, Math.min(recs.length - 1, currentRowIdx + delta));
+  if (next !== currentRowIdx) {{
+    currentRowIdx = next;
+    syncFocusedCandidate(recs[currentRowIdx]);
+    render();
   }}
+}}
+
+function moveCandidate(delta) {{
+  const recs = filteredRecords();
+  const r = recs[currentRowIdx];
+  const cands = (r && r.candidates) || [];
+  if (!cands.length) return;
+  const next = Math.max(0, Math.min(cands.length - 1, focusedCandIdx + delta));
+  if (next !== focusedCandIdx) {{
+    focusedCandIdx = next;
+    render();
+  }}
+}}
+
+function pickFocusedCandidate() {{
+  const recs = filteredRecords();
+  const r = recs[currentRowIdx];
+  const cands = (r && r.candidates) || [];
+  if (!r || !cands.length) return;
+  const cand = cands[focusedCandIdx];
+  if (!cand) return;
+  r.selected_uuid = cand.uuid;
+  r.decision = 'approve';
+  render();
+}}
+
+function skipCurrentRow() {{
+  const recs = filteredRecords();
+  const r = recs[currentRowIdx];
+  if (!r) return;
+  r.decision = 'skip';
+  render();
 }}
 
 document.querySelectorAll('button[data-filter]').forEach(btn => {{
@@ -1291,25 +1399,75 @@ document.querySelectorAll('button[data-filter]').forEach(btn => {{
     document.querySelectorAll('button[data-filter]').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentFilter = btn.dataset.filter;
+    currentRowIdx = 0;
+    const recs = filteredRecords();
+    syncFocusedCandidate(recs[0]);
+    btn.blur();
     render();
   }});
 }});
 
-document.getElementById('list').addEventListener('click', e => {{
-  const btn = e.target.closest('button[data-act]');
-  if (!btn) return;
-  const rec = manifest.records.find(r => r.rel_path === btn.dataset.rel);
-  if (!rec) return;
-  if (btn.dataset.act === 'pick') {{
-    rec.selected_uuid = btn.dataset.uuid;
-    rec.decision = 'approve';
-  }} else if (btn.dataset.act === 'skip') {{
-    rec.decision = 'skip';
-  }}
-  render();
+document.getElementById('prevRowBtn').addEventListener('click', e => {{
+  e.currentTarget.blur();
+  moveRow(-1);
 }});
 
-document.getElementById('downloadBtn').addEventListener('click', () => {{
+document.getElementById('nextRowBtn').addEventListener('click', e => {{
+  e.currentTarget.blur();
+  moveRow(1);
+}});
+
+document.getElementById('list').addEventListener('click', e => {{
+  const btn = e.target.closest('button[data-act]');
+  if (btn) {{
+    btn.blur();
+    const rec = manifest.records.find(r => r.rel_path === btn.dataset.rel);
+    if (!rec) return;
+    if (btn.dataset.act === 'pick') {{
+      if (btn.dataset.candIdx != null) focusedCandIdx = Number(btn.dataset.candIdx);
+      rec.selected_uuid = btn.dataset.uuid;
+      rec.decision = 'approve';
+    }} else if (btn.dataset.act === 'skip') {{
+      rec.decision = 'skip';
+    }}
+    render();
+    return;
+  }}
+  const pane = e.target.closest('.cand-pane');
+  if (pane && pane.dataset.candIdx != null) {{
+    focusedCandIdx = Number(pane.dataset.candIdx);
+    pickFocusedCandidate();
+  }}
+}});
+
+window.addEventListener('keydown', e => {{
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  if (e.key === 'ArrowDown') {{
+    e.preventDefault();
+    moveRow(1);
+  }} else if (e.key === 'ArrowUp') {{
+    e.preventDefault();
+    moveRow(-1);
+  }} else if (e.key === 'ArrowRight') {{
+    e.preventDefault();
+    moveCandidate(1);
+  }} else if (e.key === 'ArrowLeft') {{
+    e.preventDefault();
+    moveCandidate(-1);
+  }} else if (e.code === 'Space' || e.key === ' ') {{
+    e.preventDefault();
+    pickFocusedCandidate();
+  }} else if (e.key === 's' || e.key === 'S') {{
+    e.preventDefault();
+    skipCurrentRow();
+  }}
+}});
+
+document.getElementById('downloadBtn').addEventListener('click', e => {{
+  e.currentTarget.blur();
   const blob = new Blob([JSON.stringify(manifest, null, 2)], {{ type: 'application/json' }});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1318,6 +1476,7 @@ document.getElementById('downloadBtn').addEventListener('click', () => {{
   URL.revokeObjectURL(a.href);
 }});
 
+syncFocusedCandidate(filteredRecords()[0]);
 render();
 </script>
 </body>
