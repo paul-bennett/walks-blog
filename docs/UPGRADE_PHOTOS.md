@@ -39,7 +39,8 @@ python3 tools/upgrade_photos.py match \
 Useful flags:
 - `--year 2018` / `--post sidmouth` / `--limit 25` — narrow down for fast test runs.
 - `--photos-library ~/Pictures/Photos\ Library.photoslibrary` — point at a specific library (defaults to the system library).
-- `--folder /path/to/photos` — search a plain directory instead of Apple Photos.
+- `--extra-folder /path/to/archive` — scan a folder (and all its subdirectories) **in addition to** the Apple Photos library (repeatable).
+- `--folder /path/to/photos` — scan a plain folder (and all its subdirectories) instead of Apple Photos; add `--with-photos` if you want to include Apple Photos as well.
 - `--vision` — enable macOS Vision feature-print scoring (requires `pyobjc-framework-Vision`).
 
 This produces:
@@ -58,9 +59,10 @@ open ./upgrade-2018/review.html
 - **Needs review** shows one blog image at a time alongside its top 1–3 candidates with resolution, date delta, GPS distance, and visual scores.
 - Navigate rapidly with the keyboard:
   - **↑ / ↓** — move to previous / next row
-  - **← / →** — switch between alternative candidate photos
-  - **Space** — approve/select the focused candidate
-  - **S** — mark the current row as skipped
+  - **← / →** — switch between alternative candidate photos (also works inside QuickLook)
+  - **Space** — toggle a large QuickLook-style popover for the focused candidate (`Space` or `Esc` to dismiss)
+  - **Enter** — approve/select the focused candidate and advance to the next row
+  - **S** — skip the current row and advance to the next row
 - Click **Download manifest.json** to save your reviewed decisions.
 
 ## Step 3: Apply Upgrades (`apply`)
