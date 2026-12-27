@@ -529,7 +529,7 @@ A multi-leg, multi-day walk with mode changes.
         ctx, page, page_errors, _ = _new_page(browser)
         try:
             page.goto(f"http://127.0.0.1:{port}/2026/07/10/multileg-changeover/", wait_until="load")
-            page.locator('svg[aria-label="Walk elevation profile"]').wait_for(state="visible", timeout=8000)
+            page.locator('svg[aria-label="Walk telemetry profile"]').wait_for(state="visible", timeout=8000)
             assert page_errors == [], f"Unexpected JS errors: {page_errors}"
 
             # Ghost S & E + solid S & E + changeover badges on the elevation ribbon
