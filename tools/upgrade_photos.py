@@ -785,34 +785,43 @@ class ApplePhotosBackend(_IndexedPhotoLibrary):
 
     def export_photo(
         self, uuid: str, dest_dir: Path, *, prefer_edited: bool = True
-    ) -> Optional[Path]:  # pragma: no cover - macOS only
+    ) -> Optional[Path]:
         p = self._osx_by_uuid.get(uuid)
         if p is None:
             return None
         dest_dir.mkdir(parents=True, exist_ok=True)
         use_edited = bool(prefer_edited and getattr(p, "hasadjustments", False))
-        # Try local export first; fall back to PhotoKit/AppleScript export for iCloud assets
-        exported = p.export(
-            str(dest_dir),
-            edited=use_edited,
-            use_photos_export=False,
-            overwrite=True,
-        )
-        if not exported:
-            exported = p.export(
-                str(dest_dir),
-                edited=use_edited,
-                use_photos_export=True,
-                overwrite=True,
-            )
-        if not exported and use_edited:
-            exported = p.export(
-                str(dest_dir),
-                edited=False,
-                use_photos_export=True,
-                overwrite=True,
-            )
-        return Path(exported[0]) if exported else None
+
+        # Build ordered export attempts: local file first when present on disk,
+        # then Photos.app export (use_photos_export=True) to download iCloud-only
+        # originals on demand. osxphotos raises FileNotFoundError when a photo is
+        # missing locally and use_photos_export=False.
+        attempts: list[tuple[bool, bool]] = []
+        local_path = getattr(p, "path_edited", None) if use_edited else getattr(p, "path", None)
+        if local_path and Path(local_path).is_file() and not getattr(p, "ismissing", False):
+            attempts.append((use_edited, False))
+        attempts.append((use_edited, True))
+        if use_edited:
+            attempts.append((False, True))
+
+        last_err: Optional[Exception] = None
+        for edited_flag, use_photos_app in attempts:
+            try:
+                exported = p.export(
+                    str(dest_dir),
+                    edited=edited_flag,
+                    use_photos_export=use_photos_app,
+                    overwrite=True,
+                )
+                if exported and Path(exported[0]).is_file():
+                    return Path(exported[0])
+            except Exception as exc:
+                last_err = exc
+                continue
+
+        if last_err is not None:
+            print(f"[warn] Export failed for {uuid}: {last_err}", file=sys.stderr)
+        return None
 
 
 class CompositePhotoLibrary:
