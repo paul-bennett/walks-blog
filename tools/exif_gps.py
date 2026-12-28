@@ -8,6 +8,7 @@ Zero external dependencies so CI and local builds don't need Pillow/piexif.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import re
 import struct
 from pathlib import Path
@@ -192,6 +193,146 @@ def extract_image_gps(path: Path) -> Optional[Tuple[float, float]]:
         return extract_jpeg_gps(path)
     if ext == ".png":
         return extract_png_gps(path)
+    return None
+
+
+def _read_tiff_ascii(tiff: bytes, eoff: int, cnt: int, val_or_off: int) -> Optional[str]:
+    if cnt <= 0:
+        return None
+    if cnt <= 4:
+        raw = tiff[eoff + 8 : eoff + 8 + cnt]
+    else:
+        if val_or_off < 0 or val_or_off + cnt > len(tiff):
+            return None
+        raw = tiff[val_or_off : val_or_off + cnt]
+    text = raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore").strip()
+    return text or None
+
+
+def _parse_offset_str(raw: Optional[str]) -> Optional[timezone]:
+    if not raw:
+        return None
+    m = re.fullmatch(r"([+-])(\d{2}):?(\d{2})", raw.strip())
+    if not m:
+        return None
+    sign = 1 if m.group(1) == "+" else -1
+    hours, mins = int(m.group(2)), int(m.group(3))
+    if hours > 14 or mins >= 60:
+        return None
+    return timezone(timedelta(minutes=sign * (hours * 60 + mins)))
+
+
+def _extract_tiff_datetime(tiff: bytes) -> Optional[Tuple[datetime, bool]]:
+    """Return (datetime, has_explicit_offset) from a TIFF/EXIF block, or None.
+
+    Prefers ExifIFD DateTimeOriginal (0x9003) / DateTimeDigitized (0x9004) over
+    IFD0 DateTime (0x0132). When an EXIF OffsetTime* tag (0x9010-0x9012) is
+    present, attaches that timezone and returns has_explicit_offset=True.
+    """
+    hdr = _parse_tiff_header(tiff)
+    if not hdr:
+        return None
+    endian, ifd0_off = hdr
+    num_entries = struct.unpack(endian + "H", tiff[ifd0_off : ifd0_off + 2])[0]
+    exif_off = None
+    dt_ifd0: Optional[str] = None
+    for i in range(num_entries):
+        eoff = ifd0_off + 2 + i * 12
+        if eoff + 12 > len(tiff):
+            break
+        tag, typ, cnt, val_or_off = struct.unpack(endian + "HHII", tiff[eoff : eoff + 12])
+        if tag == 0x8769:  # ExifIFD pointer
+            exif_off = val_or_off
+        elif tag == 0x0132 and typ == 2:  # DateTime
+            dt_ifd0 = _read_tiff_ascii(tiff, eoff, cnt, val_or_off)
+
+    dt_orig: Optional[str] = None
+    dt_dig: Optional[str] = None
+    off_orig: Optional[str] = None
+    off_dig: Optional[str] = None
+    off_main: Optional[str] = None
+    if exif_off is not None and exif_off + 2 <= len(tiff):
+        exif_entries = struct.unpack(endian + "H", tiff[exif_off : exif_off + 2])[0]
+        for i in range(exif_entries):
+            eoff = exif_off + 2 + i * 12
+            if eoff + 12 > len(tiff):
+                break
+            tag, typ, cnt, val_or_off = struct.unpack(endian + "HHII", tiff[eoff : eoff + 12])
+            if typ != 2:
+                continue
+            if tag == 0x9003:  # DateTimeOriginal
+                dt_orig = _read_tiff_ascii(tiff, eoff, cnt, val_or_off)
+            elif tag == 0x9004:  # DateTimeDigitized
+                dt_dig = _read_tiff_ascii(tiff, eoff, cnt, val_or_off)
+            elif tag == 0x9011:  # OffsetTimeOriginal
+                off_orig = _read_tiff_ascii(tiff, eoff, cnt, val_or_off)
+            elif tag == 0x9012:  # OffsetTimeDigitized
+                off_dig = _read_tiff_ascii(tiff, eoff, cnt, val_or_off)
+            elif tag == 0x9010:  # OffsetTime
+                off_main = _read_tiff_ascii(tiff, eoff, cnt, val_or_off)
+
+    for dt_raw, off_raw in (
+        (dt_orig, off_orig or off_main),
+        (dt_dig, off_dig or off_main),
+        (dt_ifd0, off_main),
+    ):
+        if not dt_raw:
+            continue
+        parsed: Optional[datetime] = None
+        for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+            try:
+                parsed = datetime.strptime(dt_raw[:19], fmt)
+                break
+            except ValueError:
+                continue
+        if parsed is not None:
+            tz = _parse_offset_str(off_raw)
+            if tz is not None:
+                return parsed.replace(tzinfo=tz), True
+            return parsed, False
+    return None
+
+
+def extract_jpeg_datetime(source: Path | bytes) -> Optional[Tuple[datetime, bool]]:
+    """Return (datetime, has_explicit_offset) from a JPEG's EXIF block, or None."""
+    data = source.read_bytes() if isinstance(source, Path) else source
+    for marker, payload, _, _ in _iter_jpeg_segments(data):
+        if marker != 0xE1 or not payload.startswith(_EXIF_PREFIX):
+            continue
+        res = _extract_tiff_datetime(payload[len(_EXIF_PREFIX) :])
+        if res is not None:
+            return res
+    return None
+
+
+def extract_png_datetime(source: Path | bytes) -> Optional[Tuple[datetime, bool]]:
+    """Return (datetime, has_explicit_offset) from a PNG's eXIf chunk, or None."""
+    data = source.read_bytes() if isinstance(source, Path) else source
+    if not data.startswith(_PNG_SIG):
+        return None
+    pos = len(_PNG_SIG)
+    n = len(data)
+    while pos + 12 <= n:
+        chunk_len = struct.unpack(">I", data[pos : pos + 4])[0]
+        chunk_type = data[pos + 4 : pos + 8]
+        chunk_end = pos + 12 + chunk_len
+        if chunk_end > n:
+            return None
+        if chunk_type == b"eXIf":
+            res = _extract_tiff_datetime(data[pos + 8 : pos + 8 + chunk_len])
+            if res is not None:
+                return res
+        pos = chunk_end
+    return None
+
+
+def extract_image_datetime(path: Path) -> Optional[Tuple[datetime, bool]]:
+    """Return (datetime, has_explicit_offset) from a JPEG or PNG's EXIF metadata, or None."""
+    ext = path.suffix.lower()
+    if ext in (".jpg", ".jpeg"):
+        return extract_jpeg_datetime(path)
+    if ext == ".png":
+        return extract_png_datetime(path)
     return None
 
 

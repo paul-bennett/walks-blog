@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import re
@@ -9,6 +10,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -1077,4 +1079,101 @@ def process_track_exclusions(
         events.append({"action": "warn", "details": "; ".join(warn_parts)})
 
     return pub_pts, events
+
+
+def collect_timed_track_segments(
+    segments: List[List[Tuple]],
+) -> List[List[Tuple[float, float, float]]]:
+    """Extract sorted (epoch_s, lat, lon) lists for each track segment that has timestamps."""
+    timed: List[List[Tuple[float, float, float]]] = []
+    for seg in segments:
+        pts: List[Tuple[float, float, float]] = []
+        for pt in seg:
+            ts_s = _pt_time_s(pt)
+            if ts_s is not None:
+                pts.append((ts_s, float(pt[0]), float(pt[1])))
+        if pts:
+            pts.sort(key=lambda item: item[0])
+            timed.append(pts)
+    return timed
+
+
+def infer_photo_gps_from_track(
+    photo_dt: datetime,
+    has_explicit_offset: bool,
+    timed_segments: List[List[Tuple[float, float, float]]],
+    *,
+    max_interp_gap_s: float = 300.0,
+    max_endpoint_delta_s: float = 180.0,
+    default_tz: str = "Europe/London",
+) -> Optional[Tuple[float, float]]:
+    """Infer (lat, lon) for an untagged photo by matching its EXIF timestamp to a track.
+
+    - Uses the explicit EXIF timezone offset when present (OffsetTimeOriginal).
+    - Otherwise interprets naive EXIF local timestamps in ``default_tz`` (handling
+      UK GMT/BST automatically so summer photos are not shifted 1 hour along the
+      track), falling back to raw UTC only if ``default_tz`` misses the track.
+    - Linearly interpolates between bracketing track points up to ``max_interp_gap_s``
+      apart, or snaps to the nearest track point within ``max_endpoint_delta_s``.
+    """
+    if not timed_segments:
+        return None
+
+    seg_times = [[p[0] for p in seg] for seg in timed_segments]
+
+    def _lookup(target_t: float) -> Optional[Tuple[float, float]]:
+        # 1. Exact bracketed linear interpolation inside a segment
+        best_interp: Optional[Tuple[float, float, float]] = None  # (gap, lat, lon)
+        for seg, times in zip(timed_segments, seg_times):
+            if target_t < times[0] or target_t > times[-1]:
+                continue
+            idx = bisect.bisect_left(times, target_t)
+            if idx < len(times) and times[idx] == target_t:
+                return round(seg[idx][1], 6), round(seg[idx][2], 6)
+            if 0 < idx < len(times):
+                t1, lat1, lon1 = seg[idx - 1]
+                t2, lat2, lon2 = seg[idx]
+                gap = t2 - t1
+                if 0 < gap <= max_interp_gap_s:
+                    frac = (target_t - t1) / gap
+                    lat = lat1 + (lat2 - lat1) * frac
+                    lon = lon1 + (lon2 - lon1) * frac
+                    if best_interp is None or gap < best_interp[0]:
+                        best_interp = (gap, lat, lon)
+        if best_interp is not None:
+            return round(best_interp[1], 6), round(best_interp[2], 6)
+
+        # 2. Nearest point snap within max_endpoint_delta_s (handles start/end or coarse gaps)
+        best_snap: Optional[Tuple[float, float, float]] = None  # (delta, lat, lon)
+        for seg, times in zip(timed_segments, seg_times):
+            idx = bisect.bisect_left(times, target_t)
+            for j in (idx - 1, idx):
+                if 0 <= j < len(seg):
+                    delta = abs(seg[j][0] - target_t)
+                    if delta <= max_endpoint_delta_s and (best_snap is None or delta < best_snap[0]):
+                        best_snap = (delta, seg[j][1], seg[j][2])
+        if best_snap is not None:
+            return round(best_snap[1], 6), round(best_snap[2], 6)
+        return None
+
+    candidate_epochs: List[float] = []
+    if has_explicit_offset and photo_dt.tzinfo is not None:
+        candidate_epochs.append(photo_dt.timestamp())
+    else:
+        naive = photo_dt.replace(tzinfo=None)
+        try:
+            tz_local = ZoneInfo(default_tz)
+            candidate_epochs.append(naive.replace(tzinfo=tz_local).timestamp())
+        except Exception:
+            pass
+        utc_ts = naive.replace(tzinfo=timezone.utc).timestamp()
+        if not candidate_epochs or abs(utc_ts - candidate_epochs[0]) > 1e-3:
+            candidate_epochs.append(utc_ts)
+
+    for epoch_t in candidate_epochs:
+        hit = _lookup(epoch_t)
+        if hit is not None:
+            return hit
+    return None
+
 

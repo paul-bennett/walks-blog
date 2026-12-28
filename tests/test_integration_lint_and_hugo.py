@@ -1457,4 +1457,47 @@ Hiding the map explicitly.
     assert "generated/routes/2026-09-04-hill-opt-out.json" not in (out / "2026" / "09" / "04" / "hill-opt-out" / "index.html").read_text(encoding="utf-8")
 
 
+def test_prebuild_infers_photo_gps_from_track_fresh_and_cached(tmp_path: Path):
+    """Untagged photos with EXIF DateTimeOriginal on a tracked post get interpolated GPS on fresh and cached builds."""
+    import pytest
+    PIL = pytest.importorskip("PIL.Image")
+
+    site = create_rich_site(tmp_path)
+    p = site / "content" / "posts" / "2026" / "07" / "14" / "inferred-photo-walk"
+    p.mkdir(parents=True)
+    # Summer track: 10:00Z to 10:04Z
+    seg = [
+        (56.8000, -5.1000, 100.0, "2026-07-14T10:00:00Z"),
+        (56.8040, -5.1040, 120.0, "2026-07-14T10:04:00Z"),
+    ]
+    (p / "route.gpx").write_text(make_gpx([seg]), encoding="utf-8")
+
+    # Untagged JPEG with naive UK BST DateTimeOriginal (11:02:00 BST = 10:02:00Z -> midpoint 56.802, -5.102)
+    ex = PIL.Exif()
+    ex.get_ifd(0x8769)[36867] = "2026:07:14 11:02:00"
+    PIL.new("RGB", (64, 48), (80, 120, 160)).save(p / "midway.jpg", format="JPEG", exif=ex.tobytes())
+    (p / "index.md").write_text(
+        """---
+title: "Inferred Photo Walk"
+slug: "inferred-photo-walk"
+date: 2026-07-14T18:00:00Z
+categories: ["Walks"]
+---
+
+![Midway view](midway.jpg)
+""",
+        encoding="utf-8",
+    )
+
+    for _ in range(2):  # Fresh build + cached build
+        assert run_prebuild(site).returncode == 0
+        rj = json.loads((site / "static" / "generated" / "routes" / "2026-07-14-inferred-photo-walk.json").read_text(encoding="utf-8"))
+        photos = rj["properties"].get("photos") or []
+        assert len(photos) == 1
+        assert photos[0]["file"] == "midway.jpg"
+        assert abs(photos[0]["lat"] - 56.8020) < 1e-4
+        assert abs(photos[0]["lon"] - (-5.1020)) < 1e-4
+
+
+
 

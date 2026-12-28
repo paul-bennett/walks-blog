@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
-from exif_gps import extract_image_gps
+from exif_gps import extract_image_datetime, extract_image_gps
 
 # ---------------------------------------------------------------------------
 # Constants & configurable thresholds
@@ -121,9 +121,11 @@ from walks_lib.tracks import (
     _summarize_track_points,
     _summarize_track_segments,
     clean_and_group_tracks,
+    collect_timed_track_segments,
     combine_or_group_tracks,
     format_track_gap_note,
     haversine_m,
+    infer_photo_gps_from_track,
     load_trail_ferries,
     min_points_distance_km,
     parse_fit,
@@ -1229,8 +1231,23 @@ def main():
         elif bundle_imgs:
             captions = extract_md_image_captions(body)
             ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
+            timed_track_segs: Optional[List[List[Tuple[float, float, float]]]] = None
+            has_track_files = bool(gpx_files or fit_files)
             for img_f in bundle_imgs:
                 gps = extract_image_gps(img_f)
+                if not gps and has_track_files:
+                    dt_info = extract_image_datetime(img_f)
+                    if dt_info is not None:
+                        if timed_track_segs is None:
+                            raw_segs: List[List[Tuple]] = []
+                            sanitised_gpx = (gen_static / "routes" / clean_gpx_name) if clean_gpx_name else None
+                            if sanitised_gpx is not None and sanitised_gpx.is_file():
+                                raw_segs.extend(parse_gpx(sanitised_gpx).get("segments") or [])
+                            else:
+                                for tf in gpx_files + fit_files:
+                                    raw_segs.extend(parse_track(tf).get("segments") or [])
+                            timed_track_segs = collect_timed_track_segments(raw_segs)
+                        gps = infer_photo_gps_from_track(dt_info[0], dt_info[1], timed_track_segs)
                 if not gps:
                     continue
                 matched_strip_zone = None
