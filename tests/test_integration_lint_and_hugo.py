@@ -1441,6 +1441,14 @@ Hiding the map explicitly.
     all_photos = json.loads((site / "static" / "generated" / "all_photos.json").read_text(encoding="utf-8"))
     assert any(ph.get("post_url") == "/2026/09/01/photo-only-post/" for ph in all_photos["photos"])
 
+    # show_map must be recognised by Site Lint (no unknown-frontmatter-key errors)
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    for lp in maint.get("lint_posts") or []:
+        if "photo-opt-in" in lp.get("file", "") or "hill-opt-out" in lp.get("file", ""):
+            for h in lp.get("hunks") or []:
+                for d in h.get("diags") or []:
+                    assert d["rule"] != "unknown-frontmatter-key"
+
     out = tmp_path / "public"
     assert run_hugo(site, out).returncode == 0
     assert "generated/routes/2026-09-01-photo-only-post.json" not in (out / "2026" / "09" / "01" / "photo-only-post" / "index.html").read_text(encoding="utf-8")
