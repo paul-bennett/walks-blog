@@ -43,13 +43,14 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Sequence
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 try:
     import numpy as _np
@@ -1662,6 +1663,41 @@ def _decimal_to_dms(deg: float) -> tuple[float, float, float]:
     return (float(d), float(m), float(s))
 
 
+_MAX_JPEG_EXIF_BYTES = 65500
+
+
+def _compact_exif(src: Image.Exif) -> Image.Exif:
+    """Copy essential EXIF tags (camera, dates, GPS, unique ID) into a compact EXIF block."""
+    compact = Image.Exif()
+    for tag in (271, 272, 274, 305, 306, 315, 33432):
+        val = src.get(tag)
+        if val is not None:
+            compact[tag] = val
+    compact[274] = 1
+
+    try:
+        src_exif_ifd = src.get_ifd(0x8769)
+    except Exception:
+        src_exif_ifd = None
+    if src_exif_ifd:
+        dst_exif_ifd = compact.get_ifd(0x8769)
+        for tag in (33434, 33437, 34855, 36867, 36868, 37386, 42016, 42035, 42036):
+            val = src_exif_ifd.get(tag)
+            if val is not None:
+                dst_exif_ifd[tag] = val
+
+    try:
+        src_gps_ifd = src.get_ifd(0x8825)
+    except Exception:
+        src_gps_ifd = None
+    if src_gps_ifd:
+        dst_gps_ifd = compact.get_ifd(0x8825)
+        for tag, val in src_gps_ifd.items():
+            dst_gps_ifd[tag] = val
+
+    return compact
+
+
 def build_exif_bytes(
     *,
     base_exif: Optional[Image.Exif] = None,
@@ -1675,6 +1711,8 @@ def build_exif_bytes(
     """
     Build a TIFF/EXIF byte payload (starting with b'Exif\\x00\\x00') by merging
     optional base_exif with capture date, GPS, camera make/model, and unique ID.
+    Automatically trims oversized MakerNotes/thumbnails so the result always
+    fits within JPEG's 64 KB APP1 segment limit.
     """
     exif = base_exif if base_exif is not None else Image.Exif()
     exif[274] = 1  # Normalise Orientation since pixels are already oriented
@@ -1710,7 +1748,28 @@ def build_exif_bytes(
         gps_ifd[4] = _decimal_to_dms(lon)
 
     try:
-        return exif.tobytes()
+        raw_bytes = exif.tobytes()
+    except Exception:
+        raw_bytes = None
+
+    if raw_bytes is not None and len(raw_bytes) <= _MAX_JPEG_EXIF_BYTES:
+        return raw_bytes
+
+    # EXIF exceeded JPEG's 64 KB APP1 limit (typically huge MakerNote or embedded
+    # thumbnail): strip MakerNote first, then fall back to compact essential tags.
+    try:
+        exif_ifd = exif.get_ifd(0x8769)
+        if 37500 in exif_ifd:
+            del exif_ifd[37500]  # MakerNote
+        raw_bytes = exif.tobytes()
+        if len(raw_bytes) <= _MAX_JPEG_EXIF_BYTES:
+            return raw_bytes
+    except Exception:
+        pass
+
+    try:
+        compact_bytes = _compact_exif(exif).tobytes()
+        return compact_bytes if len(compact_bytes) <= _MAX_JPEG_EXIF_BYTES else None
     except Exception:
         return None
 
@@ -1793,6 +1852,29 @@ def backfill_exif_only(
     return True
 
 
+def _ensure_readable_image(src_path: Path, tmp_dir: Path) -> Path:
+    """
+    Return a Pillow-readable path for src_path. If src_path is an HEIC/HEIF
+    image and pillow-heif is not installed, convert it via macOS's built-in
+    `sips` utility (which preserves EXIF and GPS).
+    """
+    try:
+        with Image.open(src_path):
+            return src_path
+    except UnidentifiedImageError:
+        sips = shutil.which("sips")
+        if sips and src_path.suffix.lower() in (".heic", ".heif", ".hif"):
+            converted = tmp_dir / f"{src_path.stem}_sips.jpg"
+            res = subprocess.run(
+                [sips, "-s", "format", "jpeg", str(src_path), "--out", str(converted)],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0 and converted.is_file():
+                return converted
+        raise
+
+
 def resize_for_blog(
     src_path: Path,
     dest_path: Path,
@@ -1810,70 +1892,72 @@ def resize_for_blog(
     min(w, h) == target_min_dim without upscaling, and write to dest_path.
     Returns the final (width, height).
     """
-    with Image.open(src_path) as raw:
-        exif = raw.getexif()
-        im = ImageOps.exif_transpose(raw)
+    with tempfile.TemporaryDirectory(prefix="upgrade_heic_") as conv_tmp:
+        readable_path = _ensure_readable_image(src_path, Path(conv_tmp))
+        with Image.open(readable_path) as raw:
+            exif = raw.getexif()
+            im = ImageOps.exif_transpose(raw)
 
-        if crop_box and len(crop_box) == 4:
-            x0, y0, x1, y1 = crop_box
-            w0, h0 = im.size
-            box = (
-                max(0, int(round(x0 * w0))),
-                max(0, int(round(y0 * h0))),
-                min(w0, int(round(x1 * w0))),
-                min(h0, int(round(y1 * h0))),
+            if crop_box and len(crop_box) == 4:
+                x0, y0, x1, y1 = crop_box
+                w0, h0 = im.size
+                box = (
+                    max(0, int(round(x0 * w0))),
+                    max(0, int(round(y0 * h0))),
+                    min(w0, int(round(x1 * w0))),
+                    min(h0, int(round(y1 * h0))),
+                )
+                if box[2] > box[0] + 16 and box[3] > box[1] + 16:
+                    im = im.crop(box)
+
+            w, h = im.size
+            short_side = min(w, h)
+            if short_side > target_min_dim:
+                scale = target_min_dim / float(short_side)
+                new_w = max(1, int(round(w * scale)))
+                new_h = max(1, int(round(h * scale)))
+                im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+            final_w, final_h = im.size
+            suffix = dest_path.suffix.lower()
+            buf = io.BytesIO()
+
+            exif_bytes = build_exif_bytes(
+                base_exif=exif if exif else None,
+                date_iso=date_iso,
+                gps=gps,
+                unique_id=unique_id,
+                strip_gps=strip_gps,
             )
-            if box[2] > box[0] + 16 and box[3] > box[1] + 16:
-                im = im.crop(box)
 
-        w, h = im.size
-        short_side = min(w, h)
-        if short_side > target_min_dim:
-            scale = target_min_dim / float(short_side)
-            new_w = max(1, int(round(w * scale)))
-            new_h = max(1, int(round(h * scale)))
-            im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+            if suffix in (".jpg", ".jpeg"):
+                if im.mode != "RGB":
+                    im = im.convert("RGB")
+                save_kwargs: dict[str, Any] = {
+                    "format": "JPEG",
+                    "quality": jpeg_quality,
+                    "optimize": True,
+                    "progressive": True,
+                }
+                if exif_bytes:
+                    save_kwargs["exif"] = exif_bytes
+                im.save(buf, **save_kwargs)
+                data = buf.getvalue()
+                if strip_gps:
+                    data, _ = _exif_gps.strip_jpeg_gps(data)
+            elif suffix == ".png":
+                im.save(buf, format="PNG", optimize=True)
+                data = buf.getvalue()
+                if strip_gps:
+                    data, _ = _exif_gps.strip_png_exif(data)
+            else:
+                if im.mode not in ("RGB", "RGBA"):
+                    im = im.convert("RGB")
+                im.save(buf, format="WEBP", quality=jpeg_quality)
+                data = buf.getvalue()
 
-        final_w, final_h = im.size
-        suffix = dest_path.suffix.lower()
-        buf = io.BytesIO()
-
-        exif_bytes = build_exif_bytes(
-            base_exif=exif if exif else None,
-            date_iso=date_iso,
-            gps=gps,
-            unique_id=unique_id,
-            strip_gps=strip_gps,
-        )
-
-        if suffix in (".jpg", ".jpeg"):
-            if im.mode != "RGB":
-                im = im.convert("RGB")
-            save_kwargs: dict[str, Any] = {
-                "format": "JPEG",
-                "quality": jpeg_quality,
-                "optimize": True,
-                "progressive": True,
-            }
-            if exif_bytes:
-                save_kwargs["exif"] = exif_bytes
-            im.save(buf, **save_kwargs)
-            data = buf.getvalue()
-            if strip_gps:
-                data, _ = _exif_gps.strip_jpeg_gps(data)
-        elif suffix == ".png":
-            im.save(buf, format="PNG", optimize=True)
-            data = buf.getvalue()
-            if strip_gps:
-                data, _ = _exif_gps.strip_png_exif(data)
-        else:
-            if im.mode not in ("RGB", "RGBA"):
-                im = im.convert("RGB")
-            im.save(buf, format="WEBP", quality=jpeg_quality)
-            data = buf.getvalue()
-
-        dest_path.write_bytes(data)
-        return final_w, final_h
+            dest_path.write_bytes(data)
+            return final_w, final_h
 
 
 def apply_manifest(

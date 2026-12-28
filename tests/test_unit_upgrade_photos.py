@@ -370,4 +370,37 @@ def test_apple_photos_export_falls_back_to_icloud_photos_export(tmp_path: Path):
     assert calls == [(False, True)]
 
 
+def test_build_exif_bytes_trims_oversized_makernote(tmp_path: Path):
+    """EXIF blocks exceeding JPEG's 64 KB APP1 limit are compacted while keeping dates, camera, and GPS."""
+    import exif_gps
+
+    huge = Image.Exif()
+    huge[271] = "Apple"
+    huge[272] = "iPhone 7"
+    huge_ifd = huge.get_ifd(0x8769)
+    huge_ifd[36867] = "2017:07:22 14:10:00"
+    huge_ifd[37500] = b"X" * 70000  # >64KB MakerNote
+
+    raw = upgrade_photos.build_exif_bytes(
+        base_exif=huge,
+        gps=(51.2787, 0.5217),
+        unique_id="test-uuid-123",
+    )
+    assert raw is not None
+    assert len(raw) <= upgrade_photos._MAX_JPEG_EXIF_BYTES
+
+    # Verify Pillow can save it into a JPEG without raising "EXIF data is too long"
+    out = tmp_path / "trimmed.jpg"
+    _make_textured_image((200, 150)).save(out, format="JPEG", quality=85, exif=raw)
+    with Image.open(out) as im:
+        e = im.getexif()
+        assert e.get(271) == "Apple"
+        assert e.get(272) == "iPhone 7"
+        assert e.get_ifd(0x8769).get(36867) == "2017:07:22 14:10:00"
+        assert e.get_ifd(0x8769).get(42016) == "test-uuid-123"
+    gps = exif_gps.extract_image_gps(out)
+    assert gps is not None and abs(gps[0] - 51.2787) < 0.001
+
+
+
 
