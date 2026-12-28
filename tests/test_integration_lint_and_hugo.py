@@ -1535,5 +1535,15 @@ categories: ["Walks"]
     assert unused == []
 
 
+def test_prebuild_live_prints_lint_summary_instead_of_distance_discrepancies(tmp_path: Path):
+    """Live (non-staging) prebuild omits the old Distance discrepancies list and prints the Site lint summary without writing maintenance.json."""
+    site = create_rich_site(tmp_path)
+    res = run_prebuild(site)
+    assert res.returncode == 0
+    assert "Distance discrepancies (" not in res.stdout
+    assert "Site lint:" in res.stdout
+    assert not (site / "data" / "generated" / "maintenance.json").exists()
+
+
 
 
