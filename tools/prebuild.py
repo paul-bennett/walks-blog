@@ -1242,10 +1242,10 @@ def main():
                             raw_segs: List[List[Tuple]] = []
                             sanitised_gpx = (gen_static / "routes" / clean_gpx_name) if clean_gpx_name else None
                             if sanitised_gpx is not None and sanitised_gpx.is_file():
-                                raw_segs.extend(parse_gpx(sanitised_gpx).get("segments") or [])
+                                raw_segs.extend(parse_gpx(sanitised_gpx).get("raw_segments") or [])
                             else:
                                 for tf in gpx_files + fit_files:
-                                    raw_segs.extend(parse_track(tf).get("segments") or [])
+                                    raw_segs.extend(parse_track(tf).get("raw_segments") or [])
                             timed_track_segs = collect_timed_track_segments(raw_segs)
                         gps = infer_photo_gps_from_track(dt_info[0], dt_info[1], timed_track_segs)
                 if not gps:
