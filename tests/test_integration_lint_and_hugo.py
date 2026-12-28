@@ -1443,10 +1443,10 @@ Hiding the map explicitly.
 
     out = tmp_path / "public"
     assert run_hugo(site, out).returncode == 0
-    assert 'class="walk-map"' not in (out / "2026" / "09" / "01" / "photo-only-post" / "index.html").read_text(encoding="utf-8")
-    assert 'class="walk-map"' in (out / "2026" / "09" / "02" / "photo-opt-in" / "index.html").read_text(encoding="utf-8")
-    assert 'class="walk-map"' in (out / "2026" / "09" / "03" / "hill-only-post" / "index.html").read_text(encoding="utf-8")
-    assert 'class="walk-map"' not in (out / "2026" / "09" / "04" / "hill-opt-out" / "index.html").read_text(encoding="utf-8")
+    assert "generated/routes/2026-09-01-photo-only-post.json" not in (out / "2026" / "09" / "01" / "photo-only-post" / "index.html").read_text(encoding="utf-8")
+    assert "generated/routes/2026-09-02-photo-opt-in.json" in (out / "2026" / "09" / "02" / "photo-opt-in" / "index.html").read_text(encoding="utf-8")
+    assert "generated/routes/2026-09-03-hill-only-post.json" in (out / "2026" / "09" / "03" / "hill-only-post" / "index.html").read_text(encoding="utf-8")
+    assert "generated/routes/2026-09-04-hill-opt-out.json" not in (out / "2026" / "09" / "04" / "hill-opt-out" / "index.html").read_text(encoding="utf-8")
 
 
 
