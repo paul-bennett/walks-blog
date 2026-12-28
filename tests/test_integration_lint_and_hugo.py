@@ -1522,7 +1522,7 @@ categories: ["Walks"]
 
     assert extract_md_image_captions(body) == {"st-govans.jpg": "[St Govan's Chapel]"}
 
-    assert run_prebuild(site, staging=True).returncode == 0
+    assert run_prebuild(site, "--staging").returncode == 0
     maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
     unused = [
         d
