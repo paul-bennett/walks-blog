@@ -269,9 +269,12 @@ def test_infer_photo_gps_from_track_interpolation_bst_and_bounds():
     explicit_hit = infer_photo_gps_from_track(datetime(2024, 7, 14, 12, 2, 0, tzinfo=tz2), True, timed)
     assert explicit_hit == bst_hit
 
-    # Naive UTC fallback: camera left on GMT/UTC during summer (10:02:00 -> 09:02Z misses, falls back to 10:02Z)
-    utc_fallback = infer_photo_gps_from_track(datetime(2024, 7, 14, 10, 2, 0), False, timed)
-    assert utc_fallback == bst_hit
+    # Explicit UTC offset (+00:00): 10:02:00+00:00 -> 10:02:00Z
+    explicit_utc = infer_photo_gps_from_track(datetime(2024, 7, 14, 10, 2, 0, tzinfo=timezone.utc), True, timed)
+    assert explicit_utc == bst_hit
+
+    # Naive BST photo taken before the walk (10:02:00 BST = 09:02Z) must NOT silently fall back to 10:02Z UTC
+    assert infer_photo_gps_from_track(datetime(2024, 7, 14, 10, 2, 0), False, timed) is None
 
     # Endpoint snap within 180s before track start (10:58:00 BST -> 09:58:00Z, 120s before 10:00Z)
     snap_hit = infer_photo_gps_from_track(datetime(2024, 7, 14, 10, 58, 0), False, timed)

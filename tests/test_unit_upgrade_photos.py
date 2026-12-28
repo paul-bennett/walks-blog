@@ -402,5 +402,32 @@ def test_build_exif_bytes_trims_oversized_makernote(tmp_path: Path):
     assert gps is not None and abs(gps[0] - 51.2787) < 0.001
 
 
+def test_build_exif_bytes_preserves_existing_datetime_and_writes_utc_offset(tmp_path: Path):
+    """Existing DateTimeOriginal is preserved; missing dates filled from UTC date_iso get OffsetTimeOriginal=+00:00."""
+    import exif_gps
 
+    # 1. Existing local BST DateTimeOriginal must NOT be overwritten by UTC date_iso
+    existing = Image.Exif()
+    existing.get_ifd(0x8769)[36867] = "2015:10:03 12:44:43"
+    raw_preserved = upgrade_photos.build_exif_bytes(
+        base_exif=existing,
+        date_iso="2015-10-03T11:44:43",
+    )
+    assert raw_preserved is not None
+    p1 = tmp_path / "preserved.jpg"
+    _make_textured_image((120, 90)).save(p1, format="JPEG", quality=85, exif=raw_preserved)
+    dt1 = exif_gps.extract_image_datetime(p1)
+    assert dt1 == (datetime.datetime(2015, 10, 3, 12, 44, 43), False)
 
+    # 2. Missing DateTimeOriginal filled from UTC date_iso must include explicit +00:00 offset
+    raw_filled = upgrade_photos.build_exif_bytes(
+        base_exif=Image.Exif(),
+        date_iso="2015-10-03T11:44:43",
+    )
+    assert raw_filled is not None
+    p2 = tmp_path / "filled.jpg"
+    _make_textured_image((120, 90)).save(p2, format="JPEG", quality=85, exif=raw_filled)
+    dt2 = exif_gps.extract_image_datetime(p2)
+    assert dt2 is not None
+    assert dt2[1] is True
+    assert dt2[0] == datetime.datetime(2015, 10, 3, 11, 44, 43, tzinfo=datetime.timezone.utc)

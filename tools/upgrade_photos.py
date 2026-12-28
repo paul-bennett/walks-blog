@@ -1681,7 +1681,7 @@ def _compact_exif(src: Image.Exif) -> Image.Exif:
         src_exif_ifd = None
     if src_exif_ifd:
         dst_exif_ifd = compact.get_ifd(0x8769)
-        for tag in (33434, 33437, 34855, 36867, 36868, 37386, 42016, 42035, 42036):
+        for tag in (33434, 33437, 34855, 36867, 36868, 36880, 36881, 36882, 37386, 42016, 42035, 42036):
             val = src_exif_ifd.get(tag)
             if val is not None:
                 dst_exif_ifd[tag] = val
@@ -1723,16 +1723,26 @@ def build_exif_bytes(
         exif[272] = camera_model
 
     if date_iso:
-        try:
-            dt = _to_naive_utc(datetime.datetime.fromisoformat(date_iso.replace("Z", "+00:00")))
-        except ValueError:
-            dt = None
-        if dt is not None:
-            exif_str = dt.strftime("%Y:%m:%d %H:%M:%S")
-            exif[306] = exif_str  # DateTime
-            exif_ifd = exif.get_ifd(0x8769)
-            exif_ifd[36867] = exif_str  # DateTimeOriginal
-            exif_ifd[36868] = exif_str  # DateTimeDigitized
+        exif_ifd = exif.get_ifd(0x8769)
+        if not exif_ifd.get(36867):
+            try:
+                dt = _to_naive_utc(datetime.datetime.fromisoformat(date_iso.replace("Z", "+00:00")))
+            except ValueError:
+                dt = None
+            if dt is not None:
+                exif_str = dt.strftime("%Y:%m:%d %H:%M:%S")
+                if not exif.get(306):
+                    exif[306] = exif_str  # DateTime
+                exif_ifd[36867] = exif_str  # DateTimeOriginal
+                if not exif_ifd.get(36868):
+                    exif_ifd[36868] = exif_str  # DateTimeDigitized
+                # Record explicit UTC offset so downstream readers don't reinterpret as local time (e.g. BST)
+                if not exif_ifd.get(36881):
+                    exif_ifd[36881] = "+00:00"  # OffsetTimeOriginal
+                if not exif_ifd.get(36882):
+                    exif_ifd[36882] = "+00:00"  # OffsetTimeDigitized
+                if not exif_ifd.get(36880):
+                    exif_ifd[36880] = "+00:00"  # OffsetTime
 
     if unique_id:
         exif_ifd = exif.get_ifd(0x8769)
