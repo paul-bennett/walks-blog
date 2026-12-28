@@ -1522,17 +1522,15 @@ categories: ["Walks"]
 
     assert extract_md_image_captions(body) == {"st-govans.jpg": "[St Govan's Chapel]"}
 
-    assert run_prebuild(site).returncode == 0
+    assert run_prebuild(site, staging=True).returncode == 0
     maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
-    post_lint = [
-        entry for entry in maint.get("lint_posts", [])
-        if "escaped-alt-post" in str(entry.get("url", ""))
-    ]
     unused = [
-        issue
-        for entry in post_lint
-        for issue in entry.get("issues", [])
-        if issue.get("rule") == "unused-bundle-file"
+        d
+        for lp in (maint.get("lint_posts") or [])
+        if "escaped-alt-post" in str(lp.get("file", "")) or "escaped-alt-post" in str(lp.get("url", ""))
+        for h in (lp.get("hunks") or [])
+        for d in (h.get("diags") or [])
+        if d.get("rule") == "unused-bundle-file"
     ]
     assert unused == []
 
