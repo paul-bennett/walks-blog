@@ -244,3 +244,40 @@ def test_match_gpx_to_hills_scales_with_spatial_grid():
     assert order["200"] == 12000
     assert "300" in order
 
+
+def test_infer_photo_gps_from_track_interpolation_bst_and_bounds():
+    from datetime import datetime, timedelta, timezone
+    from walks_lib.tracks import collect_timed_track_segments, infer_photo_gps_from_track
+
+    # Summer walk (July = UK BST = UTC+1): 10:00Z to 12:00Z
+    seg = [
+        (56.8000, -5.1000, 100.0, "2024-07-14T10:00:00Z"),
+        (56.8040, -5.1040, 120.0, "2024-07-14T10:04:00Z"),
+        (56.8200, -5.1200, 300.0, "2024-07-14T11:00:00Z"),
+        (56.8240, -5.1240, 320.0, "2024-07-14T11:04:00Z"),
+    ]
+    timed = collect_timed_track_segments([seg])
+
+    # Naive local BST 11:02:00 -> 10:02:00Z (halfway between 10:00Z and 10:04Z, NOT 11:02Z!)
+    bst_hit = infer_photo_gps_from_track(datetime(2024, 7, 14, 11, 2, 0), False, timed)
+    assert bst_hit is not None
+    assert abs(bst_hit[0] - 56.8020) < 1e-5
+    assert abs(bst_hit[1] - (-5.1020)) < 1e-5
+
+    # Explicit offset (+02:00): 12:02:00+02:00 -> 10:02:00Z
+    tz2 = timezone(timedelta(hours=2))
+    explicit_hit = infer_photo_gps_from_track(datetime(2024, 7, 14, 12, 2, 0, tzinfo=tz2), True, timed)
+    assert explicit_hit == bst_hit
+
+    # Naive UTC fallback: camera left on GMT/UTC during summer (10:02:00 -> 09:02Z misses, falls back to 10:02Z)
+    utc_fallback = infer_photo_gps_from_track(datetime(2024, 7, 14, 10, 2, 0), False, timed)
+    assert utc_fallback == bst_hit
+
+    # Endpoint snap within 180s before track start (10:58:00 BST -> 09:58:00Z, 120s before 10:00Z)
+    snap_hit = infer_photo_gps_from_track(datetime(2024, 7, 14, 10, 58, 0), False, timed)
+    assert snap_hit == (56.8, -5.1)
+
+    # Too far outside track (>180s before start) -> None
+    assert infer_photo_gps_from_track(datetime(2024, 7, 14, 10, 50, 0), False, timed) is None
+
+

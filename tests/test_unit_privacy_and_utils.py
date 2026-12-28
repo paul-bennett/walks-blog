@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import check_scheduled
@@ -179,3 +179,34 @@ def test_find_ferries_offline_detects_crossing(tmp_path: Path):
     assert report["title"] == "Port A → Port B"
     assert report["mentions_ferry"] is True
     assert report["gap_matches"]
+
+
+def test_extract_image_datetime_with_and_without_offset(tmp_path: Path):
+    import pytest
+    PIL = pytest.importorskip("PIL.Image")
+
+    # Naive DateTimeOriginal
+    p1 = tmp_path / "naive.jpg"
+    ex1 = PIL.Exif()
+    ex1.get_ifd(0x8769)[36867] = "2024:07:14 11:02:00"
+    PIL.new("RGB", (8, 8), (10, 20, 30)).save(p1, format="JPEG", exif=ex1.tobytes())
+    res1 = exif_gps.extract_image_datetime(p1)
+    assert res1 is not None
+    dt1, has_off1 = res1
+    assert has_off1 is False
+    assert dt1 == datetime(2024, 7, 14, 11, 2, 0)
+
+    # Explicit OffsetTimeOriginal (+01:00)
+    p2 = tmp_path / "offset.jpg"
+    ex2 = PIL.Exif()
+    ifd2 = ex2.get_ifd(0x8769)
+    ifd2[36867] = "2024:07:14 11:02:00"
+    ifd2[36881] = "+01:00"
+    PIL.new("RGB", (8, 8), (10, 20, 30)).save(p2, format="JPEG", exif=ex2.tobytes())
+    res2 = exif_gps.extract_image_datetime(p2)
+    assert res2 is not None
+    dt2, has_off2 = res2
+    assert has_off2 is True
+    assert dt2.utcoffset() == timedelta(hours=1)
+    assert dt2.astimezone(timezone.utc) == datetime(2024, 7, 14, 10, 2, 0, tzinfo=timezone.utc)
+
