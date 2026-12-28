@@ -343,3 +343,31 @@ def test_composite_multi_folder_with_subdirectories_and_source_resolution(tmp_pa
         assert min(im.size) == 1600
 
 
+def test_apple_photos_export_falls_back_to_icloud_photos_export(tmp_path: Path):
+    """iCloud-only photos (missing locally) fall back to use_photos_export=True instead of raising FileNotFoundError."""
+    calls: list[tuple[bool, bool]] = []
+
+    class FakeCloudPhoto:
+        uuid = "CE79411B-2A9D-483F-9AF8-0FCCC4150DA6"
+        path = None
+        path_edited = None
+        ismissing = True
+        hasadjustments = False
+
+        def export(self, dest, *, edited=False, use_photos_export=False, overwrite=True):
+            calls.append((edited, use_photos_export))
+            if not use_photos_export:
+                raise FileNotFoundError("file is missing")
+            out = Path(dest) / "downloaded.jpg"
+            out.write_bytes(b"fake-jpg")
+            return [str(out)]
+
+    backend = object.__new__(upgrade_photos.ApplePhotosBackend)
+    backend._osx_by_uuid = {FakeCloudPhoto.uuid: FakeCloudPhoto()}
+
+    exported = backend.export_photo(FakeCloudPhoto.uuid, tmp_path / "out")
+    assert exported is not None and exported.name == "downloaded.jpg"
+    assert calls == [(False, True)]
+
+
+
