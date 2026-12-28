@@ -1442,12 +1442,12 @@ Hiding the map explicitly.
     assert any(ph.get("post_url") == "/2026/09/01/photo-only-post/" for ph in all_photos["photos"])
 
     # show_map must be recognised by Site Lint (no unknown-frontmatter-key errors)
-    site_lint = json.loads((site / "data" / "generated" / "site_lint.json").read_text(encoding="utf-8"))
-    unknown_keys = [
-        item for item in site_lint.get("items", [])
-        if item.get("rule") == "unknown-frontmatter-key" and "show_map" in (item.get("message") or "")
-    ]
-    assert not unknown_keys
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    for lp in maint.get("lint_posts") or []:
+        if "photo-opt-in" in lp.get("file", "") or "hill-opt-out" in lp.get("file", ""):
+            for h in lp.get("hunks") or []:
+                for d in h.get("diags") or []:
+                    assert d["rule"] != "unknown-frontmatter-key"
 
     out = tmp_path / "public"
     assert run_hugo(site, out).returncode == 0
