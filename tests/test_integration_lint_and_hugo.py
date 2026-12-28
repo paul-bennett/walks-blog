@@ -1352,4 +1352,38 @@ Walk then cycle then walk.
         assert [t["kind"] for t in tr4] == ["cycle", "boot"]
 
 
+def test_post_without_track_log_does_not_render_map(tmp_path: Path):
+    """Posts with geotagged photos (or places/hills) but no track log must not render a post-page map."""
+    site = create_rich_site(tmp_path)
+    p = site / "content" / "posts" / "2026" / "09" / "01" / "photo-only-post"
+    p.mkdir(parents=True)
+    (p / "view.jpg").write_bytes(make_real_jpeg_with_gps(56.8198, -5.1052))
+    (p / "index.md").write_text(
+        """---
+title: "Photo Only Post"
+slug: "photo-only-post"
+date: 2026-09-01T12:00:00Z
+categories: ["Walks"]
+---
+
+![Summit view](view.jpg)
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    routes = json.loads((site / "data" / "generated" / "routes.json").read_text(encoding="utf-8"))
+    assert "/2026/09/01/photo-only-post/" not in routes
+    assert not (site / "static" / "generated" / "routes" / "2026-09-01-photo-only-post.json").exists()
+
+    # Geotagged photos still appear on the staging maintenance photo map
+    all_photos = json.loads((site / "static" / "generated" / "all_photos.json").read_text(encoding="utf-8"))
+    assert any(ph.get("post_url") == "/2026/09/01/photo-only-post/" for ph in all_photos["photos"])
+
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+    post_html = (out / "2026" / "09" / "01" / "photo-only-post" / "index.html").read_text(encoding="utf-8")
+    assert 'class="walk-map"' not in post_html
+
+
 

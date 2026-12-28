@@ -1742,7 +1742,8 @@ def main():
         has_places = bool(place_markers)
         has_hills = bool(hill_markers)
         has_near_miss_hills = bool(near_miss_markers)
-        if has_track or has_ferries or has_photos or has_places or has_hills or has_near_miss_hills:
+        # Only emit a post-page map & route entry when the post has a track log
+        if has_track:
             rkey = p["route_key"]
             gap_note = format_track_gap_note(p.get("track_gaps") or [])
             routes_index[p["url"]] = {
