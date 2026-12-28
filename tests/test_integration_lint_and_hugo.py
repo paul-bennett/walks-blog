@@ -1465,14 +1465,14 @@ def test_prebuild_infers_photo_gps_from_track_fresh_and_cached(tmp_path: Path):
     site = create_rich_site(tmp_path)
     p = site / "content" / "posts" / "2026" / "07" / "14" / "inferred-photo-walk"
     p.mkdir(parents=True)
-    # Summer track: 10:00Z to 10:04Z (away from conftest Home Zone at 56.8000, -5.1000)
+    # Summer track: 10:00Z to 10:04Z (~253 m apart, below INTRA_SEG_JUMP_M=500m, away from Home Zone)
     seg = [
         (56.9000, -5.2000, 100.0, "2026-07-14T10:00:00Z"),
-        (56.9040, -5.2040, 120.0, "2026-07-14T10:04:00Z"),
+        (56.9020, -5.2020, 120.0, "2026-07-14T10:04:00Z"),
     ]
     (p / "route.gpx").write_text(make_gpx([seg]), encoding="utf-8")
 
-    # Untagged JPEG with naive UK BST DateTimeOriginal (11:02:00 BST = 10:02:00Z -> midpoint 56.902, -5.202)
+    # Untagged JPEG with naive UK BST DateTimeOriginal (11:02:00 BST = 10:02:00Z -> midpoint 56.901, -5.201)
     ex = PIL.Exif()
     ex.get_ifd(0x8769)[36867] = "2026:07:14 11:02:00"
     PIL.new("RGB", (64, 48), (80, 120, 160)).save(p / "midway.jpg", format="JPEG", exif=ex.tobytes())
@@ -1495,8 +1495,8 @@ categories: ["Walks"]
         photos = rj["properties"].get("photos") or []
         assert len(photos) == 1
         assert photos[0]["file"] == "midway.jpg"
-        assert abs(photos[0]["lat"] - 56.9020) < 1e-4
-        assert abs(photos[0]["lon"] - (-5.2020)) < 1e-4
+        assert abs(photos[0]["lat"] - 56.9010) < 1e-4
+        assert abs(photos[0]["lon"] - (-5.2010)) < 1e-4
 
 
 
