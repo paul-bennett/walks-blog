@@ -1112,7 +1112,9 @@ def infer_photo_gps_from_track(
     - Uses the explicit EXIF timezone offset when present (OffsetTimeOriginal).
     - Otherwise interprets naive EXIF local timestamps in ``default_tz`` (handling
       UK GMT/BST automatically so summer photos are not shifted 1 hour along the
-      track), falling back to raw UTC only if ``default_tz`` misses the track.
+      track). Does not silently fall back to raw UTC if ``default_tz`` misses,
+      which would otherwise misplace photos taken during indoor GPS dropouts or
+      just before/after a walk.
     - Linearly interpolates between bracketing track points up to ``max_interp_gap_s``
       apart, or snaps to the nearest track point within ``max_endpoint_delta_s``.
     """
@@ -1156,24 +1158,16 @@ def infer_photo_gps_from_track(
             return round(best_snap[1], 6), round(best_snap[2], 6)
         return None
 
-    candidate_epochs: List[float] = []
     if has_explicit_offset and photo_dt.tzinfo is not None:
-        candidate_epochs.append(photo_dt.timestamp())
+        epoch_t = photo_dt.timestamp()
     else:
         naive = photo_dt.replace(tzinfo=None)
         try:
             tz_local = ZoneInfo(default_tz)
-            candidate_epochs.append(naive.replace(tzinfo=tz_local).timestamp())
+            epoch_t = naive.replace(tzinfo=tz_local).timestamp()
         except Exception:
-            pass
-        utc_ts = naive.replace(tzinfo=timezone.utc).timestamp()
-        if not candidate_epochs or abs(utc_ts - candidate_epochs[0]) > 1e-3:
-            candidate_epochs.append(utc_ts)
+            epoch_t = naive.replace(tzinfo=timezone.utc).timestamp()
 
-    for epoch_t in candidate_epochs:
-        hit = _lookup(epoch_t)
-        if hit is not None:
-            return hit
-    return None
+    return _lookup(epoch_t)
 
 
