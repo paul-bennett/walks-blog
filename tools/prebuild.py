@@ -598,7 +598,6 @@ def main():
     unknown_category_posts: List[Dict] = []
     all_photo_markers: List[Dict] = []
     near_miss_report = []
-    discrepancies = []
     distance_discrepancies: List[Dict] = []
 
     md_files = sorted(posts_dir.rglob("index.md"))
@@ -1146,7 +1145,6 @@ def main():
                     and diff_mi / d_mi > DISTANCE_DISCREPANCY_MIN_RATIO
                     and not should_ignore_maintenance(fm, "distance-discrepancy")
                 ):
-                    discrepancies.append(f"{url}: front matter {d_mi:.2f} mi vs track {track_mi:.2f} mi")
                     distance_discrepancies.append(
                         {
                             "date": date_ymd,
@@ -2595,10 +2593,6 @@ def main():
     print(f"  {len(places_index)} places")
     print(f"  {len(all_route_features)} GPX routes ({routes_cached} cached, {routes_rebuilt} rebuilt)")
     print(f"  {len(ascents_by_hill)} bagged hills")
-    if discrepancies:
-        print(f"Distance discrepancies ({len(discrepancies)}):")
-        for d in discrepancies[:20]:
-            print("  -", d)
     print_lint_summary(lint_summary)
 
 
