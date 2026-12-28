@@ -1535,14 +1535,21 @@ categories: ["Walks"]
     assert unused == []
 
 
-def test_prebuild_live_prints_lint_summary_instead_of_distance_discrepancies(tmp_path: Path):
-    """Live (non-staging) prebuild omits the old Distance discrepancies list and prints the Site lint summary without writing maintenance.json."""
+def test_prebuild_omits_distance_discrepancies_and_runs_lint_only_on_staging(tmp_path: Path):
+    """Prebuild omits the old Distance discrepancies list; Site lint summary only runs on --staging builds."""
     site = create_rich_site(tmp_path)
-    res = run_prebuild(site)
-    assert res.returncode == 0
-    assert "Distance discrepancies (" not in res.stdout
-    assert "Site lint:" in res.stdout
+
+    live = run_prebuild(site)
+    assert live.returncode == 0
+    assert "Distance discrepancies (" not in live.stdout
+    assert "Site lint:" not in live.stdout
     assert not (site / "data" / "generated" / "maintenance.json").exists()
+
+    staging = run_prebuild(site, "--staging")
+    assert staging.returncode == 0
+    assert "Distance discrepancies (" not in staging.stdout
+    assert "Site lint:" in staging.stdout
+    assert (site / "data" / "generated" / "maintenance.json").is_file()
 
 
 
