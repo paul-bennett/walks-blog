@@ -17,4 +17,6 @@ tags: []
 # subtitle: ""
 # DoBIH hill numbers (pre-filled from route.gpx by tools/prebuild.py):
 # hills: []
+# Post map override (defaults to showing a map only when a track log or hills are present):
+# show_map: true
 ---

@@ -1352,4 +1352,101 @@ Walk then cycle then walk.
         assert [t["kind"] for t in tr4] == ["cycle", "boot"]
 
 
+def test_post_without_track_log_does_not_render_map(tmp_path: Path):
+    """By default only posts with a track log or hills get a post-page map; show_map: true/false overrides."""
+    from conftest import make_real_jpeg_with_gps
+
+    site = create_rich_site(tmp_path)
+
+    # 1. Trackless post with geotagged photo only (default: no map)
+    p1 = site / "content" / "posts" / "2026" / "09" / "01" / "photo-only-post"
+    p1.mkdir(parents=True)
+    (p1 / "view.jpg").write_bytes(make_real_jpeg_with_gps(56.8198, -5.1052))
+    (p1 / "index.md").write_text(
+        """---
+title: "Photo Only Post"
+slug: "photo-only-post"
+date: 2026-09-01T12:00:00Z
+categories: ["Walks"]
+---
+
+![Summit view](view.jpg)
+""",
+        encoding="utf-8",
+    )
+
+    # 2. Trackless post with geotagged photo + show_map: true (opt-in: shows map)
+    p2 = site / "content" / "posts" / "2026" / "09" / "02" / "photo-opt-in"
+    p2.mkdir(parents=True)
+    (p2 / "view.jpg").write_bytes(make_real_jpeg_with_gps(56.8198, -5.1052))
+    (p2 / "index.md").write_text(
+        """---
+title: "Photo Opt In"
+slug: "photo-opt-in"
+date: 2026-09-02T12:00:00Z
+categories: ["Walks"]
+show_map: true
+---
+
+![Summit view](view.jpg)
+""",
+        encoding="utf-8",
+    )
+
+    # 3. Trackless post with hills (default: shows map)
+    p3 = site / "content" / "posts" / "2026" / "09" / "03" / "hill-only-post"
+    p3.mkdir(parents=True)
+    (p3 / "index.md").write_text(
+        """---
+title: "Hill Only Post"
+slug: "hill-only-post"
+date: 2026-09-03T12:00:00Z
+categories: ["Walks"]
+hills: [1001]
+---
+
+Climbed Ben Example without a GPS.
+""",
+        encoding="utf-8",
+    )
+
+    # 4. Hill post with show_map: false (opt-out: hides map)
+    p4 = site / "content" / "posts" / "2026" / "09" / "04" / "hill-opt-out"
+    p4.mkdir(parents=True)
+    (p4 / "index.md").write_text(
+        """---
+title: "Hill Opt Out"
+slug: "hill-opt-out"
+date: 2026-09-04T12:00:00Z
+categories: ["Walks"]
+hills: [1001]
+show_map: false
+---
+
+Hiding the map explicitly.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    routes = json.loads((site / "data" / "generated" / "routes.json").read_text(encoding="utf-8"))
+    assert "/2026/09/01/photo-only-post/" not in routes
+    assert "/2026/09/02/photo-opt-in/" in routes
+    assert "/2026/09/03/hill-only-post/" in routes
+    assert "/2026/09/04/hill-opt-out/" not in routes
+    assert not (site / "static" / "generated" / "routes" / "2026-09-01-photo-only-post.json").exists()
+    assert (site / "static" / "generated" / "routes" / "2026-09-02-photo-opt-in.json").is_file()
+
+    # Geotagged photos still appear on the staging maintenance photo map
+    all_photos = json.loads((site / "static" / "generated" / "all_photos.json").read_text(encoding="utf-8"))
+    assert any(ph.get("post_url") == "/2026/09/01/photo-only-post/" for ph in all_photos["photos"])
+
+    out = tmp_path / "public"
+    assert run_hugo(site, out).returncode == 0
+    assert "generated/routes/2026-09-01-photo-only-post.json" not in (out / "2026" / "09" / "01" / "photo-only-post" / "index.html").read_text(encoding="utf-8")
+    assert "generated/routes/2026-09-02-photo-opt-in.json" in (out / "2026" / "09" / "02" / "photo-opt-in" / "index.html").read_text(encoding="utf-8")
+    assert "generated/routes/2026-09-03-hill-only-post.json" in (out / "2026" / "09" / "03" / "hill-only-post" / "index.html").read_text(encoding="utf-8")
+    assert "generated/routes/2026-09-04-hill-opt-out.json" not in (out / "2026" / "09" / "04" / "hill-opt-out" / "index.html").read_text(encoding="utf-8")
+
+
 

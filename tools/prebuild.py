@@ -669,6 +669,8 @@ def main():
         else:
             post_cats = []
         strip_loc = bool(fm.get("strip_location", False))
+        raw_show_map = fm.get("show_map", None)
+        show_map: Optional[bool] = raw_show_map if isinstance(raw_show_map, bool) else None
         track_color, track_color_label, track_color_groups = resolve_track_color_groups(fm, post_cats)
 
         # Check for GPX or Garmin FIT tracks in page bundle (prefer GPX if both formats exist)
@@ -1432,6 +1434,7 @@ def main():
                 "draft": bool(fm.get("draft", False)),
                 "unpublished": unpublished,
                 "strip_location": strip_loc,
+                "show_map": show_map,
                 "categories": post_cats,
                 "tags": fm.get("tags") if isinstance(fm.get("tags"), list) else [],
                 "walks": post_walks,
@@ -1742,7 +1745,15 @@ def main():
         has_places = bool(place_markers)
         has_hills = bool(hill_markers)
         has_near_miss_hills = bool(near_miss_markers)
-        if has_track or has_ferries or has_photos or has_places or has_hills or has_near_miss_hills:
+        has_any_map_data = has_track or has_ferries or has_photos or has_places or has_hills or has_near_miss_hills
+        if p["show_map"] is False:
+            emit_post_map = False
+        elif p["show_map"] is True:
+            emit_post_map = has_any_map_data
+        else:
+            # Default: only show a post-page map when the post has a track log or hills
+            emit_post_map = has_track or has_hills
+        if emit_post_map:
             rkey = p["route_key"]
             gap_note = format_track_gap_note(p.get("track_gaps") or [])
             routes_index[p["url"]] = {
