@@ -1354,6 +1354,8 @@ Walk then cycle then walk.
 
 def test_post_without_track_log_does_not_render_map(tmp_path: Path):
     """Posts with geotagged photos (or places/hills) but no track log must not render a post-page map."""
+    from conftest import make_real_jpeg_with_gps
+
     site = create_rich_site(tmp_path)
     p = site / "content" / "posts" / "2026" / "09" / "01" / "photo-only-post"
     p.mkdir(parents=True)
