@@ -20,7 +20,7 @@ def extract_md_image_captions(body: str) -> Dict[str, str]:
     captions: Dict[str, str] = {}
     for alt, target in _MD_IMG_RE.findall(body or ""):
         fname = Path(target.strip("<>")).name.lower()
-        alt_clean = alt.strip()
+        alt_clean = alt.replace(r"\[", "[").replace(r"\]", "]").strip()
         if fname and alt_clean and fname not in captions:
             captions[fname] = alt_clean
     return captions

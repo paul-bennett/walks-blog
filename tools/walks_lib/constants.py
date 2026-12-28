@@ -152,7 +152,7 @@ LINT_TOOLTIP_MAX_ITEMS = 8                     # Max diagnostic lines shown in s
 # Visual defaults
 DEFAULT_TRACK_COLOR = "#7c3aed"
 
-_MD_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)")
+_MD_IMG_RE = re.compile(r"!\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)")
 _IMG_EXTS = (".jpg", ".jpeg", ".png")
 
 

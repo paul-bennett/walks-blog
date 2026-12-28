@@ -1499,5 +1499,43 @@ categories: ["Walks"]
         assert abs(photos[0]["lon"] - (-5.2010)) < 1e-4
 
 
+def test_lint_recognises_escaped_brackets_in_image_alt(tmp_path: Path):
+    """Markdown images with escaped brackets in alt text (![\\[Caption\\]](img.jpg)) are recognised as used."""
+    from walks_lib.utils import extract_md_image_captions
+
+    site = create_rich_site(tmp_path)
+    p = site / "content" / "posts" / "2026" / "08" / "01" / "escaped-alt-post"
+    p.mkdir(parents=True)
+    (p / "st-govans.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    body = "![\\[St Govan's Chapel\\]](st-govans.jpg)\n"
+    (p / "index.md").write_text(
+        """---
+title: "Escaped Alt Post"
+slug: "escaped-alt-post"
+date: 2026-08-01T12:00:00Z
+categories: ["Walks"]
+---
+
+""" + body,
+        encoding="utf-8",
+    )
+
+    assert extract_md_image_captions(body) == {"st-govans.jpg": "[St Govan's Chapel]"}
+
+    assert run_prebuild(site).returncode == 0
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    post_lint = [
+        entry for entry in maint.get("lint_posts", [])
+        if "escaped-alt-post" in str(entry.get("url", ""))
+    ]
+    unused = [
+        issue
+        for entry in post_lint
+        for issue in entry.get("issues", [])
+        if issue.get("rule") == "unused-bundle-file"
+    ]
+    assert unused == []
+
+
 
 

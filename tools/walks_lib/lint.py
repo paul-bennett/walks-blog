@@ -340,7 +340,7 @@ def run_staging_maintenance(
         _FENCE_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
         _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
         _RELREF_RE = re.compile(r"\{\{[<%]\s*(relref|ref)\s+[\"']([^\"']+)[\"']\s*[>%]\}\}")
-        _MD_LINK_RE = re.compile(r"(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+        _MD_LINK_RE = re.compile(r"(!?)\[(?:\\.|[^\]\\])*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
         _HTML_LINK_RE = re.compile(r"<(a|img)\b[^>]*?\b(href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 
         def _is_external_or_skip(raw_u: str) -> bool:
@@ -871,7 +871,7 @@ def run_staging_maintenance(
         if base_url_host and base_url_host not in ("example.org", "localhost", "127.0.0.1"):
             legacy_hosts.add(base_url_host)
 
-        _MD_IMG_FULL_RE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+        _MD_IMG_FULL_RE = re.compile(r"!\[((?:\\.|[^\]\\])*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
         _HTML_IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE)
         _ATTR_SRC_RE = re.compile(r'\bsrc\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
         _ATTR_ALT_RE = re.compile(r'\balt\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
