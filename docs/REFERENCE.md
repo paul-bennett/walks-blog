@@ -72,8 +72,8 @@ Customise Site Lint thresholds and allow-lists (see [`docs/LINTING.md`](LINTING.
 | `walk_nav` | map | Optional per-walk navigation override (`walk_nav: { <walk-slug>: { prev: ..., next: ..., branch: ... } }`) where `prev`/`next` accept a stage URL/slug, list of URLs/slugs, or `[]` to suppress. |
 | `distance_mi` / `distance_km` | number | Walk distance (supply either; the other is calculated automatically). |
 | `ascent_m` | number | Total ascent in **metres**. |
-| `duration` | string (`"H:MM"`) | Quoted duration string (e.g. `"3:45"`). |
-| `moving_duration`, `elapsed_duration` | string (`"H:MM"`) | Optional pair of moving and total elapsed times (displayed together in walk summary & stats). |
+| `duration` | string (duration) | Modified ISO 8601 duration (optional `P`/`T`, case-insensitive `d`/`h`/`m`/`s`, optional whitespace; e.g. `3h 45m`, `9m 53s`, `1d 2h 30m`, `P9M53S`). Displayed spelled out in days, hours, and minutes. |
+| `moving_duration`, `elapsed_duration` | string (duration) | Optional pair of moving and total elapsed times in the same duration format (displayed together in walk summary & stats). |
 | `hills` | list of ints | DoBIH hill numbers climbed on this walk (e.g. `[253, 254]`). Auto-matched from GPX/FIT tracks within 25 m. |
 | `lat`, `lon` | number | Optional manual map pin coordinates for posts without a GPX/FIT track or gazetteer match. |
 | `map_colour` | string (`"#hex"`) | Per-post track colour override (also accepts `colour`, `track_colour`, or US `color` / `map_color` / `track_color`). |
@@ -94,16 +94,16 @@ walk_legs:
     end: "Point Light"
     distance_mi: 4.2
     ascent_m: 120
-    moving_duration: "1:35"
-    elapsed_duration: "1:55"
+    moving_duration: 1h 35m
+    elapsed_duration: 1h 55m
   - title: "Point Light → Cove Bay"
     subtitle: "Afternoon cliff path"
     start: "Point Light"
     end: "Cove Bay"
     distance_mi: 5.1
     ascent_m: 185
-    moving_duration: "2:00"
-    elapsed_duration: "2:25"
+    moving_duration: 2h
+    elapsed_duration: 2h 25m
 ```
 
 ### Multi-File GPX / Garmin FIT Tracks & GPS Gaps

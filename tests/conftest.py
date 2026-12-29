@@ -307,8 +307,8 @@ author: "Alex"
 categories: ["Example Coast Path", "Munros"]
 distance_mi: 2.0
 ascent_m: 985
-moving_duration: "1:30"
-elapsed_duration: "2:15"
+moving_duration: 1h 30m
+elapsed_duration: 2h 15m
 ferries:
   - name: "Sound Ferry"
     gap: 1
@@ -344,7 +344,7 @@ author: "Sam"
 categories: ["Example Coast Path"]
 distance_mi: 1.0
 ascent_m: 220
-duration: "0:45"
+duration: 45m
 ---
 
 Second stage along the cliffs.

@@ -9,6 +9,22 @@ from conftest import make_gpx
 
 
 def test_duration_and_slug_helpers():
+    from walks_lib.utils import parse_iso_duration_minutes
+
+    assert parse_iso_duration_minutes("9m 53s") == 10
+    assert parse_iso_duration_minutes("P9M53S") == 10
+    assert parse_iso_duration_minutes("PT9M53S") == 10
+    assert parse_iso_duration_minutes("9h 53m") == 593
+    assert parse_iso_duration_minutes("1d 2h 30m") == 1590
+    assert parse_iso_duration_minutes("P1DT2H30M") == 1590
+    assert parse_iso_duration_minutes("45m") == 45
+    assert parse_iso_duration_minutes("2h") == 120
+    assert parse_iso_duration_minutes("20s") == 1
+    assert parse_iso_duration_minutes("3:45") == 0
+    assert parse_iso_duration_minutes("P") == 0
+    assert parse_iso_duration_minutes("invalid") == 0
+
+    assert prebuild.duration_to_minutes("3h 45m") == 225
     assert prebuild.duration_to_minutes("3:45") == 225
     assert prebuild.duration_to_minutes("0:15") == 15
     assert prebuild.duration_to_minutes("invalid") == 0
@@ -183,8 +199,9 @@ def test_nearby_closest_approach_for_long_linear_walks():
 
 def test_derive_moving_and_elapsed_time_from_gpx(tmp_path: Path):
     assert prebuild.minutes_to_duration(0) == ""
-    assert prebuild.minutes_to_duration(65) == "1:05"
-    assert prebuild.minutes_to_duration(180) == "3:00"
+    assert prebuild.minutes_to_duration(65) == "1h 5m"
+    assert prebuild.minutes_to_duration(180) == "3h"
+    assert prebuild.minutes_to_duration(1500) == "1d 1h"
 
     # 10 min walking (~80m/min), 10 min stationary break, 10 min walking -> elapsed 30m, moving 20m
     gpx = tmp_path / "walk.gpx"
