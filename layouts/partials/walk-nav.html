@@ -35,7 +35,7 @@
       {{/* Current stage start & end places */}}
       {{- range $topo.current_nodes }}
       <rect class="walk-topo-place walk-topo-place--current" x="{{ .rect_x }}" y="{{ .rect_y }}" width="{{ .rect_w }}" height="{{ .rect_h }}" rx="{{ .rx }}" />
-      <text class="walk-topo-label walk-topo-label--current" x="{{ .x }}" y="{{ .text_y }}" text-anchor="middle">{{ .label }}</text>
+      <text class="walk-topo-label walk-topo-label--current" x="{{ .text_x | default .x }}" y="{{ .text_y }}" text-anchor="{{ .text_anchor | default "middle" }}">{{ .label }}</text>
       {{- end }}
     </svg>
   </div>

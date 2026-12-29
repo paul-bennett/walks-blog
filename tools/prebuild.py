@@ -2723,10 +2723,20 @@ def main():
                 for i, ln in enumerate(lines)
             ]
 
+            prev_has_cross = any(g["is_cross"] for g in prev_groups)
+            next_has_cross = any(g["is_cross"] for g in next_groups)
+
             cap_top = round(_rail_y(0) - (5 if n_lines > 1 else 6), 1)
             cap_h = round((_rail_y(n_lines - 1) - _rail_y(0)) + (10 if n_lines > 1 else 12), 1)
             cap_w = 12
             cap_rx = 6
+            start_lbl_x = round(x_start + 12, 1) if prev_has_cross else x_start
+            start_lbl_y = round(cap_top - 8, 1) if prev_has_cross else round(cap_top + cap_h + 18, 1)
+            start_lbl_anchor = "start" if prev_has_cross else "middle"
+            end_lbl_x = round(x_end - 12, 1) if next_has_cross else x_end
+            end_lbl_y = round(cap_top - 8, 1) if next_has_cross else round(cap_top + cap_h + 18, 1)
+            end_lbl_anchor = "end" if next_has_cross else "middle"
+
             current_nodes = [
                 {
                     "x": x_start,
@@ -2736,7 +2746,9 @@ def main():
                     "rect_w": cap_w,
                     "rect_h": cap_h,
                     "rx": cap_rx,
-                    "text_y": round(cap_top + cap_h + 18, 1),
+                    "text_x": start_lbl_x,
+                    "text_y": start_lbl_y,
+                    "text_anchor": start_lbl_anchor,
                 },
                 {
                     "x": x_end,
@@ -2746,9 +2758,24 @@ def main():
                     "rect_w": cap_w,
                     "rect_h": cap_h,
                     "rx": cap_rx,
-                    "text_y": round(cap_top + cap_h + 18, 1),
+                    "text_x": end_lbl_x,
+                    "text_y": end_lbl_y,
+                    "text_anchor": end_lbl_anchor,
                 },
             ]
+
+            def _perp_bend_path(x_j: float, y_j: float, x_n: float, y_n: float) -> str:
+                """Leave (x_j, y_j) perpendicularly (vertically) then round 90 deg horizontally to (x_n, y_n)."""
+                dy = y_n - y_j
+                dx = x_n - x_j
+                if abs(dy) < 1.0:
+                    return f"M {x_j} {y_j} L {x_n} {y_n}"
+                r = min(16.0, abs(dy) * 0.65, abs(dx) * 0.4)
+                sy = 1.0 if dy > 0 else -1.0
+                sx = 1.0 if dx > 0 else -1.0
+                y_corner_start = round(y_n - sy * r, 1)
+                x_corner_end = round(x_j + sx * r, 1)
+                return f"M {x_j} {y_j} L {x_j} {y_corner_start} Q {x_j} {y_n}, {x_corner_end} {y_n} L {x_n} {y_n}"
 
             def _layout_side_branches(groups: List[Dict], side: str) -> List[Dict]:
                 if not groups:
@@ -2768,14 +2795,10 @@ def main():
                         for pos, col in enumerate(cols):
                             y_join = mid_y
                             y_node = round(base_y + (pos - (m_cnt - 1) / 2.0) * (rail_gap or 7), 1)
+                            x_stem = round(x_join + (pos - (m_cnt - 1) / 2.0) * 6.0, 1)
                             node_ys.append(y_node)
                             join_ys.append(y_join)
-                            if abs(y_node - y_join) < 0.5:
-                                d = f"M {x_node} {y_node} L {x_join} {y_join}"
-                            else:
-                                c1 = round(x_node + (x_join - x_node) * 0.45, 1)
-                                c2 = round(x_join - (x_join - x_node) * 0.45, 1)
-                                d = f"M {x_node} {y_node} C {c1} {y_node}, {c2} {y_join}, {x_join} {y_join}"
+                            d = _perp_bend_path(x_stem, y_join, x_node, y_node)
                             paths.append({"d": d, "color": col})
                     else:
                         lidxs = grp["line_indices"]
@@ -2796,7 +2819,9 @@ def main():
                     # Center hit-target path so the entire connecting line is effortlessly clickable
                     y_node_mid = round(sum(node_ys) / len(node_ys), 1)
                     y_join_mid = round(sum(join_ys) / len(join_ys), 1)
-                    if abs(y_node_mid - y_join_mid) < 0.5:
+                    if grp["is_cross"]:
+                        hit_d = _perp_bend_path(x_join, y_join_mid, x_node, y_node_mid)
+                    elif abs(y_node_mid - y_join_mid) < 0.5:
                         hit_d = f"M {x_node} {y_node_mid} L {x_join} {y_join_mid}"
                     else:
                         c1 = round(x_node + (x_join - x_node) * 0.45, 1)
@@ -2817,7 +2842,6 @@ def main():
                         elif bi == count - 1:
                             text_y = round(n_top + n_h + 15, 1)
                         else:
-                            # Middle branch in a 3-way crossing: place label cleanly beside the outer side of the place dot
                             text_x = round(x_node - 10, 1) if side == "prev" else round(x_node + 10, 1)
                             text_y = round(y_node_mid + 4, 1)
                             text_anchor = "end" if side == "prev" else "start"
