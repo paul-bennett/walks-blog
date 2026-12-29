@@ -27,15 +27,45 @@
         {{- end -}}
       {{- end }}
 
+      {{/* Adjacent-running shared corridors detected from GPX/FIT tracks */}}
+      {{- range ($topo.corridor_edges | default slice) -}}
+        {{- if .url -}}
+          <a class="walk-nav-link walk-topo-edge walk-topo-edge--corridor walk-topo-edge--cross" href="{{ .url }}">
+            <title>{{ .title }}</title>
+            <path class="walk-topo-hit" d="{{ .hit_d }}" fill="none" stroke="transparent" stroke-width="18" stroke-linecap="round" />
+            {{- range .paths }}
+            <path class="walk-topo-rail walk-topo-rail--adj" d="{{ .d }}" fill="none" stroke="{{ .color }}" stroke-width="3.2" stroke-dasharray="5 3" />
+            {{- end }}
+            {{- range .nodes }}
+            <rect class="walk-topo-place walk-topo-place--adj" x="{{ .rect_x }}" y="{{ .rect_y }}" width="{{ .rect_w }}" height="{{ .rect_h }}" rx="{{ .rx }}"{{ with .accent_color }} style="stroke: {{ . }};"{{ end }} />
+            <text class="walk-topo-label walk-topo-label--adj" x="{{ .text_x }}" y="{{ .text_y }}" text-anchor="{{ .text_anchor }}"{{ with .accent_color }} style="fill: {{ . }};"{{ end }}>{{ .place }}</text>
+            {{- end }}
+          </a>
+        {{- else -}}
+          <g class="walk-topo-edge walk-topo-edge--unlinked walk-topo-edge--corridor">
+            <title>{{ .title }} (unpublished)</title>
+            {{- range .paths }}
+            <path class="walk-topo-rail walk-topo-rail--unlinked" d="{{ .d }}" fill="none" stroke="{{ .color }}" stroke-width="2.6" stroke-dasharray="3 4" />
+            {{- end }}
+            {{- range .nodes }}
+            <rect class="walk-topo-place walk-topo-place--unlinked" x="{{ .rect_x }}" y="{{ .rect_y }}" width="{{ .rect_w }}" height="{{ .rect_h }}" rx="{{ .rx }}" />
+            <text class="walk-topo-label walk-topo-label--unlinked" x="{{ .text_x }}" y="{{ .text_y }}" text-anchor="{{ .text_anchor }}">{{ .place }}</text>
+            {{- end }}
+          </g>
+        {{- end -}}
+      {{- end }}
+
       {{/* Current stage solid parallel coloured rails */}}
       {{- range $topo.current_rails }}
       <line class="walk-topo-rail walk-topo-rail--current" x1="{{ .x1 }}" y1="{{ .y }}" x2="{{ .x2 }}" y2="{{ .y }}" stroke="{{ .color }}" stroke-width="4.4" stroke-linecap="round" />
       {{- end }}
 
-      {{/* Current stage start & end places */}}
+      {{/* Current stage start, end & intermediate places */}}
       {{- range $topo.current_nodes }}
       <rect class="walk-topo-place walk-topo-place--current" x="{{ .rect_x }}" y="{{ .rect_y }}" width="{{ .rect_w }}" height="{{ .rect_h }}" rx="{{ .rx }}" />
+      {{- if .label }}
       <text class="walk-topo-label walk-topo-label--current" x="{{ .text_x | default .x }}" y="{{ .text_y }}" text-anchor="{{ .text_anchor | default "middle" }}">{{ .label }}</text>
+      {{- end }}
       {{- end }}
     </svg>
   </div>
