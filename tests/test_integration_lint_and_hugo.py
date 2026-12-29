@@ -1790,6 +1790,105 @@ Actual walk without a subtitle.
     assert "/2026/10/08/walk-with-stats/" in ms_urls
 
 
+def test_bidirectional_walk_linking_and_ordering(tmp_path: Path):
+    """Stages walked in opposite directions (A->B, C->B, C->D) must chain in order and link in walk-nav."""
+    site = create_rich_site(tmp_path)
+    stages = [
+        ("2026/10/10/alpha-to-beta", "Alpha → Beta", "Alpha", "Beta", "2026-10-10T10:00:00Z"),
+        ("2026/10/11/gamma-to-beta", "Gamma → Beta", "Gamma", "Beta", "2026-10-11T10:00:00Z"),
+        ("2026/10/12/gamma-to-delta", "Gamma → Delta", "Gamma", "Delta", "2026-10-12T10:00:00Z"),
+    ]
+    for rel, title, st, en, dt in stages:
+        d = site / "content" / "posts" / rel
+        d.mkdir(parents=True)
+        (d / "index.md").write_text(
+            f"""---
+title: "{title}"
+slug: "{rel.split('/')[-1]}"
+date: {dt}
+categories: ["Walks"]
+walks: ["Bidirectional Trail"]
+subtitle: "Stage {st} to {en}"
+start: "{st}"
+end: "{en}"
+distance_mi: 8.0
+ascent_m: 200
+duration: 3h
+---
+
+Walked {st} to {en}.
+""",
+            encoding="utf-8",
+        )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    walks = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    kw = walks["walks"]["bidirectional-trail"]
+    assert [s["title"] for s in kw["stages"]] == ["Alpha → Beta", "Gamma → Beta", "Gamma → Delta"]
+
+    pnav = walks["post_nav"]
+    nav1 = pnav["/2026/10/10/alpha-to-beta/"]["bidirectional-trail"]
+    nav2 = pnav["/2026/10/11/gamma-to-beta/"]["bidirectional-trail"]
+    nav3 = pnav["/2026/10/12/gamma-to-delta/"]["bidirectional-trail"]
+
+    assert [x["raw_place"] for x in nav1["next_links"]] == ["Gamma"]
+    assert [x["raw_place"] for x in nav2["prev_links"]] == ["Delta"]
+    assert [x["raw_place"] for x in nav2["next_links"]] == ["Alpha"]
+    assert [x["raw_place"] for x in nav3["prev_links"]] == ["Beta"]
+
+    # Verify post_topo emits clickable neighbour edges (hit_d + paths + url)
+    topo2 = walks["post_topo"]["/2026/10/11/gamma-to-beta/"]
+    assert topo2["start_place"] == "Gamma"
+    assert topo2["end_place"] == "Beta"
+    assert len(topo2["current_rails"]) == 1
+    assert len(topo2["prev_branches"]) == 1
+    assert topo2["prev_branches"][0]["url"] == "/2026/10/12/gamma-to-delta/"
+    assert topo2["prev_branches"][0]["hit_d"].startswith("M ")
+    assert len(topo2["next_branches"]) == 1
+    assert topo2["next_branches"][0]["url"] == "/2026/10/10/alpha-to-beta/"
+    assert topo2["next_branches"][0]["hit_d"].startswith("M ")
+
+    # Add a second trail crossing at Beta (North -> Beta -> South) and verify 3-way crossing layout
+    for rel, title, st, en, dt in [
+        ("2026/10/13/north-to-beta", "North → Beta", "North", "Beta", "2026-10-13T10:00:00Z"),
+        ("2026/10/14/beta-to-south", "Beta → South", "Beta", "South", "2026-10-14T10:00:00Z"),
+    ]:
+        d = site / "content" / "posts" / rel
+        d.mkdir(parents=True)
+        (d / "index.md").write_text(
+            f"""---
+title: "{title}"
+slug: "{rel.split('/')[-1]}"
+date: {dt}
+categories: ["Walks"]
+walks: ["Crossing Trail"]
+subtitle: "Crossing {st} to {en}"
+start: "{st}"
+end: "{en}"
+distance_mi: 6.0
+ascent_m: 150
+duration: 2h
+---
+
+Walked {st} to {en}.
+""",
+            encoding="utf-8",
+        )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    walks2 = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    topo1 = walks2["post_topo"]["/2026/10/10/alpha-to-beta/"]
+    assert [b["place"] for b in topo1["next_branches"]] == ["North", "Gamma", "South"]
+    assert topo1["next_branches"][0]["is_cross"] is True
+    assert topo1["next_branches"][1]["is_cross"] is False
+    assert topo1["next_branches"][2]["is_cross"] is True
+    assert topo1["connecting_lines"][0]["walk_name"] == "Crossing Trail"
+    assert topo1["connecting_lines"][0]["at"] == "Beta"
+
+
+
+
+
 
 
 

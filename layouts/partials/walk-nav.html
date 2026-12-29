@@ -1,3 +1,75 @@
+{{ $topo := index (hugo.Data.generated.walks.post_topo | default dict) .RelPermalink }}
+{{ if $topo }}
+<div class="walk-nav walk-topo">
+  <div class="walk-topo-diagram">
+    <svg class="walk-topo-svg" viewBox="0 0 {{ $topo.width }} {{ $topo.height }}" role="img" aria-label="Route diagram: {{ $topo.start_place }} to {{ $topo.end_place }}">
+      {{/* Neighbour legs (previous & next): both the connecting line(s) and place marker are clickable */}}
+      {{- range (append ($topo.prev_branches | default slice) ($topo.next_branches | default slice)) -}}
+        {{- if .url -}}
+          <a class="walk-nav-link walk-topo-edge walk-topo-edge--{{ .side }}{{ if .is_cross }} walk-topo-edge--cross{{ end }}" href="{{ .url }}">
+            <title>{{ .title }}</title>
+            <path class="walk-topo-hit" d="{{ .hit_d }}" fill="none" stroke="transparent" stroke-width="18" stroke-linecap="round" />
+            {{- range .paths }}
+            <path class="walk-topo-rail walk-topo-rail--adj" d="{{ .d }}" fill="none" stroke="{{ .color }}" stroke-width="3.2" stroke-dasharray="5 3" />
+            {{- end }}
+            <rect class="walk-topo-place walk-topo-place--adj" x="{{ .rect_x }}" y="{{ .rect_y }}" width="{{ .rect_w }}" height="{{ .rect_h }}" rx="{{ .rx }}"{{ with .accent_color }} style="stroke: {{ . }};"{{ end }} />
+            <text class="walk-topo-label walk-topo-label--adj" x="{{ .text_x }}" y="{{ .text_y }}" text-anchor="{{ .text_anchor }}"{{ with .accent_color }} style="fill: {{ . }};"{{ end }}>{{ .place }}</text>
+          </a>
+        {{- else -}}
+          <g class="walk-topo-edge walk-topo-edge--unlinked walk-topo-edge--{{ .side }}">
+            <title>{{ .title }} (unpublished)</title>
+            {{- range .paths }}
+            <path class="walk-topo-rail walk-topo-rail--unlinked" d="{{ .d }}" fill="none" stroke="{{ .color }}" stroke-width="2.6" stroke-dasharray="3 4" />
+            {{- end }}
+            <rect class="walk-topo-place walk-topo-place--unlinked" x="{{ .rect_x }}" y="{{ .rect_y }}" width="{{ .rect_w }}" height="{{ .rect_h }}" rx="{{ .rx }}" />
+            <text class="walk-topo-label walk-topo-label--unlinked" x="{{ .text_x }}" y="{{ .text_y }}" text-anchor="{{ .text_anchor }}">{{ .place }}</text>
+          </g>
+        {{- end -}}
+      {{- end }}
+
+      {{/* Current stage solid parallel coloured rails */}}
+      {{- range $topo.current_rails }}
+      <line class="walk-topo-rail walk-topo-rail--current" x1="{{ .x1 }}" y1="{{ .y }}" x2="{{ .x2 }}" y2="{{ .y }}" stroke="{{ .color }}" stroke-width="4.4" stroke-linecap="round" />
+      {{- end }}
+
+      {{/* Current stage start & end places */}}
+      {{- range $topo.current_nodes }}
+      <rect class="walk-topo-place walk-topo-place--current" x="{{ .rect_x }}" y="{{ .rect_y }}" width="{{ .rect_w }}" height="{{ .rect_h }}" rx="{{ .rx }}" />
+      <text class="walk-topo-label walk-topo-label--current" x="{{ .text_x | default .x }}" y="{{ .text_y }}" text-anchor="{{ .text_anchor | default "middle" }}">{{ .label }}</text>
+      {{- end }}
+    </svg>
+  </div>
+
+  <div class="walk-topo-legend">
+    {{- range $topo.lines }}
+    <div class="walk-topo-line">
+      <span class="walk-trail-name">
+        <span class="walk-topo-swatch" style="background: {{ .color }};" aria-hidden="true"></span>
+        <a href="{{ printf "/categories/%s/" .walk_slug | relURL }}">{{ .walk_name }}</a>
+      </span>
+      <span class="walk-stage-stats">
+        {{- if .completed -}}
+          Stage {{ partial "num.html" .stage_num }} of {{ partial "num.html" .stage_total }}{{ with .branch }} ({{ . }}){{ end }} — {{ partial "num.html" .cum_mi }} of {{ partial "num.html" .total_mi }} mi walked to date
+        {{- else -}}
+          Stage {{ partial "num.html" .stage_num }}{{ with .branch }} ({{ . }}){{ end }} — {{ partial "num.html" .cum_mi }} mi walked to date
+        {{- end -}}
+      </span>
+    </div>
+    {{- end }}
+    {{- with $topo.connecting_lines }}
+    <div class="walk-topo-connecting">
+      {{- range . }}
+      <span class="walk-topo-connecting-item">
+        <span class="walk-topo-swatch" style="background: {{ .color }};" aria-hidden="true"></span>
+        <a href="{{ printf "/categories/%s/" .walk_slug | relURL }}">{{ .walk_name }}</a>
+        {{- with .at }} <span class="walk-topo-at">at {{ . }}</span>{{ end -}}
+      </span>
+      {{- end }}
+    </div>
+    {{- end }}
+  </div>
+</div>
+{{ else }}
 {{ $navs := index (hugo.Data.generated.walks.post_nav | default dict) .RelPermalink }}
 {{ if $navs }}
   {{ range $wslug, $nav := $navs }}
@@ -28,4 +100,5 @@
     </div>
   </div>
   {{ end }}
+{{ end }}
 {{ end }}
