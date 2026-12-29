@@ -2009,10 +2009,10 @@ Walked {st} to {en}.
     walks = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
     topo_main = walks["post_topo"]["/2026/12/01/west-to-east/"]
 
-    # Point crossing -> 2 clickable mid_branches arms (South and North) + unnamed crossing node
+    # Point crossing -> 2 clickable mid_branches arms (South and North) passing under the main line (no crossing blob)
     assert {b["place"] for b in topo_main["mid_branches"]} == {"South", "North"}
     assert all(b["url"] == "/2026/12/02/south-to-north/" for b in topo_main["mid_branches"])
-    assert any(n["label"] == "" for n in topo_main["current_nodes"])
+    assert [n["label"] for n in topo_main["current_nodes"]] == ["West", "East"]
 
     # Shared corridor -> 1 parallel corridor_edge with North West and North East nodes
     assert len(topo_main["corridor_edges"]) == 1

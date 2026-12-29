@@ -3440,20 +3440,6 @@ def main():
                     else:
                         t_clamped = 0.25 + (ci / max(1, len(post_crossings) - 1)) * 0.50
                     x_cross = round(x_start + t_clamped * (x_end - x_start), 1)
-                    current_nodes.append(
-                        {
-                            "x": x_cross,
-                            "label": "",
-                            "rect_x": round(x_cross - 5.0, 1),
-                            "rect_y": cap_top,
-                            "rect_w": 10,
-                            "rect_h": cap_h,
-                            "rx": 5,
-                            "text_x": x_cross,
-                            "text_y": round(cap_top - 8, 1),
-                            "text_anchor": "middle",
-                        }
-                    )
                     cols = cr["colors"]
                     accent = cols[0]
                     wnames = ", ".join((walks_data.get(ows) or {}).get("name") or ows for ows in cr["walk_slugs"])
