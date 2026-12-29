@@ -1886,6 +1886,82 @@ Walked {st} to {en}.
     assert topo1["connecting_lines"][0]["at"] == "Beta"
 
 
+def test_mid_stage_via_branch_linking_and_topo(tmp_path: Path):
+    """Mid-stage `via:` junctions link in both directions, order branches cleanly, and emit mid_branches + T-junctions."""
+    site = create_rich_site(tmp_path)
+    stages = [
+        ("2026/11/01/wells-to-burnham", "Wells-next-the-Sea → Burnham Overy Staithe", "Wells-next-the-Sea", "Burnham Overy Staithe", None, "2026-11-01T10:00:00Z"),
+        ("2026/11/02/burnham-to-hunstanton", "Burnham Overy Staithe → Hunstanton", "Burnham Overy Staithe", "Hunstanton", "Holme next the Sea", "2026-11-02T10:00:00Z"),
+        ("2026/11/03/holme-to-castle-acre", "Holme next the Sea → Castle Acre", "Holme next the Sea", "Castle Acre", None, "2026-11-03T10:00:00Z"),
+        ("2026/11/04/castle-acre-to-stonebridge", "Castle Acre → Stonebridge", "Castle Acre", "Stonebridge", None, "2026-11-04T10:00:00Z"),
+    ]
+    for rel, title, st, en, via, dt in stages:
+        d = site / "content" / "posts" / rel
+        d.mkdir(parents=True)
+        via_line = f'via: "{via}"\n' if via else ""
+        (d / "index.md").write_text(
+            f"""---
+title: "{title}"
+slug: "{rel.split('/')[-1]}"
+date: {dt}
+categories: ["Walks"]
+walks: ["T-Junction Trail"]
+subtitle: "Stage {st} to {en}"
+start: "{st}"
+end: "{en}"
+{via_line}distance_mi: 10.0
+ascent_m: 120
+duration: 3h 30m
+---
+
+Walked {st} to {en}.
+""",
+            encoding="utf-8",
+        )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    unknown_via = [
+        item for item in (maint.get("lint", {}).get("issues") or [])
+        if item.get("rule") == "unknown-frontmatter-key" and "via" in (item.get("message") or "")
+    ]
+    assert unknown_via == []
+
+    walks = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    tj = walks["walks"]["t-junction-trail"]
+    assert [s["title"] for s in tj["stages"]] == [
+        "Wells-next-the-Sea → Burnham Overy Staithe",
+        "Burnham Overy Staithe → Hunstanton",
+        "Holme next the Sea → Castle Acre",
+        "Castle Acre → Stonebridge",
+    ]
+
+    # Parent stage has mid-stage place marker and clickable mid_branch to Castle Acre
+    topo_parent = walks["post_topo"]["/2026/11/02/burnham-to-hunstanton/"]
+    assert [n["label"] for n in topo_parent["current_nodes"]] == [
+        "Burnham Overy Staithe",
+        "Hunstanton",
+        "Holme next the Sea",
+    ]
+    assert len(topo_parent["mid_branches"]) == 1
+    mb = topo_parent["mid_branches"][0]
+    assert mb["side"] == "mid"
+    assert mb["place"] == "Castle Acre"
+    assert mb["url"] == "/2026/11/03/holme-to-castle-acre/"
+    assert " Q " in mb["hit_d"]
+
+    # Branch stage has perpendicular T-junction arms to both Burnham Overy Staithe and Hunstanton
+    topo_branch = walks["post_topo"]["/2026/11/03/holme-to-castle-acre/"]
+    assert [b["place"] for b in topo_branch["prev_branches"]] == [
+        "Burnham Overy Staithe",
+        "Hunstanton",
+    ]
+    assert all(b["url"] == "/2026/11/02/burnham-to-hunstanton/" for b in topo_branch["prev_branches"])
+    assert all(" Q " in b["hit_d"] for b in topo_branch["prev_branches"])
+    assert [b["place"] for b in topo_branch["next_branches"]] == ["Stonebridge"]
+
+
+
 
 
 

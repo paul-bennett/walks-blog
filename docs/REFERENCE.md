@@ -69,6 +69,7 @@ Customise Site Lint thresholds and allow-lists (see [`docs/LINTING.md`](LINTING.
 | `tags` | list of strings | Free-form post tags. |
 | `start`, `end` | string | Walk start and finish place names (auto-parsed from `title` if containing `→`). |
 | `branch` / `branches` | string / map | Optional branch label for spurs, loops, or alternatives (e.g. `branch: "Inland alternative"`, or per-walk `branches: { <walk-slug>: "Spur" }`). Shown as an inline badge in the trail's Stages table and used to disambiguate fork links in `walk-nav`. |
+| `via` | string / list | Optional intermediate junction place(s) passed through mid-stage (e.g. `via: "Holme next the Sea"` or `via: ["Stockingfield Junction", "Falkirk Wheel"]`). Links branching or crossing stages that start/end at that place in both directions and renders a mid-stage T-junction in the route diagram. |
 | `walk_nav` | map | Optional per-walk navigation override (`walk_nav: { <walk-slug>: { prev: ..., next: ..., branch: ... } }`) where `prev`/`next` accept a stage URL/slug, list of URLs/slugs, or `[]` to suppress. |
 | `distance_mi` / `distance_km` | number | Walk distance (supply either; the other is calculated automatically). |
 | `ascent_m` | number | Total ascent in **metres**. |
