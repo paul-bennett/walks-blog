@@ -1790,6 +1790,54 @@ Actual walk without a subtitle.
     assert "/2026/10/08/walk-with-stats/" in ms_urls
 
 
+def test_bidirectional_walk_linking_and_ordering(tmp_path: Path):
+    """Stages walked in opposite directions (A->B, C->B, C->D) must chain in order and link in walk-nav."""
+    site = create_rich_site(tmp_path)
+    stages = [
+        ("2026/10/10/alpha-to-beta", "Alpha → Beta", "Alpha", "Beta", "2026-10-10T10:00:00Z"),
+        ("2026/10/11/gamma-to-beta", "Gamma → Beta", "Gamma", "Beta", "2026-10-11T10:00:00Z"),
+        ("2026/10/12/gamma-to-delta", "Gamma → Delta", "Gamma", "Delta", "2026-10-12T10:00:00Z"),
+    ]
+    for rel, title, st, en, dt in stages:
+        d = site / "content" / "posts" / rel
+        d.mkdir(parents=True)
+        (d / "index.md").write_text(
+            f"""---
+title: "{title}"
+slug: "{rel.split('/')[-1]}"
+date: {dt}
+categories: ["Walks"]
+walks: ["Bidirectional Trail"]
+subtitle: "Stage {st} to {en}"
+start: "{st}"
+end: "{en}"
+distance_mi: 8.0
+ascent_m: 200
+duration: 3h
+---
+
+Walked {st} to {en}.
+""",
+            encoding="utf-8",
+        )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    walks = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    kw = walks["walks"]["bidirectional-trail"]
+    assert [s["title"] for s in kw["stages"]] == ["Alpha → Beta", "Gamma → Beta", "Gamma → Delta"]
+
+    pnav = walks["post_nav"]
+    nav1 = pnav["/2026/10/10/alpha-to-beta/"]["bidirectional-trail"]
+    nav2 = pnav["/2026/10/11/gamma-to-beta/"]["bidirectional-trail"]
+    nav3 = pnav["/2026/10/12/gamma-to-delta/"]["bidirectional-trail"]
+
+    assert [x["raw_place"] for x in nav1["next_links"]] == ["Gamma"]
+    assert [x["raw_place"] for x in nav2["prev_links"]] == ["Delta"]
+    assert [x["raw_place"] for x in nav2["next_links"]] == ["Alpha"]
+    assert [x["raw_place"] for x in nav3["prev_links"]] == ["Beta"]
+
+
+
 
 
 

@@ -1949,21 +1949,53 @@ def main():
                     "unpublished": s["unpublished"],
                 }
 
-        # Order stages by following start->end chains (without guessing across breaks)
+        place_degree: Dict[str, int] = collections.defaultdict(int)
+        for p_slug, plist in by_start.items():
+            place_degree[p_slug] += len(plist)
+        for p_slug, plist in by_end.items():
+            place_degree[p_slug] += len(plist)
+
+        # Order stages by following connected chains across the walk graph
+        # (preferring directed start->end continuation, falling back to undirected
+        # head-to-head / tail-to-tail links for bi-directional walks).
         visited = set()
         ordered_stages = []
-        # Heads: stages whose start has no incoming end
-        heads = [s for s in stages if canon_place(s["start"])[0] not in by_end]
-        for seed in heads + stages:
+        deg1_directed_heads = [
+            s for s in stages
+            if place_degree[canon_place(s["start"])[0]] == 1 and canon_place(s["start"])[0] not in by_end
+        ]
+        deg1_any = [
+            s for s in stages
+            if place_degree[canon_place(s["start"])[0]] == 1 or place_degree[canon_place(s["end"])[0]] == 1
+        ]
+        directed_heads = [s for s in stages if canon_place(s["start"])[0] not in by_end]
+        for seed in deg1_directed_heads + deg1_any + directed_heads + stages:
             if seed["url"] in visited:
                 continue
             cur = seed
+            ss0, _ = canon_place(cur["start"])
+            es0, _ = canon_place(cur["end"])
+            # Start from the degree-1 endpoint if touching one, so exit is the other endpoint
+            if place_degree[es0] == 1 and place_degree[ss0] > 1:
+                cur_exit = ss0
+            else:
+                cur_exit = es0
             while cur and cur["url"] not in visited:
                 visited.add(cur["url"])
                 ordered_stages.append(cur)
-                es, _ = canon_place(cur["end"])
-                nxt_candidates = [c for c in by_start.get(es, []) if c["url"] not in visited]
-                cur = nxt_candidates[0] if nxt_candidates else None
+                # Prefer directed continuation (next.start == cur_exit)
+                nxt_dir = [c for c in by_start.get(cur_exit, []) if c["url"] not in visited]
+                if nxt_dir:
+                    cur = nxt_dir[0]
+                    cur_exit = canon_place(cur["end"])[0]
+                    continue
+                # Fall back to undirected continuation (next.end == cur_exit, walked in reverse)
+                nxt_rev = [c for c in by_end.get(cur_exit, []) if c["url"] not in visited]
+                if nxt_rev:
+                    cur = nxt_rev[0]
+                    cur_exit = canon_place(cur["start"])[0]
+                    continue
+                cur = None
 
         total_walk_mi = round(sum(s["distance_mi"] for s in ordered_stages), 2)
         total_walk_km = round(sum(s["distance_km"] for s in ordered_stages), 2)
@@ -1984,12 +2016,6 @@ def main():
         route_run_km = 0.0
         stage_rows = []
         walk_features = []
-
-        place_degree: Dict[str, int] = collections.defaultdict(int)
-        for p_slug, plist in by_start.items():
-            place_degree[p_slug] += len(plist)
-        for p_slug, plist in by_end.items():
-            place_degree[p_slug] += len(plist)
 
         def _stage_branch(st: Dict) -> str:
             wn = st.get("walk_nav", {}).get(wslug)
@@ -2076,8 +2102,9 @@ def main():
                 prev_pairs = _resolve_nav_override(wn_override["prev"], "prev", ss)
             else:
                 prev_pairs = [(c, c["start"]) for c in by_end.get(ss, []) if c["url"] != s["url"]]
-                # Same-endpoint T-junction fallback at degree >= 3 start node (excluding parallel alternatives)
-                if place_degree[ss] >= 3:
+                # Same-endpoint undirected fallback (bi-directional walks at degree >= 2 and T-junctions at degree >= 3,
+                # excluding parallel alternatives sharing both endpoints)
+                if place_degree[ss] >= 2:
                     seen_prev_urls = {c["url"] for c, _ in prev_pairs}
                     covered_places = {canon_place(c["start"])[0] for c, _ in prev_pairs}
                     for c in by_start.get(ss, []):
@@ -2094,8 +2121,9 @@ def main():
                 next_pairs = _resolve_nav_override(wn_override["next"], "next", es)
             else:
                 next_pairs = [(c, c["end"]) for c in by_start.get(es, []) if c["url"] != s["url"]]
-                # Same-endpoint T-junction fallback at degree >= 3 end node (excluding parallel alternatives)
-                if place_degree[es] >= 3:
+                # Same-endpoint undirected fallback (bi-directional walks at degree >= 2 and T-junctions at degree >= 3,
+                # excluding parallel alternatives sharing both endpoints)
+                if place_degree[es] >= 2:
                     seen_next_urls = {c["url"] for c, _ in next_pairs}
                     covered_places = {canon_place(c["end"])[0] for c, _ in next_pairs}
                     for c in by_end.get(es, []):
@@ -2125,6 +2153,8 @@ def main():
                 "total_km": total_walk_km,
                 "start_slug": ss,
                 "end_slug": es,
+                "start_place": s["start"],
+                "end_place": s["end"],
                 "prev": prev_links[0] if prev_links else None,
                 "next": next_links[0] if next_links else None,
                 "prev_links": prev_links,
