@@ -2731,10 +2731,10 @@ def main():
             cap_w = 12
             cap_rx = 6
             start_lbl_x = round(x_start + 12, 1) if prev_has_cross else x_start
-            start_lbl_y = round(cap_top - 8, 1) if prev_has_cross else round(cap_top + cap_h + 18, 1)
+            start_lbl_y = round(cap_top + cap_h + 18, 1)
             start_lbl_anchor = "start" if prev_has_cross else "middle"
             end_lbl_x = round(x_end - 12, 1) if next_has_cross else x_end
-            end_lbl_y = round(cap_top - 8, 1) if next_has_cross else round(cap_top + cap_h + 18, 1)
+            end_lbl_y = round(cap_top + cap_h + 18, 1)
             end_lbl_anchor = "end" if next_has_cross else "middle"
 
             current_nodes = [
@@ -2764,13 +2764,13 @@ def main():
                 },
             ]
 
-            def _perp_bend_path(x_j: float, y_j: float, x_n: float, y_n: float) -> str:
+            def _perp_bend_path(x_j: float, y_j: float, x_n: float, y_n: float, radius: float = 16.0) -> str:
                 """Leave (x_j, y_j) perpendicularly (vertically) then round 90 deg horizontally to (x_n, y_n)."""
                 dy = y_n - y_j
                 dx = x_n - x_j
                 if abs(dy) < 1.0:
                     return f"M {x_j} {y_j} L {x_n} {y_n}"
-                r = min(16.0, abs(dy) * 0.65, abs(dx) * 0.4)
+                r = max(3.0, min(radius, abs(dy) * 0.75, abs(dx) * 0.45))
                 sy = 1.0 if dy > 0 else -1.0
                 sx = 1.0 if dx > 0 else -1.0
                 y_corner_start = round(y_n - sy * r, 1)
@@ -2783,6 +2783,13 @@ def main():
                 count = len(groups)
                 x_node = x_prev if side == "prev" else x_next
                 x_join = x_start if side == "prev" else x_end
+                # Count how many branches each cross-trail colour appears in on this side,
+                # so a continuous crossing trail (appearing both above & below) stays at pos=0 on x_join.
+                cross_col_freq: Dict[str, int] = collections.Counter()
+                for g in groups:
+                    if g["is_cross"]:
+                        for c in g["cross_colors"]:
+                            cross_col_freq[c] += 1
                 out_branches: List[Dict] = []
                 for bi, grp in enumerate(groups):
                     base_y = round(mid_y + (bi - (count - 1) / 2.0) * branch_gap, 1)
@@ -2790,15 +2797,20 @@ def main():
                     node_ys = []
                     join_ys = []
                     if grp["is_cross"]:
-                        cols = grp["cross_colors"]
-                        m_cnt = len(cols)
+                        cols = sorted(grp["cross_colors"], key=lambda c: (-cross_col_freq[c], grp["cross_colors"].index(c)))
+                        sx = 1.0 if (x_node - x_join) >= 0 else -1.0
+                        sy = 1.0 if (base_y - mid_y) >= 0 else -1.0
+                        c_gap = 6.5
+                        base_r = 16.0
                         for pos, col in enumerate(cols):
                             y_join = mid_y
-                            y_node = round(base_y + (pos - (m_cnt - 1) / 2.0) * (rail_gap or 7), 1)
-                            x_stem = round(x_join + (pos - (m_cnt - 1) / 2.0) * 6.0, 1)
+                            # Concentric inner offset: pos=0 runs straight through x_join; pos>=1 nests inside the bend
+                            x_stem = round(x_join + sx * pos * c_gap, 1)
+                            y_node = round(base_y - sy * pos * c_gap, 1)
+                            r_here = max(4.0, base_r - pos * c_gap)
                             node_ys.append(y_node)
                             join_ys.append(y_join)
-                            d = _perp_bend_path(x_stem, y_join, x_node, y_node)
+                            d = _perp_bend_path(x_stem, y_join, x_node, y_node, radius=r_here)
                             paths.append({"d": d, "color": col})
                     else:
                         lidxs = grp["line_indices"]
