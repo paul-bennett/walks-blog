@@ -1100,11 +1100,15 @@ def run_staging_maintenance(
                     fm_d_mi = float(fm_p["distance_mi"])
                 elif isinstance(fm_p.get("distance_km"), (int, float)) and not isinstance(fm_p.get("distance_km"), bool):
                     fm_d_mi = float(fm_p["distance_km"]) / KM_PER_MILE
-                dur_m = p.get("duration_min") or 0
+                dur_m = p.get("moving_duration_min") or p.get("duration_min") or 0
                 if fm_d_mi >= IMPLAUSIBLE_PACE_MIN_DIST_MI and dur_m >= IMPLAUSIBLE_PACE_MIN_DURATION_MIN:
                     mph = fm_d_mi / (dur_m / 60.0)
                     if mph < IMPLAUSIBLE_PACE_MIN_MPH or mph > IMPLAUSIBLE_PACE_MAX_MPH:
-                        src_w = _build_source_context(p["rel_path"], frontmatter_keys=["distance_mi", "distance_km", "duration"], search_in_fm_only=True)
+                        src_w = _build_source_context(
+                            p["rel_path"],
+                            frontmatter_keys=["distance_mi", "distance_km", "moving_duration", "duration"],
+                            search_in_fm_only=True,
+                        )
                         _add_lint_diag(
                             p["url"],
                             "implausible-walk-stats",

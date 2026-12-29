@@ -1708,6 +1708,43 @@ Main stage with a return walk.
     assert discrep_diags == []
 
 
+def test_implausible_pace_uses_moving_duration(tmp_path: Path):
+    """Long elapsed_duration with a normal moving_duration must not trigger implausible-walk-stats."""
+    site = create_rich_site(tmp_path)
+    pdir = site / "content" / "posts" / "2026" / "10" / "06" / "long-pub-stop"
+    pdir.mkdir(parents=True)
+    (pdir / "index.md").write_text(
+        """---
+title: "Long Pub Stop"
+slug: "long-pub-stop"
+date: 2026-10-06T12:00:00Z
+categories: ["Walks"]
+subtitle: "Three miles and a long lunch"
+distance_mi: 3.0
+ascent_m: 80
+moving_duration: 1h 10m
+elapsed_duration: 10h
+---
+
+Short walk with a long stop.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    pace_diags = [
+        d
+        for lp in (maint.get("lint_posts") or [])
+        if "long-pub-stop" in str(lp.get("file", ""))
+        for h in (lp.get("hunks") or [])
+        for d in (h.get("diags") or [])
+        if d.get("rule") == "implausible-walk-stats"
+    ]
+    assert pace_diags == []
+
+
+
 
 
 
