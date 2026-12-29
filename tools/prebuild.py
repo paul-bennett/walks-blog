@@ -1352,17 +1352,20 @@ def main():
             if w not in post_walks:
                 post_walks.append(w)
 
-        is_walk_post = (
+        has_walk_stats = (
             d_mi > 0
             or ascent_m > 0
             or dur_min > 0
             or moving_min > 0
             or elapsed_min > 0
             or leg_count > 0
+        )
+        is_walk_post = (
+            has_walk_stats
             or bool(start and end)
             or bool(post_walks)
         )
-        if is_walk_post and not unpublished and not should_ignore_maintenance(fm, "missing-subtitle"):
+        if has_walk_stats and not unpublished and not should_ignore_maintenance(fm, "missing-subtitle"):
             if walk_legs:
                 missing_leg_n = sum(
                     1
