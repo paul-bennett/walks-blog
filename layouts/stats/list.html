@@ -27,7 +27,7 @@
           <td>{{ partial "num.html" $w.totals.walks }}</td>
           <td>{{ partial "num.html" $w.totals.distance_mi }} mi ({{ partial "num.html" $w.totals.distance_km }} km)</td>
           <td>{{ partial "num.html" $w.totals.ascent_m }} m</td>
-          <td>{{ $w.totals.duration_human }}</td>
+          <td style="white-space:nowrap;">{{ $w.totals.duration_short | default "—" }}</td>
         </tr>
         {{ end }}
       </tbody>

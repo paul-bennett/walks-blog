@@ -31,6 +31,7 @@ from .tracks import _normalize_ferry_coords
 from .utils import (
     duration_to_minutes,
     minutes_to_duration,
+    parse_iso_duration_minutes,
     read_front_matter,
     should_ignore_maintenance,
     slugify,
@@ -975,14 +976,14 @@ def run_staging_maintenance(
                             )
                 for k in DUR_FM_KEYS:
                     if k in fm_p and fm_p[k] is not None and str(fm_p[k]).strip() != "":
-                        if duration_to_minutes(fm_p[k]) <= 0:
+                        if parse_iso_duration_minutes(fm_p[k]) <= 0:
                             src_t = _build_source_context(p["rel_path"], frontmatter_keys=[k], search_in_fm_only=True)
                             _add_lint_diag(
                                 p["url"],
                                 "invalid-frontmatter-type",
-                                f"`{k}` value `{fm_p[k]}` could not be parsed as a duration",
+                                f"`{k}` value `{fm_p[k]}` is not a valid modified ISO 8601 duration",
                                 source=src_t,
-                                fix=f"Use `'H:MM'` (quoted), e.g. `{k}: '3:45'`",
+                                fix=f"Use modified ISO 8601 duration (optional `P`/`T`, `d`/`h`/`m`/`s`), e.g. `{k}: 3h 45m` or `{k}: 9m 53s`",
                             )
                 if "date" not in fm_p or not fm_p.get("date"):
                     src_t = _build_source_context(p["rel_path"], frontmatter_keys=["title"], search_in_fm_only=True)

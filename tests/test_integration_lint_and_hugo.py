@@ -27,8 +27,8 @@ categories: Walks
 subtile: "typo key"
 distance_mi: "5 mi"
 ascent_m: 100
-moving_duration: "4:00"
-elapsed_duration: "2:00"
+moving_duration: 4h
+elapsed_duration: 2h
 maintenance_ignore:
   - bogus-rule-name
 ferries:
@@ -93,7 +93,7 @@ categories: ["Walks"]
 tags: ["Coast", "Munros", "coast"]
 distance_mi: 5.0
 ascent_m: 2500
-duration: "0:20"
+duration: 20m
 ---
 ![](empty-alt.jpg)
 ![my_cliff_photo.jpg](my_cliff_photo.jpg)
@@ -392,18 +392,18 @@ All stats should be derived from the GPX track without triggering missing-walk-d
         rt = routes["/2026/06/15/track-only-walk/"]
         assert rt["distance_mi"] > 0.5
         assert rt["ascent_m"] == 150
-        assert rt["moving_duration"] == "0:10"
-        assert rt["elapsed_duration"] == "0:15"
+        assert rt["moving_duration"] == "10m"
+        assert rt["elapsed_duration"] == "15m"
 
-    # Build with Hugo and confirm walk summary renders derived stats
+    # Build with Hugo and confirm walk summary renders derived stats spelled out in days/hours/minutes
     out = tmp_path / "public"
     hres = run_hugo(site, out)
     assert hres.returncode == 0, hres.stderr
     html = (out / "2026" / "06" / "15" / "track-only-walk" / "index.html").read_text(encoding="utf-8")
     assert "Distance:" in html
     assert "150 m" in html
-    assert "Moving time:" in html and "0:10" in html
-    assert "Elapsed time:" in html and "0:15" in html
+    assert "Moving time:" in html and "10 minutes" in html
+    assert "Elapsed time:" in html and "15 minutes" in html
 
 
 def test_chronological_hill_bag_numbers(built_sites):
@@ -873,7 +873,7 @@ date: {date_str}T10:00:00Z
 categories: ["Branching Way"]
 distance_mi: {dist}
 ascent_m: 100
-duration: "2:00"
+duration: 2h
 {extra_fm}---
 Stage writeup.
 """,
@@ -1550,6 +1550,86 @@ def test_prebuild_omits_distance_discrepancies_and_runs_lint_only_on_staging(tmp
     assert "Distance discrepancies (" not in staging.stdout
     assert "Site lint:" in staging.stdout
     assert (site / "data" / "generated" / "maintenance.json").is_file()
+
+
+def test_iso8601_duration_rendering_and_lint(tmp_path: Path):
+    """Modified ISO 8601 durations render spelled out in days/hours/minutes; legacy H:MM triggers invalid-frontmatter-type."""
+    site = create_rich_site(tmp_path)
+    p1 = site / "content" / "posts" / "2026" / "10" / "01" / "short-iso-walk"
+    p1.mkdir(parents=True)
+    (p1 / "index.md").write_text(
+        """---
+title: "Short ISO Walk"
+slug: "short-iso-walk"
+date: 2026-10-01T12:00:00Z
+categories: ["Walks"]
+distance_mi: 0.9
+ascent_m: 10
+duration: 9m 53s
+---
+
+Short walk.
+""",
+        encoding="utf-8",
+    )
+
+    p2 = site / "content" / "posts" / "2026" / "10" / "02" / "multiday-iso-walk"
+    p2.mkdir(parents=True)
+    (p2 / "index.md").write_text(
+        """---
+title: "Multi-day ISO Walk"
+slug: "multiday-iso-walk"
+date: 2026-10-02T12:00:00Z
+categories: ["Walks"]
+distance_mi: 30.0
+ascent_m: 1200
+duration: P1DT2H30M
+---
+
+Multi-day walk.
+""",
+        encoding="utf-8",
+    )
+
+    p3 = site / "content" / "posts" / "2026" / "10" / "03" / "legacy-hhmm-walk"
+    p3.mkdir(parents=True)
+    (p3 / "index.md").write_text(
+        """---
+title: "Legacy HHMM Walk"
+slug: "legacy-hhmm-walk"
+date: 2026-10-03T12:00:00Z
+categories: ["Walks"]
+distance_mi: 4.0
+ascent_m: 100
+duration: "1:30"
+---
+
+Legacy duration walk.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    legacy_diags = [
+        d
+        for lp in (maint.get("lint_posts") or [])
+        if "legacy-hhmm-walk" in str(lp.get("file", ""))
+        for h in (lp.get("hunks") or [])
+        for d in (h.get("diags") or [])
+        if d.get("rule") == "invalid-frontmatter-type"
+    ]
+    assert len(legacy_diags) == 1
+
+    out = tmp_path / "public"
+    hres = run_hugo(site, out)
+    assert hres.returncode == 0, hres.stderr
+    html1 = (out / "2026" / "10" / "01" / "short-iso-walk" / "index.html").read_text(encoding="utf-8")
+    html2 = (out / "2026" / "10" / "02" / "multiday-iso-walk" / "index.html").read_text(encoding="utf-8")
+    assert "10 minutes" in html1
+    assert "1 day 2 hours 30 minutes" in html2
+    stats_html = (out / "stats" / "index.html").read_text(encoding="utf-8")
+    assert "<td>3h</td>" in stats_html or ">3h<" in stats_html
 
 
 

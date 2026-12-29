@@ -7,7 +7,7 @@ start: "Cliff Head"
 end: "Sandy Bay"
 distance_mi: 5.2
 ascent_m: 110
-duration: "2:25"
+duration: 2h 25m
 ---
 
 Continuing from Cliff Head to Sandy Bay. Notice this stage automatically chains onto Stage 1 and plots start/end place markers from `data/gazetteer.yaml`.

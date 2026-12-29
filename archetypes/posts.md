@@ -11,9 +11,9 @@ tags: []
 # Walk stats (authoritative over GPX; use distance_mi or distance_km):
 # distance_mi: 0.0
 # ascent_m: 0
-# duration: "0:00"
-# moving_duration: "0:00"
-# elapsed_duration: "0:00"
+# duration: 3h 45m
+# moving_duration: 3h 15m
+# elapsed_duration: 3h 45m
 # subtitle: ""
 # DoBIH hill numbers (pre-filled from route.gpx by tools/prebuild.py):
 # hills: []

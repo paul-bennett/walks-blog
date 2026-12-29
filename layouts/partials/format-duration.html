@@ -1,0 +1,53 @@
+{{- /* Formats a modified ISO 8601 duration (e.g. "9m 53s", "9h 53m", "1d 2h 30m", "P9M53S", "PT1H5M")
+       or legacy "H:MM" string into spelled-out days, hours, and minutes ("9 hours 53 minutes", "10 minutes"),
+       or abbreviated form ("9h 53m", "10m") when passed (dict "value" ... "short" true) for tables. */ -}}
+{{- $val := . -}}
+{{- $short := false -}}
+{{- if reflect.IsMap . -}}
+  {{- $val = index . "value" -}}
+  {{- $short = index . "short" | default false -}}
+{{- end -}}
+{{- $raw := strings.TrimSpace (printf "%v" $val) -}}
+{{- $totalS := 0 -}}
+{{- $parsed := false -}}
+{{- $isoRe := `(?i)^(?:P\s*)?(?:(\d+)\s*D\s*)?(?:T\s*)?(?:(\d+)\s*H\s*)?(?:(\d+)\s*M\s*)?(?:(\d+)\s*S\s*)?$` -}}
+{{- $iso := findRESubmatch $isoRe $raw -}}
+{{- if and (gt (len $iso) 0) (or (index (index $iso 0) 1) (index (index $iso 0) 2) (index (index $iso 0) 3) (index (index $iso 0) 4)) -}}
+  {{- $m := index $iso 0 -}}
+  {{- $d := int (strings.TrimLeft "0" (index $m 1) | default "0") -}}
+  {{- $h := int (strings.TrimLeft "0" (index $m 2) | default "0") -}}
+  {{- $min := int (strings.TrimLeft "0" (index $m 3) | default "0") -}}
+  {{- $s := int (strings.TrimLeft "0" (index $m 4) | default "0") -}}
+  {{- $totalS = add (mul $d 86400) (add (mul $h 3600) (add (mul $min 60) $s)) -}}
+  {{- $parsed = true -}}
+{{- else -}}
+  {{- $hm := findRESubmatch `^(\d+):(\d\d)$` $raw -}}
+  {{- if gt (len $hm) 0 -}}
+    {{- $m := index $hm 0 -}}
+    {{- $h := int (strings.TrimLeft "0" (index $m 1) | default "0") -}}
+    {{- $min := int (strings.TrimLeft "0" (index $m 2) | default "0") -}}
+    {{- $totalS = add (mul $h 3600) (mul $min 60) -}}
+    {{- $parsed = true -}}
+  {{- end -}}
+{{- end -}}
+{{- if and $parsed (gt $totalS 0) -}}
+  {{- $totalM := div (add $totalS 30) 60 -}}
+  {{- if eq $totalM 0 -}}{{- $totalM = 1 -}}{{- end -}}
+  {{- $days := div $totalM 1440 -}}
+  {{- $rem := mod $totalM 1440 -}}
+  {{- $hours := div $rem 60 -}}
+  {{- $mins := mod $rem 60 -}}
+  {{- $parts := slice -}}
+  {{- if gt $days 0 -}}
+    {{- $parts = $parts | append (cond $short (printf "%dd" $days) (printf "%d %s" $days (cond (eq $days 1) "day" "days"))) -}}
+  {{- end -}}
+  {{- if gt $hours 0 -}}
+    {{- $parts = $parts | append (cond $short (printf "%dh" $hours) (printf "%d %s" $hours (cond (eq $hours 1) "hour" "hours"))) -}}
+  {{- end -}}
+  {{- if gt $mins 0 -}}
+    {{- $parts = $parts | append (cond $short (printf "%dm" $mins) (printf "%d %s" $mins (cond (eq $mins 1) "minute" "minutes"))) -}}
+  {{- end -}}
+  {{- delimit $parts " " -}}
+{{- else -}}
+  {{- $raw -}}
+{{- end -}}
