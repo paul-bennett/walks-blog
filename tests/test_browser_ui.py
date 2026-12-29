@@ -259,17 +259,17 @@ def test_header_post_nav_fixed_position_and_keyboard(browser, staging_server_url
         assert page.locator(".calendar-month .cal-dow-short").first.is_visible()
         assert not page.locator(".calendar-month .cal-dow-narrow").first.is_visible()
 
-        # .walk-nav always keeps prev/trail/next on row 1 and stage stats below on row 2
+        # .walk-nav renders the topological SVG diagram above the trail line legend
         page.goto(f"{staging_server_url}/2025/05/01/harbour-to-summit/", wait_until="load")
-        wnav = page.locator(".walk-nav").first
+        wnav = page.locator(".walk-nav.walk-topo").first
         wnav.wait_for(state="visible", timeout=5000)
-        next_box = wnav.locator(".walk-nav-next").bounding_box()
-        trail_box = wnav.locator(".walk-trail-name").bounding_box()
-        stats_box = wnav.locator(".walk-stage-stats").bounding_box()
-        trail_mid = trail_box["y"] + trail_box["height"] / 2
-        next_mid = next_box["y"] + next_box["height"] / 2
-        assert abs(trail_mid - next_mid) < 4, f"Expected trail name centred on row 1 with next: {trail_box} vs {next_box}"
-        assert stats_box["y"] > trail_box["y"], f"Expected stage stats below row 1: {trail_box} vs {stats_box}"
+        svg_box = wnav.locator(".walk-topo-svg").bounding_box()
+        legend_box = wnav.locator(".walk-topo-legend").bounding_box()
+        assert svg_box["height"] > 40, f"Expected visible topological SVG diagram: {svg_box}"
+        assert legend_box["y"] >= svg_box["y"] + svg_box["height"] - 2, (
+            f"Expected legend below topological SVG: {svg_box} vs {legend_box}"
+        )
+        assert wnav.locator("a.walk-topo-edge").count() >= 1
         assert page_errors == []
     finally:
         ctx.close()

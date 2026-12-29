@@ -1836,6 +1836,19 @@ Walked {st} to {en}.
     assert [x["raw_place"] for x in nav2["next_links"]] == ["Alpha"]
     assert [x["raw_place"] for x in nav3["prev_links"]] == ["Beta"]
 
+    # Verify post_topo emits clickable neighbour edges (hit_d + paths + url)
+    topo2 = walks["post_topo"]["/2026/10/11/gamma-to-beta/"]
+    assert topo2["start_place"] == "Gamma"
+    assert topo2["end_place"] == "Beta"
+    assert len(topo2["current_rails"]) == 1
+    assert len(topo2["prev_branches"]) == 1
+    assert topo2["prev_branches"][0]["url"] == "/2026/10/12/gamma-to-delta/"
+    assert topo2["prev_branches"][0]["hit_d"].startswith("M ")
+    assert len(topo2["next_branches"]) == 1
+    assert topo2["next_branches"][0]["url"] == "/2026/10/10/alpha-to-beta/"
+    assert topo2["next_branches"][0]["hit_d"].startswith("M ")
+
+
 
 
 

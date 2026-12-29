@@ -2253,6 +2253,7 @@ def main():
         walks_data[wslug] = {
             "name": walk_name,
             "slug": wslug,
+            "color": walk_ferry_color,
             "totals": finalize_bucket(bucket),
             "stage_count": len(stage_rows),
             "out_of_order": any(r["route_cum_mi"] != r["cum_mi"] for r in stage_rows),
@@ -2510,9 +2511,241 @@ def main():
         gen_data / "taxonomy_tree.json",
         json.dumps(taxonomy_tree_out, indent=2, ensure_ascii=False),
     )
+    _TOPO_FALLBACK_COLOURS = [
+        "#2563eb",
+        "#16a34a",
+        "#d97706",
+        "#9333ea",
+        "#dc2626",
+        "#0891b2",
+        "#c026d3",
+        "#4f46e5",
+    ]
+
+    def _build_post_topo() -> Dict[str, Dict]:
+        out: Dict[str, Dict] = {}
+        for post_url, navs_map in post_walk_nav.items():
+            if not navs_map:
+                continue
+            # Deterministic line order: featured walk first (if present), then alphabetical by walk name
+            ordered_slugs = sorted(
+                navs_map.keys(),
+                key=lambda ws: (0 if (featured_walk_slug and ws == featured_walk_slug) else 1, navs_map[ws]["walk_name"].lower()),
+            )
+            used_cols: set = set()
+            lines: List[Dict] = []
+            for ws in ordered_slugs:
+                nav = navs_map[ws]
+                col = str((walks_data.get(ws) or {}).get("color") or "").strip()
+                if not col or col.lower() in used_cols:
+                    for cand_col in _TOPO_FALLBACK_COLOURS:
+                        if cand_col.lower() not in used_cols:
+                            col = cand_col
+                            break
+                    else:
+                        col = col or _TOPO_FALLBACK_COLOURS[len(lines) % len(_TOPO_FALLBACK_COLOURS)]
+                used_cols.add(col.lower())
+                lines.append(
+                    {
+                        "walk_slug": ws,
+                        "walk_name": nav["walk_name"],
+                        "color": col,
+                        "stage_num": nav["stage_num"],
+                        "stage_total": nav["stage_total"],
+                        "completed": nav["completed"],
+                        "cum_mi": nav["cum_mi"],
+                        "total_mi": nav["total_mi"],
+                        "branch": nav.get("branch") or "",
+                    }
+                )
+
+            ref_nav = navs_map[ordered_slugs[0]]
+            start_place = ref_nav.get("start_place") or ref_nav.get("start_slug") or ""
+            end_place = ref_nav.get("end_place") or ref_nav.get("end_slug") or ""
+
+            def _group_side(side_key: str) -> List[Dict]:
+                grouped: Dict[Tuple[str, str], Dict] = {}
+                order: List[Tuple[str, str]] = []
+                for li, ws in enumerate(ordered_slugs):
+                    nav = navs_map[ws]
+                    side_links = nav.get(f"{side_key}_links") or ([nav[side_key]] if nav.get(side_key) else [])
+                    for lk in side_links:
+                        u = lk.get("url") or ""
+                        raw_p = lk.get("raw_place") or lk.get("place") or ""
+                        gkey = (u, raw_p.strip().lower())
+                        if gkey not in grouped:
+                            grouped[gkey] = {
+                                "url": lk.get("url"),
+                                "place": lk.get("place") or raw_p,
+                                "raw_place": raw_p,
+                                "title": lk.get("title") or raw_p,
+                                "unpublished": bool(lk.get("unpublished")),
+                                "branch": lk.get("branch") or "",
+                                "line_indices": [],
+                            }
+                            order.append(gkey)
+                        if li not in grouped[gkey]["line_indices"]:
+                            grouped[gkey]["line_indices"].append(li)
+                return [grouped[k] for k in order]
+
+            prev_groups = _group_side("prev")
+            next_groups = _group_side("next")
+
+            n_lines = len(lines)
+            rail_gap = 7 if n_lines > 1 else 0
+            rail_span = rail_gap * (n_lines - 1)
+            max_branches = max(1, len(prev_groups), len(next_groups))
+            branch_gap = max(46, rail_span + 32)
+
+            width = 640
+            top_pad = 30
+            bottom_pad = 36
+            span_h = (max_branches - 1) * branch_gap
+            height = max(84, top_pad + span_h + rail_span + bottom_pad)
+            mid_y = round(top_pad + (span_h + rail_span) / 2.0, 1)
+
+            x_prev = 84
+            x_start = 232 if prev_groups else 150
+            x_end = 408 if next_groups else 490
+            if not prev_groups and not next_groups:
+                x_start, x_end = 190, 450
+            x_next = 556
+
+            def _rail_y(idx: int) -> float:
+                return round(mid_y + (idx - (n_lines - 1) / 2.0) * rail_gap, 1)
+
+            current_rails = [
+                {"x1": x_start, "x2": x_end, "y": _rail_y(i), "color": ln["color"]}
+                for i, ln in enumerate(lines)
+            ]
+
+            cap_top = round(_rail_y(0) - (5 if n_lines > 1 else 6), 1)
+            cap_h = round((_rail_y(n_lines - 1) - _rail_y(0)) + (10 if n_lines > 1 else 12), 1)
+            cap_w = 12
+            cap_rx = 6
+            current_nodes = [
+                {
+                    "x": x_start,
+                    "label": start_place,
+                    "rect_x": round(x_start - cap_w / 2.0, 1),
+                    "rect_y": cap_top,
+                    "rect_w": cap_w,
+                    "rect_h": cap_h,
+                    "rx": cap_rx,
+                    "text_y": round(cap_top + cap_h + 18, 1),
+                },
+                {
+                    "x": x_end,
+                    "label": end_place,
+                    "rect_x": round(x_end - cap_w / 2.0, 1),
+                    "rect_y": cap_top,
+                    "rect_w": cap_w,
+                    "rect_h": cap_h,
+                    "rx": cap_rx,
+                    "text_y": round(cap_top + cap_h + 18, 1),
+                },
+            ]
+
+            def _layout_side_branches(groups: List[Dict], side: str) -> List[Dict]:
+                if not groups:
+                    return []
+                count = len(groups)
+                x_node = x_prev if side == "prev" else x_next
+                x_join = x_start if side == "prev" else x_end
+                out_branches: List[Dict] = []
+                for bi, grp in enumerate(groups):
+                    base_y = round(mid_y + (bi - (count - 1) / 2.0) * branch_gap, 1)
+                    lidxs = grp["line_indices"]
+                    m_cnt = len(lidxs)
+                    paths = []
+                    node_ys = []
+                    for pos, li in enumerate(lidxs):
+                        y_join = _rail_y(li)
+                        y_node = round(base_y + (pos - (m_cnt - 1) / 2.0) * rail_gap, 1) if count > 1 else y_join
+                        node_ys.append(y_node)
+                        if abs(y_node - y_join) < 0.5:
+                            d = f"M {x_node} {y_node} L {x_join} {y_join}"
+                        else:
+                            c1 = round(x_node + (x_join - x_node) * 0.45, 1)
+                            c2 = round(x_join - (x_join - x_node) * 0.45, 1)
+                            d = f"M {x_node} {y_node} C {c1} {y_node}, {c2} {y_join}, {x_join} {y_join}"
+                        paths.append({"d": d, "color": lines[li]["color"]})
+
+                    # Center hit-target path so the entire connecting line is effortlessly clickable
+                    y_node_mid = round(sum(node_ys) / len(node_ys), 1)
+                    y_join_mid = round(sum(_rail_y(li) for li in lidxs) / len(lidxs), 1)
+                    if abs(y_node_mid - y_join_mid) < 0.5:
+                        hit_d = f"M {x_node} {y_node_mid} L {x_join} {y_join_mid}"
+                    else:
+                        c1 = round(x_node + (x_join - x_node) * 0.45, 1)
+                        c2 = round(x_join - (x_join - x_node) * 0.45, 1)
+                        hit_d = f"M {x_node} {y_node_mid} C {c1} {y_node_mid}, {c2} {y_join_mid}, {x_join} {y_join_mid}"
+
+                    n_top = round(min(node_ys) - 4.5, 1)
+                    n_h = round((max(node_ys) - min(node_ys)) + 9.0, 1)
+                    n_w = 10
+                    if count == 1:
+                        text_x = x_node
+                        text_y = round(n_top + n_h + 18, 1)
+                        text_anchor = "middle"
+                    else:
+                        text_x = x_node
+                        text_y = round(n_top - 6, 1) if bi == 0 else round(n_top + n_h + 15, 1)
+                        text_anchor = "start" if side == "prev" else "end"
+                        if side == "prev":
+                            text_x = round(x_node - 4, 1)
+                        else:
+                            text_x = round(x_node + 4, 1)
+
+                    out_branches.append(
+                        {
+                            "side": side,
+                            "url": grp["url"],
+                            "place": grp["place"],
+                            "title": grp["title"],
+                            "unpublished": grp["unpublished"],
+                            "branch": grp["branch"],
+                            "paths": paths,
+                            "hit_d": hit_d,
+                            "rect_x": round(x_node - n_w / 2.0, 1),
+                            "rect_y": n_top,
+                            "rect_w": n_w,
+                            "rect_h": n_h,
+                            "rx": 5,
+                            "text_x": text_x,
+                            "text_y": text_y,
+                            "text_anchor": text_anchor,
+                        }
+                    )
+                return out_branches
+
+            out[post_url] = {
+                "width": width,
+                "height": height,
+                "start_place": start_place,
+                "end_place": end_place,
+                "multi_line": n_lines > 1,
+                "lines": lines,
+                "current_rails": current_rails,
+                "current_nodes": current_nodes,
+                "prev_branches": _layout_side_branches(prev_groups, "prev"),
+                "next_branches": _layout_side_branches(next_groups, "next"),
+            }
+        return out
+
+    post_walk_topo = _build_post_topo()
     write_output(
         gen_data / "walks.json",
-        json.dumps({"walks": walks_data, "post_nav": dict(post_walk_nav), "walk_links": walk_link_index}, indent=2, ensure_ascii=False),
+        json.dumps(
+            {
+                "walks": walks_data,
+                "post_nav": dict(post_walk_nav),
+                "post_topo": post_walk_topo,
+                "walk_links": walk_link_index,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
     )
     write_output(gen_data / "routes.json", json.dumps(routes_index, indent=2, ensure_ascii=False))
     stripped_images_detail.sort(key=lambda x: (x["date"], x["post_url"], x["file"]), reverse=True)

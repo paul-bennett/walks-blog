@@ -242,6 +242,117 @@ blockquote {
 }
 .unlinked-stage { color: var(--text-muted); font-style: italic; }
 
+/* Topological route diagram (Tube-map style walk-nav) */
+.walk-nav.walk-topo {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.55rem;
+}
+.walk-topo-diagram {
+  width: 100%;
+  overflow-x: auto;
+}
+.walk-topo-svg {
+  display: block;
+  width: 100%;
+  max-width: 680px;
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+}
+.walk-topo-rail--adj {
+  opacity: 0.58;
+  transition: opacity 0.15s ease, stroke-width 0.15s ease;
+}
+.walk-topo-rail--unlinked {
+  opacity: 0.35;
+}
+.walk-topo-pill--current {
+  fill: var(--surface, #fff);
+  stroke: var(--text, #1f2937);
+  stroke-width: 2.3;
+}
+.walk-topo-pill--adj {
+  fill: var(--surface, #fff);
+  stroke: var(--brand, #2563eb);
+  stroke-width: 2;
+  transition: stroke-width 0.15s ease;
+}
+.walk-topo-pill--unlinked {
+  fill: var(--surface, #fff);
+  stroke: var(--text-muted, #6b7280);
+  stroke-width: 1.6;
+  opacity: 0.7;
+}
+.walk-topo-label {
+  font-family: inherit;
+  font-size: 12px;
+}
+.walk-topo-label--current {
+  fill: var(--text, #1f2937);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.walk-topo-label--adj {
+  fill: var(--brand, #2563eb);
+  font-weight: 500;
+}
+.walk-topo-label--unlinked {
+  fill: var(--text-muted, #6b7280);
+  font-style: italic;
+}
+.walk-topo-edge {
+  cursor: pointer;
+  text-decoration: none;
+}
+.walk-topo-edge:hover .walk-topo-rail--adj,
+.walk-topo-edge:focus-visible .walk-topo-rail--adj {
+  opacity: 1;
+  stroke-dasharray: none;
+  stroke-width: 4;
+}
+.walk-topo-edge:hover .walk-topo-pill--adj,
+.walk-topo-edge:focus-visible .walk-topo-pill--adj {
+  stroke-width: 2.8;
+}
+.walk-topo-edge:hover .walk-topo-label--adj,
+.walk-topo-edge:focus-visible .walk-topo-label--adj {
+  text-decoration: underline;
+}
+.walk-topo-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--border);
+  font-size: 0.85rem;
+}
+.walk-topo-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.75rem;
+}
+.walk-topo .walk-trail-name {
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.walk-topo .walk-stage-stats {
+  text-align: right;
+  font-size: 0.83rem;
+}
+.walk-topo-swatch {
+  display: inline-block;
+  width: 1.15rem;
+  height: 0.3rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
 /* Maps & elevation */
 .map-year-filters {
   display: flex;
