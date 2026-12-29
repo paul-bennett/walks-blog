@@ -60,7 +60,7 @@
     <div class="walk-topo-connecting">
       {{- range . }}
       <span class="walk-topo-connecting-item">
-        <span class="walk-topo-swatch walk-topo-swatch--thin" style="background: {{ .color }};" aria-hidden="true"></span>
+        <span class="walk-topo-swatch" style="background: {{ .color }};" aria-hidden="true"></span>
         <a href="{{ printf "/categories/%s/" .walk_slug | relURL }}">{{ .walk_name }}</a>
         {{- with .at }} <span class="walk-topo-at">at {{ . }}</span>{{ end -}}
       </span>
