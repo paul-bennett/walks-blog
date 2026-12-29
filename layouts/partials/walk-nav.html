@@ -3,8 +3,8 @@
 <div class="walk-nav walk-topo">
   <div class="walk-topo-diagram">
     <svg class="walk-topo-svg" viewBox="0 0 {{ $topo.width }} {{ $topo.height }}" role="img" aria-label="Route diagram: {{ $topo.start_place }} to {{ $topo.end_place }}">
-      {{/* Neighbour legs (previous & next): both the connecting line(s) and place marker are clickable */}}
-      {{- range (append ($topo.prev_branches | default slice) ($topo.next_branches | default slice)) -}}
+      {{/* Neighbour & mid-stage legs: both the connecting line(s) and place marker are clickable */}}
+      {{- range (append (append ($topo.prev_branches | default slice) ($topo.next_branches | default slice)) ($topo.mid_branches | default slice)) -}}
         {{- if .url -}}
           <a class="walk-nav-link walk-topo-edge walk-topo-edge--{{ .side }}{{ if .is_cross }} walk-topo-edge--cross{{ end }}" href="{{ .url }}">
             <title>{{ .title }}</title>

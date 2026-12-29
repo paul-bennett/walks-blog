@@ -845,7 +845,7 @@ def run_staging_maintenance(
             "weight", "type", "layout", "outputs", "build", "resources",
             "params", "markup", "series", "categories", "tags",
             # walks-blog keys
-            "author", "subtitle", "start", "end", "distance_mi", "distance_km",
+            "author", "subtitle", "start", "end", "via", "distance_mi", "distance_km",
             "ascent_m", "duration", "moving_duration", "elapsed_duration",
             "walk_legs", "walks", "branch", "branches", "walk_nav", "hills", "hill_dates", "hills_reviewed", "ferries", "tracks",
             "lat", "lon", "colour", "map_colour", "track_colour", "color", "map_color", "track_color",
