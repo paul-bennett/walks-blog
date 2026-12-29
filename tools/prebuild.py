@@ -2660,6 +2660,161 @@ def main():
                                 }
                             )
 
+        # Detect cross-trail track intersections & adjacent shared corridors automatically from GPX/FIT coords
+        auto_crossings: Dict[str, List[Dict]] = collections.defaultdict(list)
+        auto_corridors: Dict[str, List[Dict]] = collections.defaultdict(list)
+
+        def _dist_m_fast(p1: Tuple[float, float], p2: Tuple[float, float]) -> float:
+            dlat = (p1[0] - p2[0]) * 111320.0
+            dlon = (p1[1] - p2[1]) * 111320.0 * math.cos(math.radians(p1[0]))
+            return math.hypot(dlat, dlon)
+
+        post_by_url = {p["url"]: p for p in posts if p.get("url")}
+        tracked_stages: List[Dict] = []
+        for pu, nmap in post_walk_nav.items():
+            if not nmap:
+                continue
+            pobj = post_by_url.get(pu)
+            if not pobj:
+                continue
+            segs = pobj.get("walk_coord_segments") or pobj.get("coord_segments") or []
+            raw_pts: List[Tuple[float, float]] = []
+            for seg in segs:
+                for pt in seg:
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        raw_pts.append((float(pt[1]), float(pt[0])))
+            if len(raw_pts) < 2:
+                continue
+            ds_pts: List[Tuple[float, float]] = [raw_pts[0]]
+            cum_m: List[float] = [0.0]
+            for pt in raw_pts[1:]:
+                prev = ds_pts[-1]
+                d = _dist_m_fast(prev, pt)
+                if d < 60.0:
+                    continue
+                if d > 90.0:
+                    steps = max(2, int(math.ceil(d / 60.0)))
+                    for s_i in range(1, steps + 1):
+                        frac = s_i / steps
+                        ipt = (prev[0] + (pt[0] - prev[0]) * frac, prev[1] + (pt[1] - prev[1]) * frac)
+                        cum_m.append(cum_m[-1] + d / steps)
+                        ds_pts.append(ipt)
+                else:
+                    ds_pts.append(pt)
+                    cum_m.append(cum_m[-1] + d)
+            if ds_pts[-1] != raw_pts[-1]:
+                cum_m.append(cum_m[-1] + _dist_m_fast(ds_pts[-1], raw_pts[-1]))
+                ds_pts.append(raw_pts[-1])
+            if cum_m[-1] < 200.0:
+                continue
+            lats = [pt[0] for pt in ds_pts]
+            lons = [pt[1] for pt in ds_pts]
+            ref_n = next(iter(nmap.values()))
+            tracked_stages.append(
+                {
+                    "url": pu,
+                    "title": pobj.get("title") or "",
+                    "unpublished": bool(pobj.get("unpublished")),
+                    "walk_slugs": set(nmap.keys()),
+                    "start_slug": ref_n.get("start_slug") or "",
+                    "end_slug": ref_n.get("end_slug") or "",
+                    "start_place": ref_n.get("start_place") or "",
+                    "end_place": ref_n.get("end_place") or "",
+                    "pts": ds_pts,
+                    "cum": cum_m,
+                    "total": cum_m[-1],
+                    "bbox": (min(lats), max(lats), min(lons), max(lons)),
+                }
+            )
+
+        def _record_track_hit(me: Dict, other: Dict, near_pairs: List[Tuple[int, int]]) -> None:
+            if not near_pairs:
+                return
+            first_me, first_other = near_pairs[0]
+            last_me, last_other = near_pairs[-1]
+            t0 = me["cum"][first_me] / me["total"]
+            t1 = me["cum"][last_me] / me["total"]
+            span_m = me["cum"][last_me] - me["cum"][first_me]
+            same_dir = first_other <= last_other
+            entry_place = other["start_place"] if same_dir else other["end_place"]
+            exit_place = other["end_place"] if same_dir else other["start_place"]
+            if not entry_place or not exit_place:
+                return
+            # Endpoint snap (e.g. hyphen differences like "Bowness on Solway" vs "Bowness-on-Solway")
+            if (t1 <= 0.04 or t0 >= 0.96) and span_m < 800.0:
+                snap_slug = me["start_slug"] if t1 <= 0.04 else me["end_slug"]
+                if snap_slug:
+                    for ows in sorted(other["walk_slugs"]):
+                        owdata = walks_data.get(ows) or {}
+                        for op in (entry_place, exit_place):
+                            if op.strip().lower() not in (me["start_place"].strip().lower(), me["end_place"].strip().lower()):
+                                stages_by_place[snap_slug].append(
+                                    {
+                                        "walk_slug": ows,
+                                        "walk_name": owdata.get("name") or ows,
+                                        "color": str(owdata.get("color") or "").strip(),
+                                        "url": None if other["unpublished"] else other["url"],
+                                        "title": other["title"],
+                                        "unpublished": other["unpublished"],
+                                        "other_place": op,
+                                        "branch": "",
+                                    }
+                                )
+                return
+            hit_meta = {
+                "walk_slugs": sorted(other["walk_slugs"]),
+                "url": None if other["unpublished"] else other["url"],
+                "title": other["title"],
+                "unpublished": other["unpublished"],
+                "entry_place": entry_place,
+                "exit_place": exit_place,
+                "t0": t0,
+                "t1": t1,
+                "t_mid": (t0 + t1) / 2.0,
+                "span_m": span_m,
+            }
+            if span_m >= 1000.0 and (t1 - t0) >= 0.08:
+                auto_corridors[me["url"]].append(hit_meta)
+            else:
+                auto_crossings[me["url"]].append(hit_meta)
+
+        for i in range(len(tracked_stages)):
+            sa = tracked_stages[i]
+            ba = sa["bbox"]
+            for j in range(i + 1, len(tracked_stages)):
+                sb = tracked_stages[j]
+                if sa["walk_slugs"] & sb["walk_slugs"]:
+                    continue
+                if {sa["start_slug"], sa["end_slug"]} & {sb["start_slug"], sb["end_slug"]}:
+                    continue
+                bb = sb["bbox"]
+                if ba[1] + 0.0012 < bb[0] or bb[1] + 0.0012 < ba[0] or ba[3] + 0.0024 < bb[2] or bb[3] + 0.0024 < ba[2]:
+                    continue
+                near_a: List[Tuple[int, int]] = []
+                near_b_map: Dict[int, Tuple[float, int]] = {}
+                for ia, pa in enumerate(sa["pts"]):
+                    if pa[0] < bb[0] - 0.0012 or pa[0] > bb[1] + 0.0012 or pa[1] < bb[2] - 0.0024 or pa[1] > bb[3] + 0.0024:
+                        continue
+                    best_d = 60.01
+                    best_ib = -1
+                    for ib, pb in enumerate(sb["pts"]):
+                        if abs(pa[0] - pb[0]) > 0.0008 or abs(pa[1] - pb[1]) > 0.0016:
+                            continue
+                        d = _dist_m_fast(pa, pb)
+                        if d <= 60.0:
+                            if d < best_d:
+                                best_d = d
+                                best_ib = ib
+                            prev_b = near_b_map.get(ib)
+                            if prev_b is None or d < prev_b[0]:
+                                near_b_map[ib] = (d, ia)
+                    if best_ib >= 0:
+                        near_a.append((ia, best_ib))
+                if near_a:
+                    _record_track_hit(sa, sb, near_a)
+                    near_b = [(ib, near_b_map[ib][1]) for ib in sorted(near_b_map.keys())]
+                    _record_track_hit(sb, sa, near_b)
+
         out: Dict[str, Dict] = {}
         for post_url, navs_map in post_walk_nav.items():
             if not navs_map:
@@ -2878,6 +3033,48 @@ def main():
                 if mgroups:
                     active_mids.append({"slug": vs, "place": vname, "groups": mgroups})
 
+            # Collect deduplicated automatic track crossings & adjacent shared corridors for this post
+            linked_urls: set = {post_url}
+            for grp in prev_groups + next_groups:
+                if grp.get("url"):
+                    linked_urls.add(grp["url"])
+            for mj in active_mids:
+                for grp in mj["groups"]:
+                    if grp.get("url"):
+                        linked_urls.add(grp["url"])
+
+            post_corridors: List[Dict] = []
+            for cor in sorted(auto_corridors.get(post_url, []), key=lambda c: (c["t0"], -c["span_m"])):
+                cu = cor.get("url") or ""
+                if cu and cu in linked_urls:
+                    continue
+                if cu:
+                    linked_urls.add(cu)
+                cols = []
+                for ows in cor["walk_slugs"]:
+                    owdata = walks_data.get(ows) or {}
+                    cl_meta = _ensure_connecting_line(ows, owdata.get("name") or ows, owdata.get("color") or "", "")
+                    if cl_meta["color"] not in cols:
+                        cols.append(cl_meta["color"])
+                if cols:
+                    post_corridors.append({**cor, "colors": cols})
+
+            post_crossings: List[Dict] = []
+            for cr in sorted(auto_crossings.get(post_url, []), key=lambda c: c["t_mid"]):
+                cu = cr.get("url") or ""
+                if cu and cu in linked_urls:
+                    continue
+                if cu:
+                    linked_urls.add(cu)
+                cols = []
+                for ows in cr["walk_slugs"]:
+                    owdata = walks_data.get(ows) or {}
+                    cl_meta = _ensure_connecting_line(ows, owdata.get("name") or ows, owdata.get("color") or "", "")
+                    if cl_meta["color"] not in cols:
+                        cols.append(cl_meta["color"])
+                if cols:
+                    post_crossings.append({**cr, "colors": cols})
+
             n_lines = len(lines)
             rail_gap = 7 if n_lines > 1 else 0
             rail_span = rail_gap * (n_lines - 1)
@@ -2886,12 +3083,17 @@ def main():
 
             width = 640
             top_pad = 36 if active_mids else 32
+            if post_corridors:
+                top_pad = max(top_pad, 48 + len(post_corridors) * 24)
+            if post_crossings:
+                top_pad = max(top_pad, (54 + len(post_corridors) * 24) if post_corridors else 56)
             bottom_pad = 36
             span_h = (max_branches - 1) * branch_gap
             height = max(84, top_pad + span_h + rail_span + bottom_pad)
             mid_y = round(top_pad + (span_h + rail_span) / 2.0, 1)
 
-            if active_mids and prev_groups and next_groups:
+            has_mid_feature = bool(active_mids or post_corridors or post_crossings)
+            if has_mid_feature and prev_groups and next_groups:
                 x_prev, x_start, x_end, x_next = 76, 208, 432, 564
             else:
                 x_prev = 84
@@ -3146,6 +3348,162 @@ def main():
                             }
                         )
 
+            # Render automatic adjacent-running shared corridors as parallel rails above the main line
+            corridor_edges: List[Dict] = []
+            highest_corridor_y = cap_top
+            for ci, cor in enumerate(post_corridors):
+                y_adj = round(_rail_y(0) - 8.5 - ci * 7.5, 1)
+                y_arm = round(y_adj - 24.0 - ci * 16.0, 1)
+                highest_corridor_y = min(highest_corridor_y, y_arm)
+                x_enter = x_start if cor["t0"] <= 0.06 else round(x_start + min(0.82, max(0.12, cor["t0"])) * (x_end - x_start), 1)
+                x_exit = x_end if cor["t1"] >= 0.94 else round(x_start + max(0.18, min(0.88, cor["t1"])) * (x_end - x_start), 1)
+                if x_exit - x_enter < 28.0:
+                    xm = (x_enter + x_exit) / 2.0
+                    x_enter = round(max(x_start, xm - 14.0), 1)
+                    x_exit = round(min(x_end, xm + 14.0), 1)
+                x_l = round(max(x_start - 34.0, x_enter - 38.0), 1)
+                x_r = round(min(x_end + 34.0, x_exit + 38.0), 1)
+
+                def _corridor_path(xl: float, xe: float, xx: float, xr: float, y_a: float, y_p: float) -> str:
+                    dy = abs(y_p - y_a)
+                    rl = max(4.0, min(14.0, dy * 0.45, max(8.0, xe - xl) * 0.4))
+                    rr = max(4.0, min(14.0, dy * 0.45, max(8.0, xr - xx) * 0.4))
+                    # Smooth S-bend down from (xl, y_a) to (xe, y_p), straight to (xx, y_p), S-bend up to (xr, y_a)
+                    return (
+                        f"M {xl} {y_a} "
+                        f"L {round(xe - rl * 1.4, 1)} {y_a} "
+                        f"C {round(xe - rl * 0.3, 1)} {y_a}, {round(xe - rl * 0.9, 1)} {y_p}, {xe} {y_p} "
+                        f"L {xx} {y_p} "
+                        f"C {round(xx + rr * 0.9, 1)} {y_p}, {round(xx + rr * 0.3, 1)} {y_a}, {round(xx + rr * 1.4, 1)} {y_a} "
+                        f"L {xr} {y_a}"
+                    )
+
+                cols = cor["colors"]
+                c_paths = []
+                for pos, col in enumerate(cols):
+                    off = pos * 5.0
+                    c_paths.append(
+                        {
+                            "d": _corridor_path(x_l, x_enter, x_exit, x_r, round(y_arm - off, 1), round(y_adj - off, 1)),
+                            "color": col,
+                        }
+                    )
+                hit_d = _corridor_path(x_l, x_enter, x_exit, x_r, y_arm, y_adj)
+                n_w = 10
+                n_h = round(9.0 + (len(cols) - 1) * 5.0, 1)
+                n_top = round(y_arm - (len(cols) - 1) * 5.0 - 4.5, 1)
+                accent = cols[0]
+                wnames = ", ".join((walks_data.get(ows) or {}).get("name") or ows for ows in cor["walk_slugs"])
+                corridor_edges.append(
+                    {
+                        "url": cor["url"],
+                        "title": f"{cor['title']} ({wnames})" if cor["title"] else wnames,
+                        "unpublished": cor["unpublished"],
+                        "paths": c_paths,
+                        "hit_d": hit_d,
+                        "nodes": [
+                            {
+                                "place": cor["entry_place"],
+                                "rect_x": round(x_l - n_w / 2.0, 1),
+                                "rect_y": n_top,
+                                "rect_w": n_w,
+                                "rect_h": n_h,
+                                "rx": 5,
+                                "text_x": round(x_l - 10, 1),
+                                "text_y": round(y_arm + 4, 1),
+                                "text_anchor": "end",
+                                "accent_color": accent,
+                            },
+                            {
+                                "place": cor["exit_place"],
+                                "rect_x": round(x_r - n_w / 2.0, 1),
+                                "rect_y": n_top,
+                                "rect_w": n_w,
+                                "rect_h": n_h,
+                                "rx": 5,
+                                "text_x": round(x_r + 10, 1),
+                                "text_y": round(y_arm + 4, 1),
+                                "text_anchor": "start",
+                                "accent_color": accent,
+                            },
+                        ],
+                    }
+                )
+
+            # Render automatic mid-stage point crossings (X-crossings) perpendicularly through the main line
+            if post_crossings:
+                y_dn_base = round(cap_top + cap_h + 44 + (len(active_mids) * 34 if active_mids else 0), 1)
+                y_up_base = round(min(cap_top - 28.0, highest_corridor_y - 22.0), 1)
+                for ci, cr in enumerate(post_crossings):
+                    if len(post_crossings) == 1:
+                        t_clamped = min(0.75, max(0.25, cr["t_mid"]))
+                    else:
+                        t_clamped = 0.25 + (ci / max(1, len(post_crossings) - 1)) * 0.50
+                    x_cross = round(x_start + t_clamped * (x_end - x_start), 1)
+                    current_nodes.append(
+                        {
+                            "x": x_cross,
+                            "label": "",
+                            "rect_x": round(x_cross - 5.0, 1),
+                            "rect_y": cap_top,
+                            "rect_w": 10,
+                            "rect_h": cap_h,
+                            "rx": 5,
+                            "text_x": x_cross,
+                            "text_y": round(cap_top - 8, 1),
+                            "text_anchor": "middle",
+                        }
+                    )
+                    cols = cr["colors"]
+                    accent = cols[0]
+                    wnames = ", ".join((walks_data.get(ows) or {}).get("name") or ows for ows in cr["walk_slugs"])
+                    ctitle = f"{cr['title']} ({wnames})" if cr["title"] else wnames
+                    for arm_idx, (arm_place, y_arm, bend_dir) in enumerate(
+                        [
+                            (cr["entry_place"], round(y_up_base - ci * 26.0, 1), -1.0),
+                            (cr["exit_place"], round(y_dn_base + ci * 30.0, 1), 1.0),
+                        ]
+                    ):
+                        x_node = round(x_cross + bend_dir * 44.0, 1)
+                        sy = 1.0 if y_arm > mid_y else -1.0
+                        paths = []
+                        node_ys = []
+                        c_gap = 6.5
+                        base_r = 14.0
+                        for pos, col in enumerate(cols):
+                            x_stem = round(x_cross + bend_dir * pos * c_gap, 1)
+                            y_node = round(y_arm - sy * pos * c_gap, 1)
+                            r_here = max(4.0, base_r - pos * c_gap)
+                            node_ys.append(y_node)
+                            paths.append({"d": _perp_bend_path(x_stem, mid_y, x_node, y_node, radius=r_here), "color": col})
+                        y_node_mid = round(sum(node_ys) / len(node_ys), 1)
+                        n_top = round(min(node_ys) - 4.5, 1)
+                        n_h = round((max(node_ys) - min(node_ys)) + 9.0, 1)
+                        n_w = 10
+                        height = max(height, round(n_top + n_h + 18, 1))
+                        mid_branches.append(
+                            {
+                                "side": "mid",
+                                "url": cr["url"],
+                                "place": arm_place,
+                                "title": ctitle,
+                                "unpublished": cr["unpublished"],
+                                "branch": "",
+                                "is_cross": True,
+                                "accent_color": accent,
+                                "paths": paths,
+                                "hit_d": _perp_bend_path(x_cross, mid_y, x_node, y_node_mid, radius=base_r),
+                                "rect_x": round(x_node - n_w / 2.0, 1),
+                                "rect_y": n_top,
+                                "rect_w": n_w,
+                                "rect_h": n_h,
+                                "rx": 5,
+                                "text_x": round(x_node + bend_dir * 10, 1),
+                                "text_y": round(y_node_mid + 4, 1),
+                                "text_anchor": "start" if bend_dir > 0 else "end",
+                            }
+                        )
+
             connecting_lines = [
                 {
                     "walk_slug": cl["walk_slug"],
@@ -3170,6 +3528,7 @@ def main():
                 "prev_branches": _layout_side_branches(prev_groups, "prev"),
                 "next_branches": _layout_side_branches(next_groups, "next"),
                 "mid_branches": mid_branches,
+                "corridor_edges": corridor_edges,
             }
         return out
 

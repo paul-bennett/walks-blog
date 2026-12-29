@@ -1961,6 +1961,68 @@ Walked {st} to {en}.
     assert [b["place"] for b in topo_branch["next_branches"]] == ["Stonebridge"]
 
 
+def test_auto_track_crossings_and_shared_corridors(tmp_path: Path):
+    """GPX tracks that cross mid-stage emit X-crossing arms; tracks running concurrently emit parallel corridor_edges."""
+    site = create_rich_site(tmp_path)
+
+    # Main Trail: West -> East along lat 56.000, lon -4.100 -> -4.000 (~6.2 km)
+    main_pts = [(56.000, -4.100 + i * 0.002, 100.0, f"2026-12-01T09:{i:02d}:00Z") for i in range(51)]
+    # Crossing Trail: South -> North along lon -4.050, lat 55.980 -> 56.020 (~4.4 km), crossing Main at (-4.050, 56.000)
+    cross_pts = [(55.980 + i * 0.001, -4.050, 100.0, f"2026-12-02T09:{i:02d}:00Z") for i in range(41)]
+    # Adjacent Trail: approaches from north, runs along Main from lon -4.080 to -4.020 (~3.7 km), exits north
+    adj_pts = (
+        [(56.015 - i * 0.0015, -4.080, 100.0, f"2026-12-03T09:{i:02d}:00Z") for i in range(10)]
+        + [(56.0001, -4.080 + i * 0.002, 100.0, f"2026-12-03T09:{10 + i:02d}:00Z") for i in range(31)]
+        + [(56.0001 + i * 0.0015, -4.020, 100.0, f"2026-12-03T09:{41 + i:02d}:00Z") for i in range(1, 11)]
+    )
+
+    specs = [
+        ("2026/12/01/west-to-east", "West → East", "West", "East", "Main Trail", "2026-12-01T09:00:00Z", main_pts),
+        ("2026/12/02/south-to-north", "South → North", "South", "North", "Cross Trail", "2026-12-02T09:00:00Z", cross_pts),
+        ("2026/12/03/north-west-to-north-east", "North West → North East", "North West", "North East", "Adjacent Trail", "2026-12-03T09:00:00Z", adj_pts),
+    ]
+    for rel, title, st, en, walk, dt, pts in specs:
+        d = site / "content" / "posts" / rel
+        d.mkdir(parents=True)
+        (d / "track.gpx").write_text(make_gpx([pts], name=title), encoding="utf-8")
+        (d / "index.md").write_text(
+            f"""---
+title: "{title}"
+slug: "{rel.split('/')[-1]}"
+date: {dt}
+categories: ["Walks"]
+walks: ["{walk}"]
+subtitle: "Stage {st} to {en}"
+start: "{st}"
+end: "{en}"
+distance_mi: 4.0
+ascent_m: 100
+duration: 1h 30m
+---
+
+Walked {st} to {en}.
+""",
+            encoding="utf-8",
+        )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    walks = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    topo_main = walks["post_topo"]["/2026/12/01/west-to-east/"]
+
+    # Point crossing -> 2 clickable mid_branches arms (South and North) + unnamed crossing node
+    assert {b["place"] for b in topo_main["mid_branches"]} == {"South", "North"}
+    assert all(b["url"] == "/2026/12/02/south-to-north/" for b in topo_main["mid_branches"])
+    assert any(n["label"] == "" for n in topo_main["current_nodes"])
+
+    # Shared corridor -> 1 parallel corridor_edge with North West and North East nodes
+    assert len(topo_main["corridor_edges"]) == 1
+    ce = topo_main["corridor_edges"][0]
+    assert ce["url"] == "/2026/12/03/north-west-to-north-east/"
+    assert [n["place"] for n in ce["nodes"]] == ["North West", "North East"]
+    assert {cl["walk_name"] for cl in topo_main["connecting_lines"]} == {"Cross Trail", "Adjacent Trail"}
+
+
+
 
 
 
