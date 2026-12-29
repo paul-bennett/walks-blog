@@ -1632,5 +1632,82 @@ Legacy duration walk.
     assert "<td>3h</td>" in stats_html or ">3h<" in stats_html
 
 
+def test_auxiliary_tracks_excluded_from_raw_stats_and_discrepancies(tmp_path: Path):
+    """Approach/return (overview: false) tracks must not inflate raw stats or trigger discrepancy warnings."""
+    site = create_rich_site(tmp_path)
+    pdir = site / "content" / "posts" / "2026" / "10" / "05" / "stage-with-return"
+    pdir.mkdir(parents=True)
+
+    # Main walk: ~2.0 km eastbound (25 steps of ~80m, 1 min each = 25 min, +100m ascent)
+    main_pts = []
+    for i in range(26):
+        lat = 55.9000
+        lon = -4.5000 + i * 0.00128  # ~80m per step at 55.9N
+        ele = 10.0 + i * 4.0
+        main_pts.append(
+            f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}"><ele>{ele:.1f}</ele><time>2026-10-05T09:{i:02d}:00Z</time></trkpt>'
+        )
+    (pdir / "2026-10-05.gpx").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">\n'
+        '  <trk><name>Main</name><trkseg>\n' + "\n".join(main_pts) + "\n  </trkseg></trk>\n</gpx>\n",
+        encoding="utf-8",
+    )
+
+    # Return leg: ~2.0 km westbound back to start, another 25 min
+    ret_pts = []
+    for i in range(26):
+        lat = 55.9000
+        lon = -4.5000 + (25 - i) * 0.00128
+        ele = 110.0 - i * 4.0
+        mm = 30 + i
+        ret_pts.append(
+            f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}"><ele>{ele:.1f}</ele><time>2026-10-05T09:{mm:02d}:00Z</time></trkpt>'
+        )
+    (pdir / "2026-10-05-return.gpx").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">\n'
+        '  <trk><name>Return</name><trkseg>\n' + "\n".join(ret_pts) + "\n  </trkseg></trk>\n</gpx>\n",
+        encoding="utf-8",
+    )
+
+    (pdir / "index.md").write_text(
+        """---
+title: "Point A → Point B"
+slug: "stage-with-return"
+date: 2026-10-05T12:00:00Z
+categories: ["Walks"]
+subtitle: "Out and back"
+distance_mi: 1.24
+ascent_m: 100
+moving_duration: 25m
+elapsed_duration: 25m
+---
+
+Main stage with a return walk.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    tc = json.loads((site / "data" / "generated" / "track_cache.json").read_text(encoding="utf-8"))
+    entry = tc["routes"]["2026-10-05-stage-with-return"]
+    assert 1.8 <= entry["raw_distance_km"] <= 2.2
+    assert 23 <= entry["raw_moving_min"] <= 27
+    assert 23 <= entry["raw_elapsed_min"] <= 27
+
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    discrep_diags = [
+        d
+        for lp in (maint.get("lint_posts") or [])
+        if "stage-with-return" in str(lp.get("file", ""))
+        for h in (lp.get("hunks") or [])
+        for d in (h.get("diags") or [])
+        if d.get("rule") in ("distance-discrepancy", "duration-discrepancy", "ascent-discrepancy")
+    ]
+    assert discrep_diags == []
+
+
+
 
 

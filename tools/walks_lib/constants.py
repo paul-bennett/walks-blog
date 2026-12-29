@@ -11,7 +11,7 @@ KM_PER_MILE = 1.609344
 EARTH_R_M = 6371000.0
 
 # Track cache schema version (bump whenever cached route/hill results change)
-ROUTE_CACHE_VERSION = 9
+ROUTE_CACHE_VERSION = 10
 
 DEFAULT_TRACK_STYLES = {
     "walk": {

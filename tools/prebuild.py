@@ -1016,6 +1016,32 @@ def main():
                         main_leg_idxs = [
                             i for i, (m, pts) in enumerate(post_elev_legs) if m.get("overview", True) and pts
                         ]
+                        has_aux_legs = any(not m.get("overview", True) and pts for m, pts in post_elev_legs)
+                        if main_leg_idxs and has_aux_legs:
+                            if raw_privacy_events:
+                                _, _, _, raw_styled_legs = build_styled_tracks(
+                                    parsed_files=parsed_files,
+                                    fm_tracks=fm_tracks,
+                                    track_styles=track_styles,
+                                    category_colour=track_color,
+                                    exclusion_zones=[],
+                                    default_track_policy=default_track_policy,
+                                    default_style=default_track_style,
+                                    day_colours=day_colours,
+                                )
+                                main_raw_pts = [pts for m, pts in raw_styled_legs if m.get("overview", True) and pts]
+                            else:
+                                main_raw_pts = [post_elev_legs[i][1] for i in main_leg_idxs]
+                            if main_raw_pts:
+                                main_stats = _summarize_track_segments(main_raw_pts, fm_dist_km=d_km)
+                                gpx_data = {
+                                    **gpx_data,
+                                    "distance_km": main_stats["distance_km"],
+                                    "ascent_m": main_stats["ascent_m"],
+                                    "descent_m": main_stats["descent_m"],
+                                    "moving_min": main_stats["moving_min"],
+                                    "elapsed_min": main_stats["elapsed_min"],
+                                }
                         if main_leg_idxs:
                             first_m, last_m = main_leg_idxs[0], main_leg_idxs[-1]
                             ms_pt = post_elev_legs[first_m][1][0]
