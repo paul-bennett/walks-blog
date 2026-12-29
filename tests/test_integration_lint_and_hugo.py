@@ -1848,6 +1848,44 @@ Walked {st} to {en}.
     assert topo2["next_branches"][0]["url"] == "/2026/10/10/alpha-to-beta/"
     assert topo2["next_branches"][0]["hit_d"].startswith("M ")
 
+    # Add a second trail crossing at Beta (North -> Beta -> South) and verify 3-way crossing layout
+    for rel, title, st, en, dt in [
+        ("2026/10/13/north-to-beta", "North → Beta", "North", "Beta", "2026-10-13T10:00:00Z"),
+        ("2026/10/14/beta-to-south", "Beta → South", "Beta", "South", "2026-10-14T10:00:00Z"),
+    ]:
+        d = site / "content" / "posts" / rel
+        d.mkdir(parents=True)
+        (d / "index.md").write_text(
+            f"""---
+title: "{title}"
+slug: "{rel.split('/')[-1]}"
+date: {dt}
+categories: ["Walks"]
+walks: ["Crossing Trail"]
+subtitle: "Crossing {st} to {en}"
+start: "{st}"
+end: "{en}"
+distance_mi: 6.0
+ascent_m: 150
+duration: 2h
+---
+
+Walked {st} to {en}.
+""",
+            encoding="utf-8",
+        )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    walks2 = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    topo1 = walks2["post_topo"]["/2026/10/10/alpha-to-beta/"]
+    assert [b["place"] for b in topo1["next_branches"]] == ["North", "Gamma", "South"]
+    assert topo1["next_branches"][0]["is_cross"] is True
+    assert topo1["next_branches"][1]["is_cross"] is False
+    assert topo1["next_branches"][2]["is_cross"] is True
+    assert topo1["connecting_lines"][0]["walk_name"] == "Crossing Trail"
+    assert topo1["connecting_lines"][0]["at"] == "Beta"
+
+
 
 
 

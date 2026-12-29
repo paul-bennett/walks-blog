@@ -2523,6 +2523,41 @@ def main():
     ]
 
     def _build_post_topo() -> Dict[str, Dict]:
+        # Build global place -> stages index across all walks for cross-trail interchanges & crossings
+        stages_by_place: Dict[str, List[Dict]] = collections.defaultdict(list)
+        for ws, wdata in walks_data.items():
+            wname = wdata["name"]
+            wcol = str(wdata.get("color") or "").strip()
+            for sr in wdata.get("stages") or []:
+                s_slug = sr.get("start_slug") or ""
+                e_slug = sr.get("end_slug") or ""
+                if s_slug:
+                    stages_by_place[s_slug].append(
+                        {
+                            "walk_slug": ws,
+                            "walk_name": wname,
+                            "color": wcol,
+                            "url": sr.get("url"),
+                            "title": sr.get("title") or "",
+                            "unpublished": bool(sr.get("unpublished")),
+                            "other_place": sr.get("end") or "",
+                            "branch": sr.get("branch") or "",
+                        }
+                    )
+                if e_slug:
+                    stages_by_place[e_slug].append(
+                        {
+                            "walk_slug": ws,
+                            "walk_name": wname,
+                            "color": wcol,
+                            "url": sr.get("url"),
+                            "title": sr.get("title") or "",
+                            "unpublished": bool(sr.get("unpublished")),
+                            "other_place": sr.get("start") or "",
+                            "branch": sr.get("branch") or "",
+                        }
+                    )
+
         out: Dict[str, Dict] = {}
         for post_url, navs_map in post_walk_nav.items():
             if not navs_map:
@@ -2532,19 +2567,25 @@ def main():
                 navs_map.keys(),
                 key=lambda ws: (0 if (featured_walk_slug and ws == featured_walk_slug) else 1, navs_map[ws]["walk_name"].lower()),
             )
+            post_wslugs = set(ordered_slugs)
             used_cols: set = set()
             lines: List[Dict] = []
-            for ws in ordered_slugs:
-                nav = navs_map[ws]
-                col = str((walks_data.get(ws) or {}).get("color") or "").strip()
+
+            def _alloc_colour(raw_col: str) -> str:
+                col = str(raw_col or "").strip()
                 if not col or col.lower() in used_cols:
                     for cand_col in _TOPO_FALLBACK_COLOURS:
                         if cand_col.lower() not in used_cols:
                             col = cand_col
                             break
                     else:
-                        col = col or _TOPO_FALLBACK_COLOURS[len(lines) % len(_TOPO_FALLBACK_COLOURS)]
+                        col = col or _TOPO_FALLBACK_COLOURS[len(used_cols) % len(_TOPO_FALLBACK_COLOURS)]
                 used_cols.add(col.lower())
+                return col
+
+            for ws in ordered_slugs:
+                nav = navs_map[ws]
+                col = _alloc_colour((walks_data.get(ws) or {}).get("color") or "")
                 lines.append(
                     {
                         "walk_slug": ws,
@@ -2562,15 +2603,37 @@ def main():
             ref_nav = navs_map[ordered_slugs[0]]
             start_place = ref_nav.get("start_place") or ref_nav.get("start_slug") or ""
             end_place = ref_nav.get("end_place") or ref_nav.get("end_slug") or ""
+            start_slug = ref_nav.get("start_slug") or ""
+            end_slug = ref_nav.get("end_slug") or ""
 
-            def _group_side(side_key: str) -> List[Dict]:
+            connecting_lines_by_slug: Dict[str, Dict] = {}
+            connecting_line_order: List[str] = []
+
+            def _ensure_connecting_line(ws: str, wname: str, raw_col: str, at_place: str) -> Dict:
+                if ws not in connecting_lines_by_slug:
+                    col = _alloc_colour(raw_col)
+                    connecting_lines_by_slug[ws] = {
+                        "walk_slug": ws,
+                        "walk_name": wname,
+                        "color": col,
+                        "places": [at_place] if at_place else [],
+                    }
+                    connecting_line_order.append(ws)
+                elif at_place and at_place not in connecting_lines_by_slug[ws]["places"]:
+                    connecting_lines_by_slug[ws]["places"].append(at_place)
+                return connecting_lines_by_slug[ws]
+
+            def _group_side(side_key: str, endpoint_slug: str, endpoint_place: str) -> List[Dict]:
                 grouped: Dict[Tuple[str, str], Dict] = {}
-                order: List[Tuple[str, str]] = []
+                same_order: List[Tuple[str, str]] = []
+                seen_urls: set = {post_url}
                 for li, ws in enumerate(ordered_slugs):
                     nav = navs_map[ws]
                     side_links = nav.get(f"{side_key}_links") or ([nav[side_key]] if nav.get(side_key) else [])
                     for lk in side_links:
                         u = lk.get("url") or ""
+                        if u:
+                            seen_urls.add(u)
                         raw_p = lk.get("raw_place") or lk.get("place") or ""
                         gkey = (u, raw_p.strip().lower())
                         if gkey not in grouped:
@@ -2582,14 +2645,55 @@ def main():
                                 "unpublished": bool(lk.get("unpublished")),
                                 "branch": lk.get("branch") or "",
                                 "line_indices": [],
+                                "cross_colors": [],
+                                "is_cross": False,
                             }
-                            order.append(gkey)
+                            same_order.append(gkey)
                         if li not in grouped[gkey]["line_indices"]:
                             grouped[gkey]["line_indices"].append(li)
-                return [grouped[k] for k in order]
 
-            prev_groups = _group_side("prev")
-            next_groups = _group_side("next")
+                # Add cross-trail stages touching this endpoint (other trails only)
+                cross_grouped: Dict[Tuple[str, str], Dict] = {}
+                cross_order: List[Tuple[str, str]] = []
+                for cand in stages_by_place.get(endpoint_slug, []):
+                    cws = cand["walk_slug"]
+                    if cws in post_wslugs:
+                        continue
+                    cu = cand.get("url") or ""
+                    if cu and cu in seen_urls:
+                        continue
+                    other_p = cand.get("other_place") or ""
+                    if not other_p or other_p.strip().lower() in (start_place.strip().lower(), end_place.strip().lower()):
+                        continue
+                    gkey = (cu, other_p.strip().lower())
+                    cl_meta = _ensure_connecting_line(cws, cand["walk_name"], cand["color"], endpoint_place)
+                    if gkey not in cross_grouped:
+                        cross_grouped[gkey] = {
+                            "url": cand.get("url"),
+                            "place": other_p,
+                            "raw_place": other_p,
+                            "title": f"{cand['title']} ({cand['walk_name']})" if cand["title"] else cand["walk_name"],
+                            "unpublished": bool(cand.get("unpublished")),
+                            "branch": cand.get("branch") or "",
+                            "line_indices": [],
+                            "cross_colors": [],
+                            "is_cross": True,
+                        }
+                        cross_order.append(gkey)
+                    if cl_meta["color"] not in cross_grouped[gkey]["cross_colors"]:
+                        cross_grouped[gkey]["cross_colors"].append(cl_meta["color"])
+
+                same_list = [grouped[k] for k in same_order]
+                cross_list = [cross_grouped[k] for k in cross_order]
+                # For a crossing (2+ cross-trail branches + same-trail continuation), place half above and half below
+                # so the current trail stays horizontal through the middle and the crossing trail runs top-to-bottom.
+                if same_list and len(cross_list) >= 2:
+                    half = len(cross_list) // 2
+                    return cross_list[:half] + same_list + cross_list[half:]
+                return same_list + cross_list
+
+            prev_groups = _group_side("prev", start_slug, start_place)
+            next_groups = _group_side("next", end_slug, end_place)
 
             n_lines = len(lines)
             rail_gap = 7 if n_lines > 1 else 0
@@ -2598,7 +2702,7 @@ def main():
             branch_gap = max(46, rail_span + 32)
 
             width = 640
-            top_pad = 30
+            top_pad = 32
             bottom_pad = 36
             span_h = (max_branches - 1) * branch_gap
             height = max(84, top_pad + span_h + rail_span + bottom_pad)
@@ -2655,25 +2759,43 @@ def main():
                 out_branches: List[Dict] = []
                 for bi, grp in enumerate(groups):
                     base_y = round(mid_y + (bi - (count - 1) / 2.0) * branch_gap, 1)
-                    lidxs = grp["line_indices"]
-                    m_cnt = len(lidxs)
                     paths = []
                     node_ys = []
-                    for pos, li in enumerate(lidxs):
-                        y_join = _rail_y(li)
-                        y_node = round(base_y + (pos - (m_cnt - 1) / 2.0) * rail_gap, 1) if count > 1 else y_join
-                        node_ys.append(y_node)
-                        if abs(y_node - y_join) < 0.5:
-                            d = f"M {x_node} {y_node} L {x_join} {y_join}"
-                        else:
-                            c1 = round(x_node + (x_join - x_node) * 0.45, 1)
-                            c2 = round(x_join - (x_join - x_node) * 0.45, 1)
-                            d = f"M {x_node} {y_node} C {c1} {y_node}, {c2} {y_join}, {x_join} {y_join}"
-                        paths.append({"d": d, "color": lines[li]["color"]})
+                    join_ys = []
+                    if grp["is_cross"]:
+                        cols = grp["cross_colors"]
+                        m_cnt = len(cols)
+                        for pos, col in enumerate(cols):
+                            y_join = mid_y
+                            y_node = round(base_y + (pos - (m_cnt - 1) / 2.0) * (rail_gap or 7), 1)
+                            node_ys.append(y_node)
+                            join_ys.append(y_join)
+                            if abs(y_node - y_join) < 0.5:
+                                d = f"M {x_node} {y_node} L {x_join} {y_join}"
+                            else:
+                                c1 = round(x_node + (x_join - x_node) * 0.45, 1)
+                                c2 = round(x_join - (x_join - x_node) * 0.45, 1)
+                                d = f"M {x_node} {y_node} C {c1} {y_node}, {c2} {y_join}, {x_join} {y_join}"
+                            paths.append({"d": d, "color": col})
+                    else:
+                        lidxs = grp["line_indices"]
+                        m_cnt = len(lidxs)
+                        for pos, li in enumerate(lidxs):
+                            y_join = _rail_y(li)
+                            y_node = round(base_y + (pos - (m_cnt - 1) / 2.0) * rail_gap, 1) if count > 1 else y_join
+                            node_ys.append(y_node)
+                            join_ys.append(y_join)
+                            if abs(y_node - y_join) < 0.5:
+                                d = f"M {x_node} {y_node} L {x_join} {y_join}"
+                            else:
+                                c1 = round(x_node + (x_join - x_node) * 0.45, 1)
+                                c2 = round(x_join - (x_join - x_node) * 0.45, 1)
+                                d = f"M {x_node} {y_node} C {c1} {y_node}, {c2} {y_join}, {x_join} {y_join}"
+                            paths.append({"d": d, "color": lines[li]["color"]})
 
                     # Center hit-target path so the entire connecting line is effortlessly clickable
                     y_node_mid = round(sum(node_ys) / len(node_ys), 1)
-                    y_join_mid = round(sum(_rail_y(li) for li in lidxs) / len(lidxs), 1)
+                    y_join_mid = round(sum(join_ys) / len(join_ys), 1)
                     if abs(y_node_mid - y_join_mid) < 0.5:
                         hit_d = f"M {x_node} {y_node_mid} L {x_join} {y_join_mid}"
                     else:
@@ -2689,13 +2811,18 @@ def main():
                         text_y = round(n_top + n_h + 18, 1)
                         text_anchor = "middle"
                     else:
-                        text_x = x_node
-                        text_y = round(n_top - 6, 1) if bi == 0 else round(n_top + n_h + 15, 1)
-                        text_anchor = "start" if side == "prev" else "end"
-                        if side == "prev":
-                            text_x = round(x_node - 4, 1)
+                        text_x = round(x_node - 4, 1) if side == "prev" else round(x_node + 4, 1)
+                        if bi == 0:
+                            text_y = round(n_top - 6, 1)
+                        elif bi == count - 1:
+                            text_y = round(n_top + n_h + 15, 1)
                         else:
-                            text_x = round(x_node + 4, 1)
+                            # Middle branch in a 3-way crossing: place label cleanly beside the outer side of the place dot
+                            text_x = round(x_node - 10, 1) if side == "prev" else round(x_node + 10, 1)
+                            text_y = round(y_node_mid + 4, 1)
+                            text_anchor = "end" if side == "prev" else "start"
+                        if bi == 0 or bi == count - 1:
+                            text_anchor = "start" if side == "prev" else "end"
 
                     out_branches.append(
                         {
@@ -2705,6 +2832,8 @@ def main():
                             "title": grp["title"],
                             "unpublished": grp["unpublished"],
                             "branch": grp["branch"],
+                            "is_cross": grp["is_cross"],
+                            "accent_color": grp["cross_colors"][0] if grp["is_cross"] else "",
                             "paths": paths,
                             "hit_d": hit_d,
                             "rect_x": round(x_node - n_w / 2.0, 1),
@@ -2719,6 +2848,17 @@ def main():
                     )
                 return out_branches
 
+            connecting_lines = [
+                {
+                    "walk_slug": cl["walk_slug"],
+                    "walk_name": cl["walk_name"],
+                    "color": cl["color"],
+                    "at": " / ".join(cl["places"]),
+                }
+                for ws in connecting_line_order
+                for cl in [connecting_lines_by_slug[ws]]
+            ]
+
             out[post_url] = {
                 "width": width,
                 "height": height,
@@ -2726,6 +2866,7 @@ def main():
                 "end_place": end_place,
                 "multi_line": n_lines > 1,
                 "lines": lines,
+                "connecting_lines": connecting_lines,
                 "current_rails": current_rails,
                 "current_nodes": current_nodes,
                 "prev_branches": _layout_side_branches(prev_groups, "prev"),

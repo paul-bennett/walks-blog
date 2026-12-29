@@ -268,18 +268,18 @@ blockquote {
 .walk-topo-rail--unlinked {
   opacity: 0.35;
 }
-.walk-topo-pill--current {
+.walk-topo-place--current {
   fill: var(--surface, #fff);
   stroke: var(--text, #1f2937);
   stroke-width: 2.3;
 }
-.walk-topo-pill--adj {
+.walk-topo-place--adj {
   fill: var(--surface, #fff);
   stroke: var(--brand, #2563eb);
   stroke-width: 2;
   transition: stroke-width 0.15s ease;
 }
-.walk-topo-pill--unlinked {
+.walk-topo-place--unlinked {
   fill: var(--surface, #fff);
   stroke: var(--text-muted, #6b7280);
   stroke-width: 1.6;
@@ -312,8 +312,8 @@ blockquote {
   stroke-dasharray: none;
   stroke-width: 4;
 }
-.walk-topo-edge:hover .walk-topo-pill--adj,
-.walk-topo-edge:focus-visible .walk-topo-pill--adj {
+.walk-topo-edge:hover .walk-topo-place--adj,
+.walk-topo-edge:focus-visible .walk-topo-place--adj {
   stroke-width: 2.8;
 }
 .walk-topo-edge:hover .walk-topo-label--adj,
@@ -351,6 +351,25 @@ blockquote {
   height: 0.3rem;
   border-radius: 999px;
   flex-shrink: 0;
+}
+.walk-topo-swatch--thin {
+  width: 0.95rem;
+  height: 0.22rem;
+}
+.walk-topo-connecting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.9rem;
+  font-size: 0.82rem;
+}
+.walk-topo-connecting-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+.walk-topo-at {
+  color: var(--text-muted);
 }
 
 /* Maps & elevation */
