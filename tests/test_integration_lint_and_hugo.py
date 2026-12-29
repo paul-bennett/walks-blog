@@ -1628,6 +1628,8 @@ Legacy duration walk.
     html2 = (out / "2026" / "10" / "02" / "multiday-iso-walk" / "index.html").read_text(encoding="utf-8")
     assert "10 minutes" in html1
     assert "1 day 2 hours 30 minutes" in html2
+    stats_html = (out / "stats" / "index.html").read_text(encoding="utf-8")
+    assert "<td>3h</td>" in stats_html or ">3h<" in stats_html
 
 
 

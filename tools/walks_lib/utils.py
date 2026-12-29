@@ -199,6 +199,7 @@ def finalize_bucket(b: Dict) -> Dict:
         "ascent_ft": int(round(b["ascent_m"] * 3.28084)),
         "duration_min": b["duration_min"],
         "duration_human": format_duration_human(b["duration_min"]),
+        "duration_short": minutes_to_duration(b["duration_min"]),
         "moving_duration_min": b["moving_duration_min"],
         "moving_duration_human": format_duration_human(b["moving_duration_min"]),
         "elapsed_duration_min": b["elapsed_duration_min"],
