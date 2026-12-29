@@ -1744,6 +1744,53 @@ Short walk with a long stop.
     assert pace_diags == []
 
 
+def test_missing_subtitle_requires_walk_stats(tmp_path: Path):
+    """missing-subtitle must only fire on posts with walk stats (explicit or implied from a track)."""
+    site = create_rich_site(tmp_path)
+
+    # 1. Commentary post in Walks category with no walk stats and no track -> should NOT trigger missing-subtitle
+    p_comment = site / "content" / "posts" / "2026" / "10" / "07" / "walk-commentary"
+    p_comment.mkdir(parents=True)
+    (p_comment / "index.md").write_text(
+        """---
+title: "Walk Commentary"
+slug: "walk-commentary"
+date: 2026-10-07T12:00:00Z
+categories: ["Walks"]
+---
+
+Just talking about plans, no walk stats here.
+""",
+        encoding="utf-8",
+    )
+
+    # 2. Walk post with explicit stats and no subtitle -> SHOULD trigger missing-subtitle
+    p_stats = site / "content" / "posts" / "2026" / "10" / "08" / "walk-with-stats"
+    p_stats.mkdir(parents=True)
+    (p_stats / "index.md").write_text(
+        """---
+title: "Walk With Stats"
+slug: "walk-with-stats"
+date: 2026-10-08T12:00:00Z
+categories: ["Walks"]
+distance_mi: 4.5
+ascent_m: 120
+duration: 1h 30m
+---
+
+Actual walk without a subtitle.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+    ms_urls = {p["url"] for p in (maint.get("missing_subtitle_posts") or [])}
+    assert "/2026/10/07/walk-commentary/" not in ms_urls
+    assert "/2026/10/08/walk-with-stats/" in ms_urls
+
+
+
 
 
 
