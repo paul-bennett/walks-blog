@@ -1804,8 +1804,8 @@ def main():
         elif p["show_map"] is True:
             emit_post_map = has_any_map_data
         else:
-            # Default: only show a post-page map when the post has a track log or hills
-            emit_post_map = has_track or has_hills
+            # Default: only show a post-page map when the post has a track log, ferry track, or hills
+            emit_post_map = has_track or has_ferries or has_hills
         if emit_post_map:
             rkey = p["route_key"]
             gap_note = format_track_gap_note(p.get("track_gaps") or [])
