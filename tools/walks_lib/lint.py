@@ -831,7 +831,7 @@ def run_staging_maintenance(
                 "near-misses",
                 f"Passed {item['dist_m']} m from {item['hill_name']} ({item['metres']} m, DoBIH #{item['hill_id']} — {item['details']})",
                 source=item.get("source"),
-                fix=f"Claim summit with `hills: [{item['hill_id']}]` or dismiss with `maintenance_ignore: [near-misses]`",
+                fix=f"Claim summit with `hills: [{item['hill_id']}]`, ignore with `hills_ignored: [{item['hill_id']}]`, or dismiss all with `maintenance_ignore: [near-misses]`",
                 fix_snippet=f"hills: [{item['hill_id']}]",
             )
 
@@ -847,12 +847,12 @@ def run_staging_maintenance(
             # walks-blog keys
             "author", "subtitle", "start", "end", "via", "distance_mi", "distance_km",
             "ascent_m", "duration", "moving_duration", "elapsed_duration",
-            "walk_legs", "walks", "branch", "branches", "walk_nav", "hills", "hill_dates", "hills_reviewed", "ferries", "tracks",
+            "walk_legs", "walks", "branch", "branches", "walk_nav", "hills", "hills_ignored", "hill_dates", "hills_reviewed", "ferries", "tracks",
             "lat", "lon", "colour", "map_colour", "track_colour", "color", "map_color", "track_color",
             "show_map", "strip_location", "unpublished", "maintenance_ignore",
             "mt_id", "source", "approximate",
         } | extra_fm_keys
-        LIST_FM_KEYS = {"categories", "tags", "hills", "aliases", "ferries", "tracks", "walk_legs", "walks", "series", "keywords"}
+        LIST_FM_KEYS = {"categories", "tags", "hills", "hills_ignored", "aliases", "ferries", "tracks", "walk_legs", "walks", "series", "keywords"}
         NUM_FM_KEYS = {"distance_mi", "distance_km", "ascent_m", "lat", "lon", "mt_id", "weight"}
         DUR_FM_KEYS = {"duration", "moving_duration", "elapsed_duration"}
         ALL_IGNORE_TOKENS = {"all", "*"} | {tok for al in MAINTENANCE_IGNORE_ALIASES.values() for tok in al}

@@ -423,12 +423,15 @@ maintenance_ignore: [missing-track]
 **Example infraction:**
 A track passes 75 m from a summit (DoBIH `#1234`) without `1234` in `hills:`.
 
-**Fix:** Claim the summit in front matter, or dismiss if you didn't visit the top:
+**Fix:** Claim the summit in front matter, ignore that specific summit, or dismiss all near-misses on the post:
 ```yaml
 # If you bagged it:
 hills: [1234]
 
-# If you skirted past it:
+# If you skirted past this specific summit:
+hills_ignored: [1234]
+
+# Or dismiss all near-misses on this post:
 maintenance_ignore: [near-misses]
 ```
 

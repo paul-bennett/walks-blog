@@ -727,6 +727,20 @@ def main():
                         hills.append(int(_h))
                     except (TypeError, ValueError):
                         pass
+        raw_hills_ignored = fm.get("hills_ignored")
+        hills_ignored: set = set()
+        if isinstance(raw_hills_ignored, list):
+            for _hi in raw_hills_ignored:
+                if not isinstance(_hi, bool):
+                    try:
+                        hills_ignored.add(int(_hi))
+                    except (TypeError, ValueError):
+                        pass
+        elif raw_hills_ignored is not None and not isinstance(raw_hills_ignored, bool):
+            try:
+                hills_ignored.add(int(raw_hills_ignored))
+            except (TypeError, ValueError):
+                pass
 
         if track_files:
             route_key = f"{year}-{month}-{day}-{slug}"
@@ -865,9 +879,12 @@ def main():
                     cached_hill_order = cached_meta.get("hill_order") or {}
                     gpx_hill_dates = dict(cached_meta.get("hill_dates") or {})
                     if not fm.get("hills_reviewed"):
-                        matched = [int(h) for h in (cached_meta.get("matched_hills") or [])]
+                        matched = [int(h) for h in (cached_meta.get("matched_hills") or []) if int(h) not in hills_ignored]
                         hills = _merge_hills_in_order(hills, matched, cached_hill_order)
-                        post_near_misses = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
+                        post_near_misses = [
+                            nm for nm in (cached_meta.get("near_misses") or [])
+                            if nm["id"] not in hills and nm["id"] not in hills_ignored
+                        ]
                         if post_near_misses and not should_ignore_maintenance(fm, "near-misses"):
                             near_miss_report.append(
                                 {
@@ -881,7 +898,10 @@ def main():
                     else:
                         if cached_hill_order:
                             hills = _merge_hills_in_order(hills, [], cached_hill_order)
-                        post_near_misses = [nm for nm in (cached_meta.get("near_misses") or []) if nm["id"] not in hills]
+                        post_near_misses = [
+                            nm for nm in (cached_meta.get("near_misses") or [])
+                            if nm["id"] not in hills and nm["id"] not in hills_ignored
+                        ]
                 ignore_loc_warn = should_ignore_maintenance(fm, "location-warning")
                 for ev in cached_meta.get("privacy_events") or []:
                     if ev.get("action") == "warn" and ignore_loc_warn:
@@ -940,8 +960,12 @@ def main():
                     )
                     gpx_hill_dates = extract_hill_dates(gpx_data["points"], hill_order)
                     if not fm.get("hills_reviewed"):
-                        hills = _merge_hills_in_order(hills, matched_hills, hill_order)
-                        post_near_misses = [nm for nm in raw_nears if nm["id"] not in hills]
+                        hills = _merge_hills_in_order(
+                            hills, [h for h in matched_hills if h not in hills_ignored], hill_order
+                        )
+                        post_near_misses = [
+                            nm for nm in raw_nears if nm["id"] not in hills and nm["id"] not in hills_ignored
+                        ]
                         if post_near_misses and not should_ignore_maintenance(fm, "near-misses"):
                             near_miss_report.append(
                                 {
@@ -955,7 +979,9 @@ def main():
                     else:
                         if hill_order:
                             hills = _merge_hills_in_order(hills, [], hill_order)
-                        post_near_misses = [nm for nm in raw_nears if nm["id"] not in hills]
+                        post_near_misses = [
+                            nm for nm in raw_nears if nm["id"] not in hills and nm["id"] not in hills_ignored
+                        ]
 
                 pub_gpx_data = gpx_data
                 raw_privacy_events: List[Dict] = []
