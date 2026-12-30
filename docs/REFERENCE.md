@@ -76,6 +76,7 @@ Customise Site Lint thresholds and allow-lists (see [`docs/LINTING.md`](LINTING.
 | `duration` | string (duration) | Modified ISO 8601 duration (optional `P`/`T`, case-insensitive `d`/`h`/`m`/`s`, optional whitespace; e.g. `3h 45m`, `9m 53s`, `1d 2h 30m`, `P9M53S`). Displayed spelled out in days, hours, and minutes. |
 | `moving_duration`, `elapsed_duration` | string (duration) | Optional pair of moving and total elapsed times in the same duration format (displayed together in walk summary & stats). |
 | `hills` | list of ints | DoBIH hill numbers climbed on this walk (e.g. `[253, 254]`). Auto-matched from GPX/FIT tracks within 25 m. |
+| `hills_ignored` | list of ints | DoBIH hill numbers to ignore on this walk (e.g. `[1234]`). Dismisses specific `near-misses` (both lint and map markers) and suppresses false 25 m auto-matches without silencing other near-misses on the post. |
 | `lat`, `lon` | number | Optional manual map pin coordinates for posts without a GPX/FIT track or gazetteer match. |
 | `map_colour` | string (`"#hex"`) | Per-post track colour override (also accepts `colour`, `track_colour`, or US `color` / `map_color` / `track_color`). |
 | `show_map` | boolean | Controls whether a map is shown on the post page. By default, maps appear only on posts with a GPX/FIT track log, `ferries`, or `hills`. Set `true` to show a map on a trackless post (from geotagged photos/places), or `false` to hide the map. |

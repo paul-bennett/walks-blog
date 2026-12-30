@@ -2061,6 +2061,69 @@ Boat across Loch Nevis.
     assert walks["post_topo"][url]["end_place"] == "Mallaig"
 
 
+def test_hills_ignored_dismisses_specific_near_misses_and_auto_matches(tmp_path: Path):
+    """hills_ignored dismisses only the listed DoBIH IDs (near-misses & false auto-matches) on both rebuild and cached runs."""
+    site = create_rich_site(tmp_path)
+    dobih_path = site / "data" / "dobih" / "hillcsv.csv"
+    dobih_path.write_text(
+        dobih_path.read_text(encoding="utf-8")
+        + '3001,Ignored Near Miss,800.0,2625,NN378193,56.335550,-4.620000,"M,Ma",S,Crianlarich\n'
+        + '3002,Kept Near Miss,810.0,2657,NN379193,56.335550,-4.615000,"M,Ma",S,Crianlarich\n'
+        + '3003,Ignored Auto Match,820.0,2690,NN380193,56.335000,-4.610000,"M,Ma",S,Crianlarich\n',
+        encoding="utf-8",
+    )
+
+    pdir = site / "content" / "posts" / "2026" / "12" / "15" / "ridge-traverse"
+    pdir.mkdir(parents=True)
+    # Track passes ~61 m south of 3001 & 3002 (near misses) and directly over 3003 (auto-match)
+    pts = [
+        (56.335000, -4.622000, 780.0, "2026-12-15T09:00:00Z"),
+        (56.335000, -4.620000, 790.0, "2026-12-15T09:05:00Z"),
+        (56.335000, -4.615000, 800.0, "2026-12-15T09:10:00Z"),
+        (56.335000, -4.610000, 820.0, "2026-12-15T09:15:00Z"),
+        (56.335000, -4.608000, 770.0, "2026-12-15T09:20:00Z"),
+    ]
+    (pdir / "2026-12-15-ridge.gpx").write_text(make_gpx([pts], name="Ridge Traverse"), encoding="utf-8")
+    (pdir / "index.md").write_text(
+        """---
+title: "Ridge Traverse"
+slug: "ridge-traverse"
+subtitle: "Testing hills_ignored"
+date: 2026-12-15T09:00:00Z
+categories: ["Walks"]
+hills_ignored: [3001, 3003]
+---
+
+Skirted two tops and ignored an auto-match.
+""",
+        encoding="utf-8",
+    )
+
+    url = "/2026/12/15/ridge-traverse/"
+    for _run in range(2):  # 1st = rebuild, 2nd = cached
+        assert run_prebuild(site, "--staging").returncode == 0
+        maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+        # No unknown-frontmatter-key for hills_ignored
+        unknown = [
+            it for it in (maint.get("lint", {}).get("issues") or [])
+            if it.get("rule") == "unknown-frontmatter-key" and "hills_ignored" in (it.get("message") or "")
+        ]
+        assert unknown == []
+
+        # Only 3002 remains in near-misses report & route map markers; 3001 is ignored
+        nm_ids = [nm["hill_id"] for nm in (maint.get("dobih_near_misses") or []) if nm.get("post_url") == url]
+        assert nm_ids == [3002]
+        rj = json.loads((site / "static" / "generated" / "routes" / "2026-12-15-ridge-traverse.json").read_text(encoding="utf-8"))
+        map_nm_ids = [nm["id"] for nm in (rj["properties"].get("near_miss_hills") or [])]
+        assert map_nm_ids == [3002]
+
+        # 3003 was NOT bagged despite track passing directly over its summit
+        hills_json = json.loads((site / "data" / "generated" / "hills.json").read_text(encoding="utf-8"))
+        bagged_ids = {int(h["id"]) for h in (hills_json.get("bagged") or {}).values()}
+        assert 3003 not in bagged_ids
+
+
+
 
 
 
