@@ -21,10 +21,13 @@
   {{ if not $moving }}{{ $moving = $rt.moving_duration }}{{ end }}
   {{ if not $elapsed }}{{ $elapsed = $rt.elapsed_duration }}{{ end }}
 {{ end }}
-{{ $hasData := or $distMi $distKm $ascentM $duration $moving $elapsed $leg.subtitle }}
-{{ if $hasData }}
+{{ $hasStats := or $distMi $distKm $ascentM $duration $moving $elapsed }}
+{{ $hasData := or $hasStats $leg.subtitle }}
+{{ $hasNav := and (not .hideNav) (or (index (hugo.Data.generated.walks.post_topo | default dict) $page.RelPermalink) (index (hugo.Data.generated.walks.post_nav | default dict) $page.RelPermalink)) }}
+{{ if or $hasData $hasNav }}
 <div class="walk-summary">
   {{ with $leg.subtitle }}<p class="walk-summary-subtitle">{{ . }}</p>{{ end }}
+  {{ if $hasStats }}
   <div class="walk-stats-grid">
     {{ if $distMi }}
       {{ $km := mul (float $distMi) 1.609344 }}
@@ -47,6 +50,7 @@
       <div><span class="walk-stat-label">Duration:</span><strong>{{ partial "format-duration.html" $duration }}</strong></div>
     {{ end }}
   </div>
+  {{ end }}
   {{ if not .hideNav }}
     {{ partial "walk-nav.html" $page }}
   {{ end }}

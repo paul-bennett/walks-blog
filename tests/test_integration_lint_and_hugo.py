@@ -2022,6 +2022,46 @@ Walked {st} to {en}.
     assert {cl["walk_name"] for cl in topo_main["connecting_lines"]} == {"Cross Trail", "Adjacent Trail"}
 
 
+def test_ferry_only_stage_emits_map_and_topo(tmp_path: Path):
+    """A ferry-only stage whose sole track segment is marked as a ferry still emits a route map and post_topo."""
+    site = create_rich_site(tmp_path)
+    ferry_pts = [(57.0370 - i * 0.005, -5.6800 - i * 0.02, 0.0, f"2026-11-09T11:{i:02d}:00Z") for i in range(6)]
+    d = site / "content" / "posts" / "2026" / "11" / "09" / "inverie-to-mallaig"
+    d.mkdir(parents=True)
+    (d / "2026-11-09-10-58-33.gpx").write_text(make_gpx([ferry_pts], name="Inverie to Mallaig"), encoding="utf-8")
+    (d / "index.md").write_text(
+        """---
+title: "Inverie → Mallaig"
+slug: "inverie-to-mallaig"
+date: 2026-11-09T22:25:17Z
+categories: ["Walks"]
+walks: ["Ferry Trail"]
+start: "Inverie"
+end: "Mallaig"
+ferries:
+  - name: "Inverie – Mallaig Ferry"
+    from: "Inverie"
+    to: "Mallaig"
+    segment: 1
+---
+
+Boat across Loch Nevis.
+""",
+        encoding="utf-8",
+    )
+
+    assert run_prebuild(site, "--staging").returncode == 0
+    routes = json.loads((site / "data" / "generated" / "routes.json").read_text(encoding="utf-8"))
+    url = "/2026/11/09/inverie-to-mallaig/"
+    assert url in routes
+    assert routes[url].get("ferry_count") == 1
+    walks = json.loads((site / "data" / "generated" / "walks.json").read_text(encoding="utf-8"))
+    assert url in walks["post_topo"]
+    assert walks["post_topo"][url]["start_place"] == "Inverie"
+    assert walks["post_topo"][url]["end_place"] == "Mallaig"
+
+
+
 
 
 

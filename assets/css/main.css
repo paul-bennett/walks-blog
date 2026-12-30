@@ -210,6 +210,11 @@ blockquote {
   gap: 0.45rem 0.75rem;
   font-size: 0.9rem;
 }
+.walk-summary > .walk-nav:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
 .walk-nav-prev {
   grid-area: prev;
   text-align: left;

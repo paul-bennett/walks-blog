@@ -78,7 +78,7 @@ Customise Site Lint thresholds and allow-lists (see [`docs/LINTING.md`](LINTING.
 | `hills` | list of ints | DoBIH hill numbers climbed on this walk (e.g. `[253, 254]`). Auto-matched from GPX/FIT tracks within 25 m. |
 | `lat`, `lon` | number | Optional manual map pin coordinates for posts without a GPX/FIT track or gazetteer match. |
 | `map_colour` | string (`"#hex"`) | Per-post track colour override (also accepts `colour`, `track_colour`, or US `color` / `map_color` / `track_color`). |
-| `show_map` | boolean | Controls whether a map is shown on the post page. By default, maps appear only on posts with a GPX/FIT track log or `hills`. Set `true` to show a map on a trackless post (from geotagged photos/places), or `false` to hide the map. |
+| `show_map` | boolean | Controls whether a map is shown on the post page. By default, maps appear only on posts with a GPX/FIT track log, `ferries`, or `hills`. Set `true` to show a map on a trackless post (from geotagged photos/places), or `false` to hide the map. |
 | `strip_location` | boolean | When `true`, omits map markers/tracks and losslessly strips EXIF/XMP GPS from all published bundle photos. |
 | `unpublished` | boolean | Keeps a walk in trail statistics/chaining without publishing a public post page (usually paired with `build: { list: never, render: never }`). |
 | `maintenance_ignore` | list or string | Suppress specific Site Lint rules on this post (e.g. `[distance-discrepancy, near-misses]` or `all`). |
