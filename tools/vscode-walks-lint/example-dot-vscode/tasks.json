@@ -1,0 +1,34 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "lint walks-blog site",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python3",
+      "args": [
+        "themes/walks-blog/tools/prebuild.py",
+        "--lint"
+      ],
+      "presentation": {
+        "revealProblems": "onProblem"
+      },
+      "problemMatcher": {
+        "owner": "walks-blog",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "source": "walks-blog pre-build --lint",
+        "pattern": {
+          "regexp": "^(.*):(\\d+):(\\d+):\\s+(info|warning|error)\\[([A-Za-z0-9_-]+)\\]:\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "code": 5,
+          "message": 6
+        }
+      }
+    }
+  ]
+}

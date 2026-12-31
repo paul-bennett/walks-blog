@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Walks Blog Lint Quick Fixes",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/themes/walks-blog/tools/vscode-walks-lint",
+        "${workspaceFolder}"
+      ]
+    }
+  ]
+}

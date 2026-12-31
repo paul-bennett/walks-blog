@@ -667,6 +667,7 @@ def run_staging_maintenance(
             source: Optional[Dict] = None,
             fix: Optional[str] = None,
             fix_snippet: Optional[str] = None,
+            diagnostic_code: Optional[str] = None,
         ) -> None:
             meta = LINT_RULES[rule]
             line_num = 1
@@ -684,6 +685,8 @@ def run_staging_maintenance(
                 "line": line_num,
                 "message": message,
             }
+            if diagnostic_code:
+                diag["diagnostic_code"] = diagnostic_code         
             if hl:
                 diag["hl"] = hl
             if fix:
@@ -825,12 +828,18 @@ def run_staging_maintenance(
                 fix="Add a `.gpx`/`.fit` track or `maintenance_ignore: [missing-track]`",
             )
 
+        near_miss_index: Dict[str, int] = collections.defaultdict(int)
+
         for item in dobih_near_misses:
+            index = near_miss_index[item["rel_path"]]
+            near_miss_index[item["rel_path"]] += 1
+
             _add_lint_diag(
                 item["post_url"],
                 "near-misses",
                 f"Passed {item['dist_m']} m from {item['hill_name']} ({item['metres']} m, DoBIH #{item['hill_id']} — {item['details']})",
                 source=item.get("source"),
+                diagnostic_code=f"near-misses--{item['hill_id']}--{index}",
                 fix=f"Claim summit with `hills: [{item['hill_id']}]`, ignore with `hills_ignored: [{item['hill_id']}]`, or dismiss all with `maintenance_ignore: [near-misses]`",
                 fix_snippet=f"hills: [{item['hill_id']}]",
             )
@@ -1395,6 +1404,8 @@ def run_staging_maintenance(
                                 "severity": d["severity"],
                                 "message": d["message"],
                             }
+                            if d.get("diagnostic_code"):
+                                od["diagnostic_code"] = d["diagnostic_code"]
                             if d.get("fix"):
                                 od["fix"] = d["fix"]
                             if d.get("fix_snippet"):
@@ -1479,7 +1490,9 @@ def run_staging_maintenance(
                 for row in lp["hunks"]:
                     for d in row.get("diags") or []:
                         col = (d["hl"][0] + 1) if d.get("hl") else 1
-                        print(f"{lp['file']}:{row['n']}:{col}: {d['severity']}[{d['rule']}]: {d['message']}")
+                        code = d.get("diagnostic_code", d["rule"])
+                        print(f"{lp['file']}:{row['n']}:{col}: {d['severity']}[{code}]: {d['message']}")
+                        # print(f"{lp['file']}:{row['n']}:{col}: {d['severity']}[{d['rule']}]: {d['message']}")
 
         lint_by_url: Dict[str, Dict] = {}
         for lp in lint_posts:
