@@ -47,12 +47,13 @@ changing the extension metadata.
 
 For `near-misses`, the provider offers fixes to:
 
-- add the hill ID to `hills: [...]`;
-- add it to `hills_ignored: [...]`; or
-- add `near-misses` to `maintenance_ignore: [...]`.
+- add the hill ID to `hills` or `hills_ignored`; or
+- add `near-misses` to `maintenance_ignore`.
 
 For every lint diagnostic with a rule ID, it also offers to add that rule to
-`maintenance_ignore`. For `location-warning`, it additionally offers to set
+`maintenance_ignore`. These fixes append to existing flow lists or simple
+multi-line block lists, including indentless YAML sequences. For
+`location-warning`, it additionally offers to set
 `strip_location: true`. `distance-discrepancy` can update the existing
 `distance_mi`/`distance_km` values to the track distance, `ascent-discrepancy`
 can set an existing top-level `ascent_m` to the track ascent in metres, and an

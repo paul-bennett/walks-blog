@@ -30,6 +30,37 @@ function frontMatterEnd(document) {
     return -1;
 }
 
+function blockListEntries(document, endLine, line, keyIndent) {
+    const entries = [];
+    let listIndent;
+    let lastEntryLine = -1;
+
+    for (let nextLine = line + 1; nextLine < endLine; nextLine += 1) {
+        const nextText = document.lineAt(nextLine).text;
+        if (!nextText.trim() || /^\s*#/.test(nextText)) {
+            continue;
+        }
+
+        const item = nextText.match(/^(\s*)-\s*(.*?)(?:\s+#.*)?$/);
+        if (item && item[1].length >= keyIndent) {
+            if (listIndent !== undefined && item[1].length !== listIndent) {
+                return undefined;
+            }
+            listIndent = item[1].length;
+            entries.push(item[2].trim().replace(/^["']|["']$/g, ""));
+            lastEntryLine = nextLine;
+            continue;
+        }
+
+        if (nextText.match(/^\s*/)[0].length <= keyIndent) {
+            break;
+        }
+        return undefined;
+    }
+
+    return { entries, listIndent, lastEntryLine };
+}
+
 function addBracketedListEntry(document, endLine, fieldName, entry) {
     const escapedFieldName = fieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const fieldPrefix = new RegExp(`^(\\s*(?:${escapedFieldName}|["']${escapedFieldName}["'])\\s*:\\s*)`);
@@ -65,39 +96,24 @@ function addBracketedListEntry(document, endLine, fieldName, entry) {
         const existing = scalar[1].trim();
         if (!existing) {
             const keyIndent = prefix[1].match(/^\s*/)[0].length;
-            const blockEntries = [];
-            let listIndent;
-            let lastEntryLine = -1;
-
-            for (let nextLine = line + 1; nextLine < endLine; nextLine += 1) {
-                const nextText = document.lineAt(nextLine).text;
-                if (!nextText.trim() || /^\s*#/.test(nextText)) {
-                    continue;
-                }
-
-                const item = nextText.match(/^(\s*)-\s*(.*?)(?:\s+#.*)?$/);
-                if (item && item[1].length > keyIndent && (listIndent === undefined || item[1].length === listIndent)) {
-                    listIndent = item[1].length;
-                    blockEntries.push(item[2].trim().replace(/^["']|["']$/g, ""));
-                    lastEntryLine = nextLine;
-                    continue;
-                }
-
-                if (nextText.match(/^\s*/)[0].length <= keyIndent) {
-                    break;
-                }
+            const blockList = blockListEntries(document, endLine, line, keyIndent);
+            if (!blockList) {
                 return undefined;
             }
 
-            if (blockEntries.length) {
-                if (blockEntries.includes(entry)) {
+            if (blockList.entries.length) {
+                if (blockList.entries.includes(entry)) {
                     return undefined;
                 }
 
                 const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
-                const indentation = " ".repeat(listIndent);
+                const indentation = " ".repeat(blockList.listIndent);
                 const edit = new vscode.WorkspaceEdit();
-                edit.insert(document.uri, new vscode.Position(lastEntryLine + 1, 0), `${indentation}- ${entry}${eol}`);
+                edit.insert(
+                    document.uri,
+                    new vscode.Position(blockList.lastEntryLine + 1, 0),
+                    `${indentation}- ${entry}${eol}`,
+                );
                 return edit;
             }
 
@@ -193,6 +209,33 @@ function maintenanceIgnoreFix(document, endLine, rule) {
         }
         const existing = scalar[2].trim().replace(/^["']|["']$/g, "");
         const normalizedExisting = existing.toLowerCase().replace(/_/g, "-");
+        if (!existing) {
+            const keyIndent = scalar[1].match(/^\s*/)[0].length;
+            const blockList = blockListEntries(document, endLine, line, keyIndent);
+            if (!blockList) {
+                return undefined;
+            }
+            const normalizedEntries = blockList.entries.map((item) =>
+                item.toLowerCase().replace(/_/g, "-"),
+            );
+            if (normalizedEntries.includes(normalizedRule) ||
+                normalizedEntries.includes("all") ||
+                normalizedEntries.includes("*") ||
+                normalizedEntries.includes("true")) {
+                return undefined;
+            }
+            if (blockList.entries.length) {
+                const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+                const indentation = " ".repeat(blockList.listIndent);
+                const edit = new vscode.WorkspaceEdit();
+                edit.insert(
+                    document.uri,
+                    new vscode.Position(blockList.lastEntryLine + 1, 0),
+                    `${indentation}- ${normalizedRule}${eol}`,
+                );
+                return edit;
+            }
+        }
         if ([normalizedRule, "all", "*", "true"].includes(normalizedExisting)) {
             return undefined;
         }
