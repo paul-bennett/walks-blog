@@ -117,7 +117,7 @@
 {{ end }}
 
 <div class="sidebar-widget">
-  <h3>Categories</h3>
+  <h3><a href="{{ "/categories/" | relURL }}">Categories</a></h3>
   {{ with hugo.Data.generated.taxonomy_tree.categories.tree }}
     {{ partial "sidebar-category-tree.html" (dict "nodes" .) }}
   {{ else }}
