@@ -20,13 +20,14 @@
         ],
         "source": "walks-blog pre-build --lint",
         "pattern": {
-          "regexp": "^(.*):(\\d+):(\\d+):\\s+(info|warning|error)\\[([A-Za-z0-9_-]+)\\]:\\s+(.*)$",
+          "regexp": "^(.*):(\\d+):(\\d+)(?:-(\\d+))?:\\s+(info|warning|error)\\[([A-Za-z0-9_-]+)\\]:\\s+(.*)$",
           "file": 1,
           "line": 2,
           "column": 3,
-          "severity": 4,
-          "code": 5,
-          "message": 6
+          "endColumn": 4,
+          "severity": 5,
+          "code": 6,
+          "message": 7
         }
       }
     }

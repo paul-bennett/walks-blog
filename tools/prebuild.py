@@ -218,7 +218,7 @@ def main():
     ap.add_argument(
         "--lint",
         action="store_true",
-        help="Run staging site lint audit and print compiler-style diagnostics (file:line:col: severity[rule]: message)",
+        help="Run staging site lint audit and print compiler-style diagnostics (file:line:col[-endcol]: severity[rule]: message)",
     )
     ap.add_argument(
         "--rebuild-routes",

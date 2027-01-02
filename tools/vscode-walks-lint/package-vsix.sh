@@ -2,7 +2,7 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-version=0.1.5
+version=0.2.0
 publisher=local
 extension_id=walks-blog-lint
 output=${1:-"$script_dir/$extension_id-$version.vsix"}

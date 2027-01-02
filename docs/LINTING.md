@@ -5,11 +5,11 @@ When building in staging mode (`prebuild.py --staging`), `tools/prebuild.py` run
 Diagnostics are surfaced in two places:
 
 1. **Web UI (`/maintenance/lint/`):** A unified table of posts with issues, filterable by severity (`error`, `warning`, `info`) and rule, with a compiler-style source inspector showing line numbers, squiggly underlines, interspersed diagnostic cards, and Prev/Next post stepping.
-2. **Command line (`--lint`):** Prints compiler-style `file:line:col: severity[rule]: message` diagnostics directly to stdout:
+2. **Command line (`--lint`):** Prints compiler-style `file:line:col[-endcol]: severity[rule]: message` diagnostics directly to stdout:
    ```bash
    python3 themes/walks-blog/tools/prebuild.py --staging --lint
    ```
-3. **VS Code Quick Fixes:** The problem matcher can expose rule IDs as diagnostic codes; a small development extension in `tools/vscode-walks-lint/` provides lightbulb actions to suppress any rule on a post, plus rule-specific fixes for `near-misses`, `location-warning`, `distance-discrepancy`, `ascent-discrepancy`, `duration-discrepancy`, `implausible-walk-stats` (duration swap), `duplicate-tags`, and scalar list-field types. Suggestions that require editorial judgment remain manual. See its README for how to launch it with an enclosing site workspace.
+3. **VS Code Quick Fixes:** The problem matcher exposes diagnostic ranges so selecting an issue highlights its source value or token; missing values and file-level issues use a suitable insertion point or post context. A small development extension in `tools/vscode-walks-lint/` provides lightbulb actions to suppress any rule on a post, plus rule-specific fixes for `near-misses`, `location-warning`, `distance-discrepancy`, `ascent-discrepancy`, `duration-discrepancy`, `implausible-walk-stats` (duration swap), `duplicate-tags`, and scalar list-field types. Suggestions that require editorial judgment remain manual. See its README for how to launch it with an enclosing site workspace.
 
 ---
 

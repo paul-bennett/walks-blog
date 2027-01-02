@@ -10,7 +10,9 @@ import time
 import urllib.request
 from datetime import date as dt_date, datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import yaml
 
 from .constants import (
     ASCENT_DISCREPANCY_MIN_M,
@@ -362,6 +364,135 @@ def run_staging_maintenance(
                     _file_lines_cache[key] = []
             return _file_lines_cache[key]
 
+        _frontmatter_yaml_cache: Dict[str, Any] = {}
+
+        def _frontmatter_yaml_node(rel_path_str: str) -> Any:
+            if rel_path_str not in _frontmatter_yaml_cache:
+                lines = _get_file_lines(root / "content" / rel_path_str / "index.md")
+                fm_end = _fm_end_line(lines)
+                if fm_end <= 1:
+                    _frontmatter_yaml_cache[rel_path_str] = None
+                else:
+                    source = "\n".join(lines[1 : fm_end - 1])
+                    try:
+                        _frontmatter_yaml_cache[rel_path_str] = yaml.compose(source)
+                    except yaml.YAMLError:
+                        _frontmatter_yaml_cache[rel_path_str] = None
+            return _frontmatter_yaml_cache[rel_path_str]
+
+        def _yaml_node_at_path(node: Any, path: Tuple[Union[str, int], ...]) -> Any:
+            for part in path:
+                if isinstance(node, yaml.MappingNode) and isinstance(part, str):
+                    node = next(
+                        (
+                            value
+                            for key, value in node.value
+                            if isinstance(key, yaml.ScalarNode) and key.value == part
+                        ),
+                        None,
+                    )
+                elif isinstance(node, yaml.SequenceNode) and isinstance(part, int):
+                    node = node.value[part] if 0 <= part < len(node.value) else None
+                else:
+                    return None
+                if node is None:
+                    return None
+            return node
+
+        def _first_yaml_scalar(node: Any) -> Any:
+            if isinstance(node, yaml.ScalarNode):
+                return node
+            if isinstance(node, yaml.SequenceNode):
+                for child in node.value:
+                    scalar = _first_yaml_scalar(child)
+                    if scalar is not None:
+                        return scalar
+            elif isinstance(node, yaml.MappingNode):
+                for _, child in node.value:
+                    scalar = _first_yaml_scalar(child)
+                    if scalar is not None:
+                        return scalar
+            return None
+
+        def _last_yaml_scalar(node: Any) -> Any:
+            if isinstance(node, yaml.ScalarNode):
+                return node
+            children = (
+                [child for _, child in node.value]
+                if isinstance(node, yaml.MappingNode)
+                else node.value if isinstance(node, yaml.SequenceNode) else []
+            )
+            for child in reversed(children):
+                scalar = _last_yaml_scalar(child)
+                if scalar is not None:
+                    return scalar
+            return None
+
+        def _yaml_node_location(rel_path_str: str, node: Any) -> Optional[Tuple[int, List[int]]]:
+            if node is None:
+                return None
+            node = _first_yaml_scalar(node) or node
+            lines = _get_file_lines(root / "content" / rel_path_str / "index.md")
+            line = node.start_mark.line + 2
+            if not 1 <= line <= len(lines):
+                return None
+
+            start = node.start_mark.column
+            end = node.end_mark.column
+            if node.start_mark.line != node.end_mark.line:
+                end = len(lines[line - 1])
+            elif isinstance(node, yaml.ScalarNode) and node.style in ("'", '"'):
+                start += 1
+                end = max(start, end - 1)
+            end = max(start, min(len(lines[line - 1]), end))
+            return line, [start, end]
+
+        def _frontmatter_missing_key_location(
+            rel_path_str: str,
+            path: Tuple[Union[str, int], ...],
+        ) -> Optional[Tuple[int, List[int]]]:
+            lines = _get_file_lines(root / "content" / rel_path_str / "index.md")
+            if len(path) == 1:
+                fm_end = _fm_end_line(lines)
+                if fm_end > 1:
+                    line = fm_end - 1 if not lines[fm_end - 2].strip() else fm_end
+                    return line, [0, 0]
+
+            parent = _yaml_node_at_path(_frontmatter_yaml_node(rel_path_str), path[:-1])
+            if isinstance(parent, yaml.MappingNode) and parent.value:
+                last_value = _last_yaml_scalar(parent.value[-1][1])
+                location = _yaml_node_location(rel_path_str, last_value)
+                if location:
+                    line, span = location
+                    return line, [span[1], span[1]]
+
+            fm_end = _fm_end_line(lines)
+            if fm_end > 1:
+                line = fm_end - 1
+                column = len(lines[line - 1])
+            else:
+                line = max(1, len(lines))
+                column = len(lines[line - 1]) if lines else 0
+            return line, [column, column]
+
+        def _frontmatter_append_location(
+            rel_path_str: str,
+            path: Tuple[Union[str, int], ...],
+        ) -> Optional[Tuple[int, List[int]]]:
+            node = _yaml_node_at_path(_frontmatter_yaml_node(rel_path_str), path)
+            if node is None:
+                return None
+            if isinstance(node, yaml.SequenceNode) and node.flow_style:
+                line = node.end_mark.line + 2
+                column = max(node.start_mark.column, node.end_mark.column - 1)
+                return line, [column, column]
+            scalar = _last_yaml_scalar(node)
+            location = _yaml_node_location(rel_path_str, scalar)
+            if location:
+                line, span = location
+                return line, [span[1], span[1]]
+            return None
+
         def _fm_end_line(lines: List[str]) -> int:
             """Return 1-based line number of closing YAML front matter delimiter `---`, or 0."""
             if not lines or lines[0].strip() != "---":
@@ -392,8 +523,15 @@ def run_staging_maintenance(
             *,
             line_num: Optional[int] = None,
             match_text: Optional[str] = None,
+            match_span: Optional[Tuple[int, int]] = None,
+            frontmatter_path: Optional[Tuple[Union[str, int], ...]] = None,
+            frontmatter_append_path: Optional[Tuple[Union[str, int], ...]] = None,
+            frontmatter_key: Optional[str] = None,
+            frontmatter_missing_key: Optional[Tuple[Union[str, int], ...]] = None,
             frontmatter_keys: Optional[List[str]] = None,
             search_in_fm_only: bool = False,
+            search_in_body_only: bool = False,
+            body_end: bool = False,
             context_lines: int = 2,
             hint: Optional[str] = None,
         ) -> Optional[Dict]:
@@ -407,21 +545,62 @@ def run_staging_maintenance(
             hl_span: Optional[List[int]] = None
 
             if target_line is not None and 1 <= target_line <= len(lines):
-                if match_text:
+                if match_span is not None:
+                    hl_span = [match_span[0], match_span[1]]
+                elif match_text:
                     pos = lines[target_line - 1].find(match_text)
                     if pos >= 0:
                         hl_span = [pos, pos + len(match_text)]
             elif match_text:
-                limit = fm_end if (search_in_fm_only and fm_end > 0) else len(lines)
-                for idx in range(limit):
+                if search_in_fm_only and fm_end > 0:
+                    search_lines = range(fm_end)
+                elif search_in_body_only and fm_end > 0:
+                    search_lines = range(fm_end, len(lines))
+                else:
+                    search_lines = range(len(lines))
+                for idx in search_lines:
                     pos = lines[idx].find(match_text)
                     if pos >= 0:
                         target_line = idx + 1
                         hl_span = [pos, pos + len(match_text)]
                         break
 
+            if target_line is None and frontmatter_path is not None:
+                location = _yaml_node_location(
+                    rel_path_str,
+                    _yaml_node_at_path(_frontmatter_yaml_node(rel_path_str), frontmatter_path),
+                )
+                if location:
+                    target_line, hl_span = location
+
+            if target_line is None and frontmatter_append_path is not None:
+                location = _frontmatter_append_location(rel_path_str, frontmatter_append_path)
+                if location:
+                    target_line, hl_span = location
+
+            if target_line is None and frontmatter_key is not None:
+                root_node = _frontmatter_yaml_node(rel_path_str)
+                if isinstance(root_node, yaml.MappingNode):
+                    key_node = next(
+                        (
+                            key
+                            for key, _ in root_node.value
+                            if isinstance(key, yaml.ScalarNode) and key.value == frontmatter_key
+                        ),
+                        None,
+                    )
+                    location = _yaml_node_location(rel_path_str, key_node)
+                    if location:
+                        target_line, hl_span = location
+
             if target_line is None and frontmatter_keys and fm_end > 1:
                 for key in frontmatter_keys:
+                    node = _yaml_node_at_path(_frontmatter_yaml_node(rel_path_str), (key,))
+                    location = _yaml_node_location(rel_path_str, node)
+                    if location:
+                        target_line, hl_span = location
+                        break
+
                     pat = re.compile(rf"^(\s*{re.escape(key)}\s*:)(.*)$")
                     for idx in range(1, fm_end - 1):
                         m = pat.match(lines[idx])
@@ -436,6 +615,16 @@ def run_staging_maintenance(
                             break
                     if target_line is not None:
                         break
+
+            if target_line is None and frontmatter_missing_key is not None:
+                location = _frontmatter_missing_key_location(rel_path_str, frontmatter_missing_key)
+                if location:
+                    target_line, hl_span = location
+
+            if target_line is None and body_end:
+                target_line = max(1, len(lines))
+                column = len(lines[target_line - 1]) if lines else 0
+                hl_span = [column, column]
 
             if target_line is None:
                 target_line = fm_end if fm_end > 0 else 1
@@ -459,6 +648,8 @@ def run_staging_maintenance(
                     row: Dict = {"n": ln, "t": t_clipped}
                     if hl_clipped:
                         row["hl"] = hl_clipped
+                    if hl_span is not None:
+                        row["hl_source"] = list(hl_span)
                     excerpt.append(row)
                 else:
                     t_clipped, _ = _clip_line_around(raw_t, None)
@@ -508,10 +699,17 @@ def run_staging_maintenance(
                     return
                 seen_broken.add(key)
                 ln_num = body_start_line + cleaned.count("\n", 0, match_offset)
+                match_start = cleaned.find(target, match_offset)
+                line_start = cleaned.rfind("\n", 0, match_offset) + 1
                 src = _build_source_context(
                     p["rel_path"],
                     line_num=ln_num,
-                    match_text=target,
+                    match_span=(
+                        (match_start - line_start, match_start - line_start + len(target))
+                        if match_start >= 0
+                        else None
+                    ),
+                    match_text=target if match_start < 0 else None,
                     hint=f"Broken {kind}: {target}",
                 )
                 entry: Dict = {
@@ -582,18 +780,41 @@ def run_staging_maintenance(
                 item["source"] = src
 
         for item in missing_subtitle_posts:
-            src = _build_source_context(
-                item["rel_path"],
-                frontmatter_keys=["subtitle", "walk_legs", "title"],
-                hint=item.get("note") or "Missing subtitle",
-            )
+            root_node = _frontmatter_yaml_node(item["rel_path"])
+            legs_node = _yaml_node_at_path(root_node, ("walk_legs",))
+            missing_leg_path = None
+            if isinstance(legs_node, yaml.SequenceNode):
+                for leg_index, _ in enumerate(legs_node.value):
+                    subtitle_node = _yaml_node_at_path(root_node, ("walk_legs", leg_index, "subtitle"))
+                    if not isinstance(subtitle_node, yaml.ScalarNode) or not str(subtitle_node.value).strip():
+                        missing_leg_path = ("walk_legs", leg_index, "subtitle")
+                        break
+            if missing_leg_path is not None:
+                src = _build_source_context(
+                    item["rel_path"],
+                    frontmatter_path=missing_leg_path
+                    if _yaml_node_at_path(root_node, missing_leg_path) is not None
+                    else None,
+                    frontmatter_missing_key=missing_leg_path
+                    if _yaml_node_at_path(root_node, missing_leg_path) is None
+                    else None,
+                    hint=item.get("note") or "Missing walk-leg subtitle",
+                )
+            else:
+                subtitle_node = _yaml_node_at_path(root_node, ("subtitle",))
+                src = _build_source_context(
+                    item["rel_path"],
+                    frontmatter_path=("subtitle",) if subtitle_node is not None else None,
+                    frontmatter_missing_key=("subtitle",) if subtitle_node is None else None,
+                    hint=item.get("note") or "Missing subtitle",
+                )
             if src:
                 item["source"] = src
 
         for item in missing_track_posts:
             src = _build_source_context(
                 item["rel_path"],
-                frontmatter_keys=["categories", "title"],
+                frontmatter_keys=["title"],
                 hint="No .gpx or .fit track file in page bundle",
             )
             if src:
@@ -601,9 +822,16 @@ def run_staging_maintenance(
 
         for item in missing_walk_data_posts:
             miss_str = ", ".join(item.get("missing") or [])
+            missing_key = {
+                "distance": "distance_mi",
+                "ascent": "ascent_m",
+                "duration": "duration",
+                "moving_duration": "moving_duration",
+                "elapsed_duration": "elapsed_duration",
+            }.get((item.get("missing") or [""])[0])
             src = _build_source_context(
                 item["rel_path"],
-                frontmatter_keys=["distance_mi", "distance_km", "ascent_m", "duration", "title"],
+                frontmatter_missing_key=(missing_key,) if missing_key else None,
                 hint=f"Missing front matter: {miss_str}" if miss_str else "Missing walk data",
             )
             if src:
@@ -611,9 +839,18 @@ def run_staging_maintenance(
 
         for item in unknown_category_posts:
             unk = (item.get("unknown_categories") or [""])[0]
+            category_index = next(
+                (
+                    index
+                    for index, category in enumerate(item.get("categories") or [])
+                    if str(category) == unk
+                ),
+                None,
+            )
             src = _build_source_context(
                 item["rel_path"],
-                match_text=unk or None,
+                frontmatter_path=("categories", category_index) if category_index is not None else None,
+                match_text=(unk or None) if category_index is None else None,
                 frontmatter_keys=["categories"],
                 search_in_fm_only=True,
                 hint=f"Unknown category: {unk}" if unk else "Unknown category",
@@ -622,9 +859,12 @@ def run_staging_maintenance(
                 item["source"] = src
 
         for item in dobih_near_misses:
+            root_node = _frontmatter_yaml_node(item["rel_path"])
+            hills_node = _yaml_node_at_path(root_node, ("hills",))
             src = _build_source_context(
                 item["rel_path"],
-                frontmatter_keys=["hills", "title"],
+                frontmatter_append_path=("hills",) if hills_node is not None else None,
+                frontmatter_missing_key=("hills",) if hills_node is None else None,
                 hint=f"Near miss: {item['hill_name']} (DoBIH #{item['hill_id']}, {item['dist_m']} m)",
             )
             if src:
@@ -677,7 +917,12 @@ def run_staging_maintenance(
                 for row in source.get("lines") or []:
                     if int(row.get("n") or 0) == line_num and row.get("hl"):
                         hl = row["hl"]
+                        diag_source_hl = row.get("hl_source", hl)
                         break
+                else:
+                    diag_source_hl = None
+            else:
+                diag_source_hl = None
             diag: Dict = {
                 "rule": rule,
                 "severity": meta["severity"],
@@ -689,6 +934,7 @@ def run_staging_maintenance(
                 diag["diagnostic_code"] = diagnostic_code         
             if hl:
                 diag["hl"] = hl
+                diag["hl_source"] = diag_source_hl
             if fix:
                 diag["fix"] = fix
             if fix_snippet:
@@ -742,7 +988,7 @@ def run_staging_maintenance(
                 continue
             src_u = _build_source_context(
                 p["rel_path"],
-                frontmatter_keys=["categories", "title"],
+                frontmatter_missing_key=("categories",),
                 hint="Post has no categories assigned",
             )
             _add_lint_diag(
@@ -786,10 +1032,14 @@ def run_staging_maintenance(
             pu = w.get("post_url")
             if pu and pu in posts_by_url:
                 p_ref = posts_by_url[pu]
+                root_node = _frontmatter_yaml_node(p_ref["rel_path"])
+                strip_location_node = _yaml_node_at_path(root_node, ("strip_location",))
                 src_w = _build_source_context(
                     p_ref["rel_path"],
                     match_text=w.get("file"),
-                    frontmatter_keys=["strip_location", "title"],
+                    frontmatter_path=("strip_location",) if strip_location_node is not None else None,
+                    frontmatter_missing_key=("strip_location",) if strip_location_node is None else None,
+                    search_in_body_only=True,
                     hint=f"Photo {w.get('file')} is {w.get('distance_m')} m from {w.get('zone')}",
                 )
                 _add_lint_diag(
@@ -806,9 +1056,12 @@ def run_staging_maintenance(
             pu = ev.get("post_url")
             if pu and pu in posts_by_url:
                 p_ref = posts_by_url[pu]
+                root_node = _frontmatter_yaml_node(p_ref["rel_path"])
+                strip_location_node = _yaml_node_at_path(root_node, ("strip_location",))
                 src_t = _build_source_context(
                     p_ref["rel_path"],
-                    frontmatter_keys=["strip_location", "title"],
+                    frontmatter_path=("strip_location",) if strip_location_node is not None else None,
+                    frontmatter_missing_key=("strip_location",) if strip_location_node is None else None,
                     hint=f"Track `{ev.get('file')}`: {ev.get('details')}",
                 )
                 _add_lint_diag(
@@ -950,7 +1203,11 @@ def run_staging_maintenance(
             if not should_ignore_maintenance(fm_p, "unknown-frontmatter-key"):
                 for k in fm_p.keys():
                     if str(k) not in KNOWN_FM_KEYS:
-                        src_k = _build_source_context(p["rel_path"], frontmatter_keys=[str(k)], search_in_fm_only=True)
+                        src_k = _build_source_context(
+                            p["rel_path"],
+                            frontmatter_key=str(k),
+                            search_in_fm_only=True,
+                        )
                         _add_lint_diag(
                             p["url"],
                             "unknown-frontmatter-key",
@@ -995,7 +1252,11 @@ def run_staging_maintenance(
                                 fix=f"Use modified ISO 8601 duration (optional `P`/`T`, `d`/`h`/`m`/`s`), e.g. `{k}: 3h 45m` or `{k}: 9m 53s`",
                             )
                 if "date" not in fm_p or not fm_p.get("date"):
-                    src_t = _build_source_context(p["rel_path"], frontmatter_keys=["title"], search_in_fm_only=True)
+                    src_t = _build_source_context(
+                        p["rel_path"],
+                        frontmatter_missing_key=("date",),
+                        search_in_fm_only=True,
+                    )
                     _add_lint_diag(p["url"], "invalid-frontmatter-type", "Missing `date` in front matter", source=src_t)
                 else:
                     d_raw = fm_p["date"]
@@ -1012,11 +1273,15 @@ def run_staging_maintenance(
                                 fix="Use ISO-8601 format, e.g. `date: '2025-05-01T17:00:00Z'`",
                             )
                 if isinstance(fm_p.get("hills"), list):
-                    for hval in fm_p["hills"]:
+                    for hill_index, hval in enumerate(fm_p["hills"]):
                         try:
                             hid = int(hval)
                         except (TypeError, ValueError):
-                            src_t = _build_source_context(p["rel_path"], match_text=str(hval), frontmatter_keys=["hills"], search_in_fm_only=True)
+                            src_t = _build_source_context(
+                                p["rel_path"],
+                                frontmatter_path=("hills", hill_index),
+                                search_in_fm_only=True,
+                            )
                             _add_lint_diag(
                                 p["url"],
                                 "invalid-frontmatter-type",
@@ -1026,7 +1291,11 @@ def run_staging_maintenance(
                             )
                             continue
                         if dobih_hills and hid not in dobih_hills:
-                            src_t = _build_source_context(p["rel_path"], match_text=str(hid), frontmatter_keys=["hills"], search_in_fm_only=True)
+                            src_t = _build_source_context(
+                                p["rel_path"],
+                                frontmatter_path=("hills", hill_index),
+                                search_in_fm_only=True,
+                            )
                             _add_lint_diag(
                                 p["url"],
                                 "invalid-frontmatter-type",
@@ -1040,10 +1309,16 @@ def run_staging_maintenance(
                 raw_ig = fm_p.get("maintenance_ignore")
                 if raw_ig is not True:
                     ig_items = [raw_ig] if isinstance(raw_ig, str) else (list(raw_ig) if isinstance(raw_ig, list) else [])
-                    for tok in ig_items:
+                    for ignore_index, tok in enumerate(ig_items):
                         norm_tok = str(tok).strip().lower().replace("_", "-")
                         if norm_tok and norm_tok not in ALL_IGNORE_TOKENS:
-                            src_ig = _build_source_context(p["rel_path"], match_text=str(tok), frontmatter_keys=["maintenance_ignore"], search_in_fm_only=True)
+                            src_ig = _build_source_context(
+                                p["rel_path"],
+                                frontmatter_path=("maintenance_ignore", ignore_index)
+                                if isinstance(raw_ig, list)
+                                else ("maintenance_ignore",),
+                                search_in_fm_only=True,
+                            )
                             _add_lint_diag(
                                 p["url"],
                                 "invalid-maintenance-ignore",
@@ -1056,12 +1331,22 @@ def run_staging_maintenance(
             if not should_ignore_maintenance(fm_p, "invalid-ferry-spec") and isinstance(fm_p.get("ferries"), list):
                 for fi, fspec in enumerate(fm_p["ferries"]):
                     if not isinstance(fspec, dict):
-                        src_f = _build_source_context(p["rel_path"], frontmatter_keys=["ferries"], search_in_fm_only=True)
+                        src_f = _build_source_context(
+                            p["rel_path"],
+                            frontmatter_path=("ferries", fi),
+                            search_in_fm_only=True,
+                        )
                         _add_lint_diag(p["url"], "invalid-ferry-spec", f"`ferries[{fi}]` must be a mapping", source=src_f)
                         continue
                     has_sel = any(fspec.get(k) is not None for k in ("gap", "segment", "start_km", "coords"))
                     if not has_sel:
-                        src_f = _build_source_context(p["rel_path"], match_text=str(fspec.get("name") or ""), frontmatter_keys=["ferries"], search_in_fm_only=True)
+                        src_f = _build_source_context(
+                            p["rel_path"],
+                            frontmatter_path=("ferries", fi, "name")
+                            if fspec.get("name")
+                            else ("ferries", fi),
+                            search_in_fm_only=True,
+                        )
                         _add_lint_diag(
                             p["url"],
                             "invalid-ferry-spec",
@@ -1069,12 +1354,27 @@ def run_staging_maintenance(
                             source=src_f,
                         )
                     if fspec.get("start_km") is not None or fspec.get("end_km") is not None:
+                        invalid_field = None
                         try:
-                            sk, ek = float(fspec.get("start_km")), float(fspec.get("end_km"))
-                            if ek <= sk or sk < 0:
-                                raise ValueError()
+                            sk = float(fspec.get("start_km"))
                         except (TypeError, ValueError):
-                            src_f = _build_source_context(p["rel_path"], frontmatter_keys=["ferries"], search_in_fm_only=True)
+                            invalid_field = "start_km"
+                        else:
+                            try:
+                                ek = float(fspec.get("end_km"))
+                            except (TypeError, ValueError):
+                                invalid_field = "end_km"
+                            else:
+                                if sk < 0:
+                                    invalid_field = "start_km"
+                                elif ek <= sk:
+                                    invalid_field = "end_km"
+                        if invalid_field is not None:
+                            src_f = _build_source_context(
+                                p["rel_path"],
+                                frontmatter_path=("ferries", fi, invalid_field),
+                                search_in_fm_only=True,
+                            )
                             _add_lint_diag(
                                 p["url"],
                                 "invalid-ferry-spec",
@@ -1083,7 +1383,11 @@ def run_staging_maintenance(
                                 fix="Ensure `0 <= start_km < end_km`",
                             )
                     if fspec.get("coords") is not None and len(_normalize_ferry_coords(fspec.get("coords"))) < 2:
-                        src_f = _build_source_context(p["rel_path"], frontmatter_keys=["ferries"], search_in_fm_only=True)
+                        src_f = _build_source_context(
+                            p["rel_path"],
+                            frontmatter_path=("ferries", fi, "coords"),
+                            search_in_fm_only=True,
+                        )
                         _add_lint_diag(
                             p["url"],
                             "invalid-ferry-spec",
@@ -1212,7 +1516,8 @@ def run_staging_maintenance(
             if not should_ignore_maintenance(fm_p, "duplicate-tags") and isinstance(fm_p.get("tags"), list):
                 seen_tags: Dict[str, str] = {}
                 dup_tags: List[str] = []
-                for raw_t in fm_p["tags"]:
+                duplicate_index = None
+                for tag_index, raw_t in enumerate(fm_p["tags"]):
                     if raw_t is None:
                         continue
                     t_str = str(raw_t).strip()
@@ -1221,10 +1526,17 @@ def run_staging_maintenance(
                     t_key = slugify(t_str)
                     if t_key in seen_tags:
                         dup_tags.append(t_str)
+                        if duplicate_index is None:
+                            duplicate_index = tag_index
                     else:
                         seen_tags[t_key] = t_str
                 if dup_tags:
-                    src_t = _build_source_context(p["rel_path"], frontmatter_keys=["tags"], search_in_fm_only=True)
+                    src_t = _build_source_context(
+                        p["rel_path"],
+                        frontmatter_path=("tags", duplicate_index) if duplicate_index is not None else None,
+                        frontmatter_keys=["tags"] if duplicate_index is None else None,
+                        search_in_fm_only=True,
+                    )
                     dup_list = ", ".join(f"`{t}`" for t in dup_tags)
                     _add_lint_diag(
                         p["url"],
@@ -1239,8 +1551,14 @@ def run_staging_maintenance(
                 for m in _MD_IMG_FULL_RE.finditer(cleaned_body):
                     alt_txt, src_txt = m.group(1), m.group(2).strip()
                     if _is_missing_or_filename_alt(alt_txt, src_txt):
-                        ln_n = body_start_line + cleaned_body.count("\n", 0, m.start())
-                        src_i = _build_source_context(p["rel_path"], line_num=ln_n, match_text=m.group(0))
+                        alt_start = m.start(1)
+                        line_start = cleaned_body.rfind("\n", 0, alt_start) + 1
+                        ln_n = body_start_line + cleaned_body.count("\n", 0, alt_start)
+                        src_i = _build_source_context(
+                            p["rel_path"],
+                            line_num=ln_n,
+                            match_span=(alt_start - line_start, m.end(1) - line_start),
+                        )
                         reason = "repeats filename" if alt_txt.strip() else "is empty"
                         _add_lint_diag(
                             p["url"],
@@ -1258,8 +1576,18 @@ def run_staging_maintenance(
                     malt = _ATTR_ALT_RE.search(attrs)
                     alt_txt = malt.group(1) if malt else ""
                     if _is_missing_or_filename_alt(alt_txt, src_txt):
-                        ln_n = body_start_line + cleaned_body.count("\n", 0, m.start())
-                        src_i = _build_source_context(p["rel_path"], line_num=ln_n, match_text=m.group(0))
+                        if malt:
+                            alt_start = m.start(1) + malt.start(1)
+                            alt_end = m.start(1) + malt.end(1)
+                        else:
+                            alt_start = alt_end = m.end(1)
+                        line_start = cleaned_body.rfind("\n", 0, alt_start) + 1
+                        ln_n = body_start_line + cleaned_body.count("\n", 0, alt_start)
+                        src_i = _build_source_context(
+                            p["rel_path"],
+                            line_num=ln_n,
+                            match_span=(alt_start - line_start, alt_end - line_start),
+                        )
                         reason = "repeats filename" if alt_txt.strip() else "is missing"
                         _add_lint_diag(
                             p["url"],
@@ -1300,7 +1628,11 @@ def run_staging_maintenance(
                     if ext not in IMG_BUNDLE_EXTS:
                         continue
                     if check_unused and not has_auto_gallery and bf.name.lower() not in referenced_names:
-                        src_u = _build_source_context(p["rel_path"], frontmatter_keys=["title"], search_in_fm_only=True)
+                        src_u = _build_source_context(
+                            p["rel_path"],
+                            body_end=True,
+                            hint=f"Add a reference to `{bf.name}` in the post body or remove the file",
+                        )
                         _add_lint_diag(
                             p["url"],
                             "unused-bundle-file",
@@ -1315,7 +1647,12 @@ def run_staging_maintenance(
                             sz = 0
                         if sz > max_img_bytes:
                             mb = sz / (1024 * 1024)
-                            src_o = _build_source_context(p["rel_path"], match_text=bf.name, frontmatter_keys=["title"])
+                            src_o = _build_source_context(
+                                p["rel_path"],
+                                match_text=bf.name,
+                                search_in_body_only=True,
+                                body_end=True,
+                            )
                             _add_lint_diag(
                                 p["url"],
                                 "oversized-image",
@@ -1335,7 +1672,12 @@ def run_staging_maintenance(
                             continue
                         seen_leg.add(full_u)
                         ln_n = body_start_line + cleaned_body.count("\n", 0, m.start())
-                        src_l = _build_source_context(p["rel_path"], line_num=ln_n, match_text=full_u)
+                        line_start = cleaned_body.rfind("\n", 0, m.start()) + 1
+                        src_l = _build_source_context(
+                            p["rel_path"],
+                            line_num=ln_n,
+                            match_span=(m.start() - line_start, m.end() - line_start),
+                        )
                         _add_lint_diag(
                             p["url"],
                             "legacy-self-links",
@@ -1410,10 +1752,12 @@ def run_staging_maintenance(
                                 od["fix"] = d["fix"]
                             if d.get("fix_snippet"):
                                 od["fix_snippet"] = d["fix_snippet"]
+                            if d.get("hl_source") is not None:
+                                od["hl_source"] = d["hl_source"]
                             if d.get("hl"):
                                 ns = max(0, min(len(t_clipped), d["hl"][0] + shift))
                                 ne = max(ns, min(len(t_clipped), d["hl"][1] + shift))
-                                if ne > ns:
+                                if ne >= ns:
                                     od["hl"] = [ns, ne]
                             out_diags.append(od)
                         row_obj["diags"] = out_diags
@@ -1487,11 +1831,20 @@ def run_staging_maintenance(
 
         if args.lint:
             for lp in lint_posts:
+                source_lines = _get_file_lines(root / lp["file"])
                 for row in lp["hunks"]:
                     for d in row.get("diags") or []:
-                        col = (d["hl"][0] + 1) if d.get("hl") else 1
+                        hl = d.get("hl_source", d.get("hl"))
+                        source_line = source_lines[row["n"] - 1] if 1 <= row["n"] <= len(source_lines) else row["t"]
+                        if hl:
+                            col = len(source_line[: hl[0]].encode("utf-16-le")) // 2 + 1
+                            end_column = len(source_line[: hl[1]].encode("utf-16-le")) // 2 + 1
+                            end_col = f"-{end_column}"
+                        else:
+                            col = 1
+                            end_col = ""
                         code = d.get("diagnostic_code", d["rule"])
-                        print(f"{lp['file']}:{row['n']}:{col}: {d['severity']}[{code}]: {d['message']}")
+                        print(f"{lp['file']}:{row['n']}:{col}{end_col}: {d['severity']}[{code}]: {d['message']}")
                         # print(f"{lp['file']}:{row['n']}:{col}: {d['severity']}[{d['rule']}]: {d['message']}")
 
         lint_by_url: Dict[str, Dict] = {}

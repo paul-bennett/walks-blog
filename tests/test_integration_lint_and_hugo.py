@@ -17,8 +17,9 @@ def test_all_20_site_lint_rules_and_suppression(tmp_path: Path):
     # 1. Malformed front matter + schema + ignore typo + ferry spec + implausible stats + legacy link + broken link
     p_fm = site / "content" / "posts" / "2026" / "05" / "01" / "lint-fm-test"
     p_fm.mkdir(parents=True)
+    long_prefix = chr(0x1F6B6) * 80
     (p_fm / "index.md").write_text(
-        """---
+        f"""---
 title: "Lint FM Test"
 date: 2026-05-01
 slug: "lint-fm-test"
@@ -37,6 +38,7 @@ ferries:
     end_km: 2
 ---
 Check [old link](https://old.example.org/2020/01/01/hello/) and [dead link](/2020/01/01/does-not-exist/).
+{long_prefix} [long dead link](/2026/01/01/missing-long-target/).
 """,
         encoding="utf-8",
     )
@@ -133,6 +135,21 @@ Suppressed.
         assert len(ln) <= 80, f"Summary line exceeded 80 chars ({len(ln)}): {ln!r}"
 
     maint = json.loads((site / "data" / "generated" / "maintenance.json").read_text(encoding="utf-8"))
+
+    def find_lint_diagnostic(file_path: str, rule: str, message_fragment: str):
+        post = next(p for p in maint["lint_posts"] if p["file"] == file_path)
+        return next(
+            (row, diagnostic)
+            for row in post["hunks"]
+            for diagnostic in row.get("diags") or []
+            if diagnostic["rule"] == rule and message_fragment in diagnostic["message"]
+        )
+
+    def selected_text(file_path: str, rule: str, message_fragment: str) -> str:
+        row, diagnostic = find_lint_diagnostic(file_path, rule, message_fragment)
+        start, end = diagnostic["hl"]
+        return row["t"][start:end]
+
     by_rule = {}
     files_with_issues = set()
     for p in maint["lint_posts"]:
@@ -140,6 +157,110 @@ Suppressed.
         for row in p["hunks"]:
             for d in row.get("diags") or []:
                 by_rule.setdefault(d["rule"], []).append((p["file"], row["n"], d["message"]))
+                assert "hl" in d, f"Diagnostic has no selection: {p['file']}:{row['n']} {d['rule']}"
+                start, end = d["hl"]
+                assert 0 <= start <= end <= len(row["t"]), (
+                    f"Invalid selection for {d['rule']}: {d['hl']} in {row['t']!r}"
+                )
+
+    fm_test_file = "content/posts/2026/05/01/lint-fm-test/index.md"
+    assert selected_text(fm_test_file, "unknown-frontmatter-key", "subtile") == "subtile"
+    assert selected_text(fm_test_file, "invalid-frontmatter-type", "`categories`") == "Walks"
+    assert selected_text(fm_test_file, "invalid-maintenance-ignore", "bogus-rule-name") == "bogus-rule-name"
+    assert selected_text(fm_test_file, "invalid-ferry-spec", "start_km`/`end_km") == "2"
+    assert selected_text(fm_test_file, "duplicate-permalink", "Duplicate permalink") == "lint-fm-test"
+    assert selected_text(fm_test_file, "implausible-walk-stats", "moving_duration") == "4h"
+    assert selected_text(fm_test_file, "broken-links", "does-not-exist") == "/2020/01/01/does-not-exist/"
+    long_target = "/2026/01/01/missing-long-target/"
+    fm_lines = (p_fm / "index.md").read_text(encoding="utf-8").splitlines()
+    long_link_line_number = next(index for index, line in enumerate(fm_lines, 1) if long_target in line)
+    long_link_line = fm_lines[long_link_line_number - 1]
+    long_target_start = long_link_line.index(long_target)
+    expected_start_column = len(long_link_line[:long_target_start].encode("utf-16-le")) // 2 + 1
+    expected_end_column = len(
+        long_link_line[: long_target_start + len(long_target)].encode("utf-16-le")
+    ) // 2 + 1
+    assert (
+        f"lint-fm-test/index.md:{long_link_line_number}:"
+        f"{expected_start_column}-{expected_end_column}: error[broken-links]: "
+        f"Dead internal link: `{long_target}`"
+    ) in res.stdout
+    assert selected_text(
+        "content/posts/2026/05/03/lint-media-test/index.md",
+        "distance-discrepancy",
+        "Front matter",
+    ) == "5.0"
+    assert selected_text(
+        "content/posts/2026/05/03/lint-media-test/index.md",
+        "ascent-discrepancy",
+        "Front matter",
+    ) == "2500"
+    assert selected_text(
+        "content/posts/2026/05/03/lint-media-test/index.md",
+        "duration-discrepancy",
+        "Front matter",
+    ) == "20m"
+    assert selected_text(
+        "content/posts/2026/05/01/lint-dup-test/index.md",
+        "unknown-category",
+        "Not A Real Category",
+    ) == "Not A Real Category"
+    assert selected_text(
+        "content/posts/2026/05/01/lint-fm-test/index.md",
+        "legacy-self-links",
+        "https://old.example.org/2020/01/01/hello/",
+    ) == "https://old.example.org/2020/01/01/hello/"
+    assert selected_text(
+        "content/posts/2026/05/03/lint-media-test/index.md",
+        "oversized-image",
+        "good_photo.jpg",
+    ) == "good_photo.jpg"
+    assert selected_text(
+        "content/posts/2025/05/01/harbour-to-summit/index.md",
+        "location-warning",
+        "warn-photo.jpg",
+    ) == "warn-photo.jpg"
+    assert selected_text(
+        fm_test_file,
+        "missing-track",
+        "no `.gpx` or `.fit`",
+    ) == "Lint FM Test"
+    _, missing_subtitle = find_lint_diagnostic(
+        "content/posts/2026/06/10/summit-to-cove/index.md",
+        "missing-subtitle",
+        "Missing front-matter subtitle",
+    )
+    assert missing_subtitle["hl"][0] == missing_subtitle["hl"][1]
+    _, near_miss = find_lint_diagnostic(
+        "content/posts/2025/05/01/harbour-to-summit/index.md",
+        "near-misses",
+        "Passed",
+    )
+    assert near_miss["hl"][0] == near_miss["hl"][1]
+    _, unused_bundle_file = find_lint_diagnostic(
+        "content/posts/2026/05/03/lint-media-test/index.md",
+        "unused-bundle-file",
+        "orphan_img.png",
+    )
+    assert unused_bundle_file["hl"][0] == unused_bundle_file["hl"][1]
+    _, uncategorised = find_lint_diagnostic(
+        "content/posts/2026/05/02/lint-uncat/index.md",
+        "uncategorised",
+        "no assigned categories",
+    )
+    assert uncategorised["hl"][0] == uncategorised["hl"][1]
+    missing_walk_file = by_rule["missing-walk-data"][0][0]
+    _, missing_walk_data = find_lint_diagnostic(
+        missing_walk_file,
+        "missing-walk-data",
+        "Missing walk front matter",
+    )
+    assert missing_walk_data["hl"][0] == missing_walk_data["hl"][1]
+    assert selected_text(
+        "content/posts/2026/05/03/lint-media-test/index.md",
+        "duplicate-tags",
+        "Duplicate tag",
+    ) == "coast"
 
     expected_all_22 = {
         "unknown-frontmatter-key",
@@ -184,6 +305,26 @@ Suppressed.
     alt_msgs = [m for _, _, m in by_rule["missing-image-alt"]]
     assert len(alt_msgs) == 3
     assert not any("good_photo.jpg" in m for m in alt_msgs)
+    media_post = next(
+        p for p in maint["lint_posts"]
+        if p["file"] == "content/posts/2026/05/03/lint-media-test/index.md"
+    )
+    empty_alt = next(
+        d
+        for row in media_post["hunks"]
+        for d in row.get("diags") or []
+        if d["rule"] == "missing-image-alt" and "empty-alt.jpg" in d["message"]
+    )
+    assert empty_alt["hl"] == [2, 2]
+    assert "lint-media-test/index.md:11:3-3: info[missing-image-alt]:" in res.stdout
+    filename_alt = next(
+        d
+        for row in media_post["hunks"]
+        for d in row.get("diags") or []
+        if d["rule"] == "missing-image-alt" and "my_cliff_photo.jpg" in d["message"]
+    )
+    assert filename_alt["hl"] == [2, 20]
+    assert "lint-media-test/index.md:12:3-21: info[missing-image-alt]:" in res.stdout
 
     # maintenance_ignore: all must suppress p_ign completely
     assert "content/posts/2026/05/04/lint-ignored/index.md" not in files_with_issues
